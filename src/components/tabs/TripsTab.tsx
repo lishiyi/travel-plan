@@ -45,6 +45,7 @@ import {
   type GitHubTripFile,
 } from '../../lib/githubSync';
 import { exportJsonFile, getCurrentBuildId, isIosStandalone } from '../../lib/ios';
+import { useCopyFeedback } from '../../lib/useCopyFeedback';
 import { BottomSheet } from '../ui/BottomSheet';
 
 function formatFileSize(bytes: number): string {
@@ -65,13 +66,13 @@ export const TripsTab: React.FC = () => {
     updateActiveTrip,
     preferences,
     updatePreferences,
-    copyText,
     showToast,
     pendingUpdate,
     applyPendingUpdate,
     checkingUpdate,
     checkForUpdatesNow,
   } = useApp();
+  const { isCopied, copyWithFeedback } = useCopyFeedback();
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -354,15 +355,32 @@ export const TripsTab: React.FC = () => {
         '',
       ]),
     ];
-    await copyText(lines.join('\n'), '全部随手记');
+    await copyWithFeedback('journal-all', lines.join('\n'), '全部随手记');
   };
 
   const handleDeleteJournal = (id: string) => {
+    const removedIdx = activeTrip.journal.findIndex((j) => j.id === id);
+    if (removedIdx < 0) return;
+    const removed = activeTrip.journal[removedIdx];
     updateActiveTrip((prev) => ({
       ...prev,
       journal: prev.journal.filter((j) => j.id !== id),
     }));
-    showToast('已删除随手记');
+    showToast('已删除随手记', 'default', {
+      durationMs: 4500,
+      action: {
+        label: '撤销',
+        onClick: () => {
+          updateActiveTrip((prev) => {
+            if (prev.journal.some((j) => j.id === removed.id)) return prev;
+            const next = [...prev.journal];
+            const insertAt = Math.min(removedIdx, next.length);
+            next.splice(insertAt, 0, removed);
+            return { ...prev, journal: next };
+          });
+        },
+      },
+    });
   };
 
   const renderTripCard = (trip: Trip) => {
@@ -371,14 +389,14 @@ export const TripsTab: React.FC = () => {
       <article
         key={trip.id}
         className={`surface-card rounded-2xl p-4 space-y-3 ${
-          isCurrent ? 'ring-1.5 ring-[var(--accent)]' : ''
+          isCurrent ? 'ring-1.5 ring-[var(--accent-btn)]' : ''
         }`}
       >
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
             <div className="flex items-center gap-1.5 flex-wrap">
               {isCurrent && (
-                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[var(--accent)] text-white">
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[var(--accent-btn)] text-white">
                   当前行程
                 </span>
               )}
@@ -407,7 +425,7 @@ export const TripsTab: React.FC = () => {
                 selectTrip(trip.id);
                 showToast(`已切换至「${trip.title}」`, 'success');
               }}
-              className="shrink-0 min-h-[40px] px-3.5 rounded-xl bg-[var(--accent)] text-white text-xs font-semibold"
+              className="shrink-0 min-h-[44px] px-3.5 rounded-xl bg-[var(--accent-btn)] text-white text-xs font-semibold"
             >
               切换
             </button>
@@ -422,7 +440,7 @@ export const TripsTab: React.FC = () => {
                 showToast(trip.status === 'archived' ? '已取消归档' : '已归档行程')
               )
             }
-            className="min-h-[38px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.08] text-xs font-medium text-[#14181F] dark:text-[#E5E7EB] flex items-center gap-1.5"
+            className="min-h-[44px] px-3.5 rounded-xl bg-black/[0.04] dark:bg-white/[0.08] text-xs font-medium text-[#14181F] dark:text-[#E5E7EB] flex items-center gap-1.5"
           >
             <Archive className="w-3.5 h-3.5" />
             {trip.status === 'archived' ? '恢复进行中' : '归档'}
@@ -430,7 +448,7 @@ export const TripsTab: React.FC = () => {
           <button
             type="button"
             onClick={() => setConfirmDeleteTrip(trip)}
-            className="min-h-[38px] px-3 rounded-xl bg-rose-500/10 text-rose-600 dark:text-rose-300 text-xs font-medium flex items-center gap-1.5"
+            className="min-h-[44px] px-3.5 rounded-xl bg-rose-500/10 text-rose-600 dark:text-rose-300 text-xs font-medium flex items-center gap-1.5"
           >
             <Trash2 className="w-3.5 h-3.5" />
             删除
@@ -467,7 +485,7 @@ export const TripsTab: React.FC = () => {
         <section aria-label="我的行程" className="space-y-3">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-bold text-[#14181F] dark:text-[#F3F4F6] flex items-center gap-1.5">
-              <FolderCheck className="w-4 h-4 text-[var(--accent)]" />
+              <FolderCheck className="w-4 h-4 text-[var(--accent-text)]" />
               进行中 / 即将出发（{activeTrips.length}）
             </h2>
             <button
@@ -475,7 +493,7 @@ export const TripsTab: React.FC = () => {
               onClick={() =>
                 void resetDemoTrip().then(() => showToast('已重置京都秋日示例行程', 'success'))
               }
-              className="min-h-[36px] px-2.5 rounded-xl bg-black/[0.04] dark:bg-white/[0.08] text-xs font-medium text-[#5B6472] dark:text-[#D1D5DB] flex items-center gap-1"
+              className="min-h-[44px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.08] text-xs font-medium text-[#5B6472] dark:text-[#D1D5DB] flex items-center gap-1"
             >
               <RefreshCw className="w-3.5 h-3.5" />
               重置示例
@@ -497,7 +515,7 @@ export const TripsTab: React.FC = () => {
         {/* 2. Import / Export & AES-256 Encrypted Share */}
         <section aria-label="导入导出与加密分享" className="surface-card rounded-2xl p-4 space-y-3">
           <div className="flex items-center gap-2">
-            <ShieldCheck className="w-4 h-4 text-[var(--accent)]" />
+            <ShieldCheck className="w-4 h-4 text-[var(--accent-text)]" />
             <h2 className="text-sm font-bold text-[#14181F] dark:text-[#F3F4F6]">
               导入 / 导出与加密分享
             </h2>
@@ -512,7 +530,7 @@ export const TripsTab: React.FC = () => {
               id="btn-import-file"
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="min-h-[46px] px-3 rounded-xl bg-[var(--accent)] text-white text-xs font-semibold flex items-center justify-center gap-1.5"
+              className="min-h-[46px] px-3 rounded-xl bg-[var(--accent-btn)] text-white text-xs font-semibold flex items-center justify-center gap-1.5"
             >
               <Upload className="w-4 h-4" />
               选择文件导入
@@ -521,7 +539,7 @@ export const TripsTab: React.FC = () => {
               id="btn-import-paste"
               type="button"
               onClick={() => setPasteOpen(true)}
-              className="min-h-[46px] px-3 rounded-xl bg-[var(--accent-soft)] text-[var(--accent)] text-xs font-semibold flex items-center justify-center gap-1.5"
+              className="min-h-[46px] px-3 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] text-xs font-semibold flex items-center justify-center gap-1.5"
             >
               <FileJson className="w-4 h-4" />
               粘贴 JSON 导入
@@ -541,7 +559,7 @@ export const TripsTab: React.FC = () => {
               onClick={() => setEncryptExportOpen(true)}
               className="min-h-[46px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.08] text-xs font-semibold text-[#14181F] dark:text-[#F3F4F6] flex items-center justify-center gap-1.5"
             >
-              <Lock className="w-4 h-4 text-[var(--accent)]" />
+              <Lock className="w-4 h-4 text-[var(--accent-text)]" />
               加密导出 .enc.json
             </button>
           </div>
@@ -568,7 +586,7 @@ export const TripsTab: React.FC = () => {
                 </p>
               </div>
             </div>
-            <span className="text-xs font-semibold text-[var(--accent)] shrink-0">
+            <span className="text-xs font-semibold text-[var(--accent-text)] shrink-0">
               {syncOpen ? '收起' : '配置'}
             </span>
           </button>
@@ -589,7 +607,7 @@ export const TripsTab: React.FC = () => {
                     value={syncConfig.owner}
                     onChange={(e) => updateSyncField('owner', e.target.value)}
                     placeholder="your-username"
-                    className="w-full min-h-[42px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-xs outline-none"
+                    className="w-full min-h-[44px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-[16px] outline-none"
                   />
                 </div>
                 <div>
@@ -601,7 +619,7 @@ export const TripsTab: React.FC = () => {
                     value={syncConfig.repo}
                     onChange={(e) => updateSyncField('repo', e.target.value)}
                     placeholder="my-private-trips"
-                    className="w-full min-h-[42px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-xs outline-none"
+                    className="w-full min-h-[44px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-[16px] outline-none"
                   />
                 </div>
               </div>
@@ -616,7 +634,7 @@ export const TripsTab: React.FC = () => {
                     value={syncConfig.branch}
                     onChange={(e) => updateSyncField('branch', e.target.value)}
                     placeholder="main"
-                    className="w-full min-h-[42px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-xs outline-none"
+                    className="w-full min-h-[44px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-[16px] outline-none"
                   />
                 </div>
                 <div>
@@ -628,7 +646,7 @@ export const TripsTab: React.FC = () => {
                     value={syncConfig.filePath}
                     onChange={(e) => updateSyncField('filePath', e.target.value)}
                     placeholder="trips/current.enc.json"
-                    className="w-full min-h-[42px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-xs font-mono outline-none"
+                    className="w-full min-h-[44px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-[16px] font-mono outline-none"
                   />
                 </div>
               </div>
@@ -643,13 +661,13 @@ export const TripsTab: React.FC = () => {
                     value={syncConfig.token}
                     onChange={(e) => updateSyncField('token', e.target.value)}
                     placeholder="github_pat_..."
-                    className="w-full min-h-[42px] pl-3 pr-11 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-xs font-mono outline-none"
+                    className="w-full min-h-[44px] pl-3 pr-11 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-[16px] font-mono outline-none"
                   />
                   <button
                     type="button"
                     onClick={() => setShowToken((v) => !v)}
                     aria-label={showToken ? '隐藏 Token' : '显示 Token'}
-                    className="absolute right-0 min-w-[42px] min-h-[42px] flex items-center justify-center text-[#5B6472]"
+                    className="absolute right-0 min-w-[44px] min-h-[44px] flex items-center justify-center text-[#5B6472]"
                   >
                     {showToken ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
@@ -657,12 +675,12 @@ export const TripsTab: React.FC = () => {
               </div>
 
               <div className="space-y-1">
-                <label className="flex items-center gap-2 min-h-[38px] cursor-pointer">
+                <label className="flex items-center gap-2 min-h-[44px] cursor-pointer">
                   <input
                     type="checkbox"
                     checked={syncConfig.encryptBeforePush}
                     onChange={(e) => updateSyncField('encryptBeforePush', e.target.checked)}
-                    className="w-4 h-4 accent-[var(--accent)]"
+                    className="w-4 h-4 accent-[var(--accent-btn)]"
                   />
                   <span className="text-xs font-medium text-[#14181F] dark:text-[#E5E7EB]">
                     Push 前使用 AES-256-GCM 加密（双重隐私保护）
@@ -692,7 +710,7 @@ export const TripsTab: React.FC = () => {
                   type="button"
                   disabled={syncBusy !== null}
                   onClick={handlePushClick}
-                  className="min-h-[44px] rounded-xl bg-[var(--accent)] text-white text-xs font-semibold flex items-center justify-center gap-1 disabled:opacity-50"
+                  className="min-h-[44px] rounded-xl bg-[var(--accent-btn)] text-white text-xs font-semibold flex items-center justify-center gap-1 disabled:opacity-50"
                 >
                   <CloudUpload className="w-3.5 h-3.5" />
                   {syncBusy === 'push' ? '推送中…' : 'Push'}
@@ -715,7 +733,7 @@ export const TripsTab: React.FC = () => {
                   type="button"
                   disabled={syncBusy !== null}
                   onClick={handleListRemoteFiles}
-                  className="w-full min-h-[44px] px-3 rounded-xl bg-[var(--accent-soft)] text-[var(--accent)] text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50"
+                  className="w-full min-h-[44px] px-3 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50"
                 >
                   <FolderOpen className="w-4 h-4" />
                   {syncBusy === 'list' ? '正在读取 trips/ 目录…' : '刷新私有库行程列表'}
@@ -759,7 +777,7 @@ export const TripsTab: React.FC = () => {
                               type="button"
                               disabled={syncBusy !== null}
                               onClick={() => void handlePullClick(file.path)}
-                              className="shrink-0 min-h-[38px] px-3 rounded-xl bg-[var(--accent)] text-white text-xs font-semibold flex items-center gap-1 disabled:opacity-50"
+                              className="shrink-0 min-h-[44px] px-3 rounded-xl bg-[var(--accent-btn)] text-white text-xs font-semibold flex items-center gap-1 disabled:opacity-50"
                             >
                               <CloudDownload className="w-3.5 h-3.5" />
                               {isPullingThis ? '拉取中…' : '一键拉取'}
@@ -777,19 +795,32 @@ export const TripsTab: React.FC = () => {
 
         {/* 4. Trip Journal Summary */}
         <section aria-label="行程随手记汇总" className="surface-card rounded-2xl p-4 space-y-3">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <h2 className="text-sm font-bold text-[#14181F] dark:text-[#F3F4F6] flex items-center gap-1.5">
-              <NotebookPen className="w-4 h-4 text-[var(--accent)]" />
+              <NotebookPen className="w-4 h-4 text-[var(--accent-text)]" />
               随手记汇总（{activeTrip.journal.length}）
             </h2>
             {activeTrip.journal.length > 0 && (
               <button
                 type="button"
                 onClick={handleCopyAllJournal}
-                className="min-h-[34px] px-2.5 rounded-lg bg-[var(--accent-soft)] text-[var(--accent)] text-xs font-semibold flex items-center gap-1"
+                className={`min-h-[44px] px-3 rounded-xl text-xs font-semibold flex items-center gap-1 transition-colors ${
+                  isCopied('journal-all')
+                    ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                    : 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                }`}
               >
-                <Copy className="w-3.5 h-3.5" />
-                复制汇总
+                {isCopied('journal-all') ? (
+                  <>
+                    <Check className="w-3.5 h-3.5" />
+                    ✓ 已复制
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3.5 h-3.5" />
+                    复制汇总
+                  </>
+                )}
               </button>
             )}
           </div>
@@ -807,7 +838,7 @@ export const TripsTab: React.FC = () => {
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 min-w-0">
-                      <span className="text-[11px] font-semibold tabular-nums text-[var(--accent)]">
+                      <span className="text-[11px] font-semibold tabular-nums text-[var(--accent-text)]">
                         {entry.date}
                         {entry.dayNumber ? ` · D${entry.dayNumber}` : ''}
                       </span>
@@ -820,10 +851,10 @@ export const TripsTab: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => handleDeleteJournal(entry.id)}
-                      aria-label="删除随手记"
-                      className="min-w-[32px] min-h-[32px] flex items-center justify-center text-[#5B6472] hover:text-rose-600"
+                      aria-label={`删除随手记 ${entry.title || entry.date}`}
+                      className="min-w-[44px] min-h-[44px] -mr-2 -my-1.5 flex items-center justify-center text-[#5B6472] hover:text-rose-600 shrink-0"
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
+                      <Trash2 className="w-4 h-4" />
                     </button>
                   </div>
                   <p className="text-xs leading-relaxed text-[#5B6472] dark:text-[#D1D5DB] whitespace-pre-line">
@@ -888,7 +919,7 @@ export const TripsTab: React.FC = () => {
                     }}
                     className={`min-h-[44px] px-3 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 border transition-colors ${
                       selected
-                        ? 'bg-[var(--accent)] text-white border-[var(--accent)]'
+                        ? 'bg-[var(--accent-btn)] text-white border-[var(--accent-btn)]'
                         : 'border-black/10 dark:border-white/15 text-[#5B6472] dark:text-[#D1D5DB]'
                     }`}
                   >
@@ -905,7 +936,7 @@ export const TripsTab: React.FC = () => {
         <section aria-label="iPhone 主屏幕与版本同步" className="surface-card rounded-2xl p-4 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-sm font-bold text-[#14181F] dark:text-[#F3F4F6] flex items-center gap-1.5">
-              <Smartphone className="w-4 h-4 text-[var(--accent)]" />
+              <Smartphone className="w-4 h-4 text-[var(--accent-text)]" />
               iPhone 主屏幕模式（自动增量同步）
             </h2>
             {standaloneMode && (
@@ -945,7 +976,7 @@ export const TripsTab: React.FC = () => {
                   showToast('新版本已预热，点击顶部横幅或按钮即可刷新', 'success');
                 }
               }}
-              className="shrink-0 min-h-[38px] px-3 rounded-xl bg-[var(--accent)] text-white text-xs font-semibold flex items-center gap-1.5 disabled:opacity-60"
+              className="shrink-0 min-h-[44px] px-3.5 rounded-xl bg-[var(--accent-btn)] text-white text-xs font-semibold flex items-center gap-1.5 disabled:opacity-60"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${checkingUpdate ? 'animate-spin' : ''}`} />
               {pendingUpdate ? '立即更新' : checkingUpdate ? '检查中…' : '检查更新'}
@@ -958,7 +989,7 @@ export const TripsTab: React.FC = () => {
             </li>
             <li>
               点击底部工具栏的 <strong>共享图标</strong>{' '}
-              <Share className="inline w-3.5 h-3.5 text-[var(--accent)] -mt-0.5" />。
+              <Share className="inline w-3.5 h-3.5 text-[var(--accent-text)] -mt-0.5" />。
             </li>
             <li>
               向下滑动选择 <strong>「添加到主屏幕」</strong>，名称保留 <strong>Travel Plan</strong> 并点击添加。
@@ -985,12 +1016,12 @@ export const TripsTab: React.FC = () => {
             value={pasteText}
             onChange={(e) => setPasteText(e.target.value)}
             placeholder='粘贴完整的 JSON 文本（{"id": "...", "schemaVersion": "1.0.0", ...} 或加密包）'
-            className="w-full p-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-xs font-mono outline-none focus:border-[var(--accent)]"
+            className="w-full p-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-[16px] font-mono outline-none focus:border-[var(--accent-btn)]"
           />
           <button
             id="paste-json-submit"
             type="submit"
-            className="w-full min-h-[48px] rounded-2xl bg-[var(--accent)] text-white text-sm font-semibold"
+            className="w-full min-h-[48px] rounded-2xl bg-[var(--accent-btn)] text-white text-sm font-semibold"
           >
             解析并导入
           </button>
@@ -1017,7 +1048,7 @@ export const TripsTab: React.FC = () => {
               value={decryptPassphrase}
               onChange={(e) => setDecryptPassphrase(e.target.value)}
               placeholder="输入解密口令…"
-              className="w-full min-h-[46px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-sm outline-none focus:border-[var(--accent)]"
+              className="w-full min-h-[46px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-[16px] outline-none focus:border-[var(--accent-btn)]"
             />
           </div>
           {decryptError && (
@@ -1027,7 +1058,7 @@ export const TripsTab: React.FC = () => {
             id="decrypt-submit-btn"
             type="submit"
             disabled={decryptBusy}
-            className="w-full min-h-[48px] rounded-2xl bg-[var(--accent)] text-white text-sm font-semibold flex items-center justify-center gap-2 disabled:opacity-60"
+            className="w-full min-h-[48px] rounded-2xl bg-[var(--accent-btn)] text-white text-sm font-semibold flex items-center justify-center gap-2 disabled:opacity-60"
           >
             <KeyRound className="w-4 h-4" />
             {decryptBusy ? 'PBKDF2 解密中…' : '解密并导入'}
@@ -1055,7 +1086,7 @@ export const TripsTab: React.FC = () => {
               value={exportPassphrase}
               onChange={(e) => setExportPassphrase(e.target.value)}
               placeholder="请输入强口令"
-              className="w-full min-h-[46px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-sm outline-none focus:border-[var(--accent)]"
+              className="w-full min-h-[46px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-[16px] outline-none focus:border-[var(--accent-btn)]"
             />
           </div>
           <div>
@@ -1067,14 +1098,14 @@ export const TripsTab: React.FC = () => {
               value={exportHint}
               onChange={(e) => setExportHint(e.target.value)}
               placeholder="例如：我们的纪念日 + 城市名"
-              className="w-full min-h-[44px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-sm outline-none"
+              className="w-full min-h-[44px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-[16px] outline-none"
             />
           </div>
           <button
             id="encrypt-export-submit"
             type="submit"
             disabled={exportBusy}
-            className="w-full min-h-[48px] rounded-2xl bg-[var(--accent)] text-white text-sm font-semibold disabled:opacity-60"
+            className="w-full min-h-[48px] rounded-2xl bg-[var(--accent-btn)] text-white text-sm font-semibold disabled:opacity-60"
           >
             {exportBusy ? '加密打包中…' : '生成并导出 .enc.json'}
           </button>
@@ -1106,13 +1137,13 @@ export const TripsTab: React.FC = () => {
               value={pushPassphrase}
               onChange={(e) => setPushPassphrase(e.target.value)}
               placeholder="输入本次推送加密口令"
-              className="w-full min-h-[46px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-sm outline-none"
+              className="w-full min-h-[46px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-[16px] outline-none"
             />
           </div>
           <button
             type="submit"
             disabled={syncBusy === 'push'}
-            className="w-full min-h-[48px] rounded-2xl bg-[var(--accent)] text-white text-sm font-semibold"
+            className="w-full min-h-[48px] rounded-2xl bg-[var(--accent-btn)] text-white text-sm font-semibold"
           >
             {syncBusy === 'push' ? '加密推送中…' : '确认加密并 Push'}
           </button>
@@ -1135,7 +1166,7 @@ export const TripsTab: React.FC = () => {
               id="import-conflict-overwrite"
               type="button"
               onClick={() => void handleResolveConflictImport('overwrite')}
-              className="min-h-[46px] rounded-xl bg-[var(--accent)] text-white text-xs font-semibold"
+              className="min-h-[46px] rounded-xl bg-[var(--accent-btn)] text-white text-xs font-semibold"
             >
               覆盖更新原行程
             </button>

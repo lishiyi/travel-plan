@@ -1,7 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeftRight,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Languages,
   Maximize2,
   Phone,
@@ -20,7 +22,13 @@ import type {
   PhraseCard,
   TripExpense,
 } from '../../types/trip';
-import { buildTelUrl, convertCurrency, formatMoney, generateId } from '../../lib/ios';
+import {
+  buildTelUrl,
+  computeTripPhase,
+  convertCurrency,
+  formatMoney,
+  generateId,
+} from '../../lib/ios';
 import { BottomSheet } from '../ui/BottomSheet';
 
 type ToolsSubTab = 'budget' | 'fx' | 'guide';
@@ -89,6 +97,7 @@ export const ToolsTab: React.FC = () => {
   const [openTipIds, setOpenTipIds] = useState<Record<string, boolean>>({});
   const [activePhrase, setActivePhrase] = useState<PhraseCard | null>(null);
   const [phraseDarkBg, setPhraseDarkBg] = useState(false);
+  const phraseTouchStartRef = useRef<{ x: number; y: number } | null>(null);
   const [phraseSheetOpen, setPhraseSheetOpen] = useState(false);
   const [newPhraseLabel, setNewPhraseLabel] = useState('');
   const [newPhraseLocal, setNewPhraseLocal] = useState('');
@@ -164,6 +173,54 @@ export const ToolsTab: React.FC = () => {
     return { scopedTotal: total, categoryTotals: sortedCats, filteredExpenses: filtered };
   }, [activeTrip, budgetScope, filterDay, filterCat, filterStatus]);
 
+  const phraseCards = activeTrip?.guide.phraseCards ?? [];
+  const activePhraseIndex = activePhrase
+    ? phraseCards.findIndex((c) => c.id === activePhrase.id)
+    : -1;
+
+  const goPrevPhrase = useCallback(() => {
+    if (phraseCards.length <= 1 || activePhraseIndex < 0) return;
+    const prevIdx = (activePhraseIndex - 1 + phraseCards.length) % phraseCards.length;
+    setActivePhrase(phraseCards[prevIdx]);
+  }, [phraseCards, activePhraseIndex]);
+
+  const goNextPhrase = useCallback(() => {
+    if (phraseCards.length <= 1 || activePhraseIndex < 0) return;
+    const nextIdx = (activePhraseIndex + 1) % phraseCards.length;
+    setActivePhrase(phraseCards[nextIdx]);
+  }, [phraseCards, activePhraseIndex]);
+
+  useEffect(() => {
+    if (!activePhrase) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setActivePhrase(null);
+      else if (e.key === 'ArrowLeft') goPrevPhrase();
+      else if (e.key === 'ArrowRight') goNextPhrase();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activePhrase, goPrevPhrase, goNextPhrase]);
+
+  const handlePhraseTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length !== 1) return;
+    phraseTouchStartRef.current = {
+      x: e.touches[0].clientX,
+      y: e.touches[0].clientY,
+    };
+  };
+
+  const handlePhraseTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    const start = phraseTouchStartRef.current;
+    phraseTouchStartRef.current = null;
+    if (!start || e.changedTouches.length !== 1) return;
+    const dx = e.changedTouches[0].clientX - start.x;
+    const dy = e.changedTouches[0].clientY - start.y;
+    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+      if (dx < 0) goNextPhrase();
+      else goPrevPhrase();
+    }
+  };
+
   if (!activeTrip || !cur) return null;
 
   const availableCurrencies = Array.from(
@@ -176,6 +233,12 @@ export const ToolsTab: React.FC = () => {
     return Math.round(convertCurrency(num, expCurrency, baseCurrency, rates, baseCurrency) * 100) / 100;
   }, [expAmount, expCurrency, baseCurrency, rates]);
 
+  const getDefaultExpenseDay = () => {
+    const phase = computeTripPhase(activeTrip);
+    if (phase.kind === 'during') return phase.dayNumber;
+    return activeTrip.days[0]?.dayNumber ?? 1;
+  };
+
   const openNewExpense = () => {
     setEditingExpenseId(null);
     setExpTitle('');
@@ -184,10 +247,33 @@ export const ToolsTab: React.FC = () => {
     setExpCurrency(localCurrency);
     setExpManualBase(false);
     setExpBaseOverride('');
-    setExpDay(activeTrip.days[0]?.dayNumber ?? 1);
+    setExpDay(getDefaultExpenseDay());
     setExpStatus('spent');
     setExpMethod('card');
     setExpNote('');
+    setExpenseSheetOpen(true);
+  };
+
+  const openExpenseFromFx = (
+    amount: number,
+    opts?: { category?: ExpenseCategory; note?: string }
+  ) => {
+    if (!Number.isFinite(amount) || amount <= 0) return;
+    const formattedAmount =
+      (rates[localCurrency] ?? 1) >= 50 && Math.abs(amount - Math.round(amount)) < 0.01
+        ? String(Math.round(amount))
+        : String(Math.round(amount * 100) / 100);
+    setEditingExpenseId(null);
+    setExpTitle('');
+    setExpCategory(opts?.category ?? 'food');
+    setExpAmount(formattedAmount);
+    setExpCurrency(localCurrency);
+    setExpManualBase(false);
+    setExpBaseOverride('');
+    setExpDay(getDefaultExpenseDay());
+    setExpStatus('spent');
+    setExpMethod('card');
+    setExpNote(opts?.note ?? '');
     setExpenseSheetOpen(true);
   };
 
@@ -264,11 +350,28 @@ export const ToolsTab: React.FC = () => {
   };
 
   const handleDeleteExpense = (id: string) => {
+    const removedIdx = activeTrip.expenses.findIndex((ex) => ex.id === id);
+    if (removedIdx < 0) return;
+    const removed = activeTrip.expenses[removedIdx];
     updateActiveTrip((prev) => ({
       ...prev,
       expenses: prev.expenses.filter((ex) => ex.id !== id),
     }));
-    showToast('已删除账目');
+    showToast(`已删除「${removed.title}」`, 'default', {
+      durationMs: 4500,
+      action: {
+        label: '撤销',
+        onClick: () => {
+          updateActiveTrip((prev) => {
+            if (prev.expenses.some((ex) => ex.id === removed.id)) return prev;
+            const next = [...prev.expenses];
+            const insertAt = Math.min(removedIdx, next.length);
+            next.splice(insertAt, 0, removed);
+            return { ...prev, expenses: next };
+          });
+        },
+      },
+    });
   };
 
   const cycleExpenseStatus = (exp: TripExpense) => {
@@ -422,7 +525,7 @@ export const ToolsTab: React.FC = () => {
                 id="btn-add-expense"
                 type="button"
                 onClick={openNewExpense}
-                className="shrink-0 min-h-[44px] px-3.5 rounded-xl bg-[var(--accent)] text-white text-xs font-semibold flex items-center gap-1"
+                className="shrink-0 min-h-[44px] px-3.5 rounded-xl bg-[var(--accent-btn)] text-white text-xs font-semibold flex items-center gap-1"
               >
                 <Plus className="w-4 h-4" />
                 记一笔
@@ -432,7 +535,7 @@ export const ToolsTab: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setPhraseSheetOpen(true)}
-                className="shrink-0 min-h-[44px] px-3 rounded-xl bg-[var(--accent)] text-white text-xs font-semibold flex items-center gap-1"
+                className="shrink-0 min-h-[44px] px-3 rounded-xl bg-[var(--accent-btn)] text-white text-xs font-semibold flex items-center gap-1"
               >
                 <Plus className="w-4 h-4" />
                 新大字卡
@@ -451,7 +554,7 @@ export const ToolsTab: React.FC = () => {
                 id={`tools-subtab-${tab.key}`}
                 type="button"
                 onClick={() => setSubTab(tab.key)}
-                className={`min-h-[38px] rounded-xl text-xs font-semibold transition-all ${
+                className={`min-h-[44px] rounded-xl text-xs font-semibold transition-all ${
                   subTab === tab.key
                     ? 'bg-white dark:bg-[#1E2430] text-[#14181F] dark:text-[#F3F4F6] shadow-sm'
                     : 'text-[#5B6472] dark:text-[#9CA3AF]'
@@ -484,9 +587,9 @@ export const ToolsTab: React.FC = () => {
                       key={s.key}
                       type="button"
                       onClick={() => setBudgetScope(s.key)}
-                      className={`min-h-[32px] px-2.5 rounded-lg text-[11px] font-semibold ${
+                      className={`min-h-[44px] px-2.5 rounded-xl text-[11px] font-semibold ${
                         budgetScope === s.key
-                          ? 'bg-[var(--accent)] text-white'
+                          ? 'bg-[var(--accent-btn)] text-white'
                           : 'bg-black/[0.05] dark:bg-white/[0.08] text-[#5B6472] dark:text-[#D1D5DB]'
                       }`}
                     >
@@ -534,7 +637,7 @@ export const ToolsTab: React.FC = () => {
                   <div className="w-full h-2.5 rounded-full bg-black/[0.06] dark:bg-white/[0.08] overflow-hidden">
                     <div
                       className={`h-full rounded-full transition-all duration-300 ${
-                        overBudget ? 'bg-rose-600' : 'bg-[var(--accent)]'
+                        overBudget ? 'bg-rose-600' : 'bg-[var(--accent-btn)]'
                       }`}
                       style={{ width: `${budgetPct}%` }}
                     />
@@ -591,7 +694,7 @@ export const ToolsTab: React.FC = () => {
                 aria-label="按天筛选"
                 value={filterDay}
                 onChange={(e) => setFilterDay(e.target.value)}
-                className="min-h-[40px] px-3 rounded-xl surface-card text-xs font-medium outline-none"
+                className="min-h-[44px] px-3 rounded-xl surface-card text-[16px] font-medium outline-none"
               >
                 <option value="all">全部天数</option>
                 {activeTrip.days.map((d) => (
@@ -604,7 +707,7 @@ export const ToolsTab: React.FC = () => {
                 aria-label="按分类筛选"
                 value={filterCat}
                 onChange={(e) => setFilterCat(e.target.value)}
-                className="min-h-[40px] px-3 rounded-xl surface-card text-xs font-medium outline-none"
+                className="min-h-[44px] px-3 rounded-xl surface-card text-[16px] font-medium outline-none"
               >
                 <option value="all">全部分类</option>
                 {(Object.keys(CATEGORY_META) as ExpenseCategory[]).map((c) => (
@@ -617,7 +720,7 @@ export const ToolsTab: React.FC = () => {
                 aria-label="按状态筛选"
                 value={filterStatus}
                 onChange={(e) => setFilterStatus(e.target.value)}
-                className="min-h-[40px] px-3 rounded-xl surface-card text-xs font-medium outline-none"
+                className="min-h-[44px] px-3 rounded-xl surface-card text-[16px] font-medium outline-none"
               >
                 <option value="all">全部状态</option>
                 <option value="spent">实付</option>
@@ -630,7 +733,7 @@ export const ToolsTab: React.FC = () => {
             <section className="space-y-2.5">
               <div className="flex items-center justify-between">
                 <h2 className="text-sm font-bold text-[#14181F] dark:text-[#F3F4F6] flex items-center gap-1.5">
-                  <Receipt className="w-4 h-4 text-[var(--accent)]" />
+                  <Receipt className="w-4 h-4 text-[var(--accent-text)]" />
                   支出明细（{filteredExpenses.length}）
                 </h2>
               </div>
@@ -682,23 +785,28 @@ export const ToolsTab: React.FC = () => {
                           ≈ {formatMoney(exp.amountInBase, baseCurrency)}
                         </p>
                       )}
-                      <div className="flex items-center justify-end gap-1 pt-0.5">
+                      <div className="flex items-center justify-end gap-0.5 -mr-2 -mb-1.5">
                         <button
                           type="button"
                           onClick={() => cycleExpenseStatus(exp)}
-                          className={`min-h-[28px] px-2 rounded-md text-[10px] font-semibold ${
-                            STATUS_LABEL[exp.status].cls
-                          }`}
+                          aria-label={`切换 ${exp.title} 状态，当前为${STATUS_LABEL[exp.status].label}`}
+                          className="min-w-[44px] min-h-[44px] px-1 flex items-center justify-center"
                         >
-                          {STATUS_LABEL[exp.status].label}
+                          <span
+                            className={`px-2.5 py-1 rounded-md text-[11px] font-semibold ${
+                              STATUS_LABEL[exp.status].cls
+                            }`}
+                          >
+                            {STATUS_LABEL[exp.status].label}
+                          </span>
                         </button>
                         <button
                           type="button"
                           onClick={() => handleDeleteExpense(exp.id)}
                           aria-label={`删除 ${exp.title}`}
-                          className="min-w-[32px] min-h-[32px] flex items-center justify-center text-[#5B6472] hover:text-rose-600"
+                          className="min-w-[44px] min-h-[44px] flex items-center justify-center text-[#5B6472] hover:text-rose-600"
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
+                          <Trash2 className="w-4 h-4" />
                         </button>
                       </div>
                     </div>
@@ -715,15 +823,15 @@ export const ToolsTab: React.FC = () => {
             <section className="surface-card rounded-2xl p-4 space-y-4">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  <ArrowLeftRight className="w-4 h-4 text-[var(--accent)]" />
+                  <ArrowLeftRight className="w-4 h-4 text-[var(--accent-text)]" />
                   <h2 className="text-sm font-bold text-[#14181F] dark:text-[#F3F4F6]">三币联动速算</h2>
                 </div>
                 <button
                   type="button"
                   onClick={() => setEditingRates((v) => !v)}
-                  className="min-h-[36px] px-2.5 rounded-xl bg-black/[0.04] dark:bg-white/[0.08] text-xs font-semibold text-[#14181F] dark:text-[#F3F4F6] flex items-center gap-1"
+                  className="min-h-[44px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.08] text-xs font-semibold text-[#14181F] dark:text-[#F3F4F6] flex items-center gap-1"
                 >
-                  <SlidersHorizontal className="w-3.5 h-3.5 text-[var(--accent)]" />
+                  <SlidersHorizontal className="w-3.5 h-3.5 text-[var(--accent-text)]" />
                   修改汇率
                 </button>
               </div>
@@ -737,9 +845,9 @@ export const ToolsTab: React.FC = () => {
               {editingRates && (
                 <form
                   onSubmit={handleSaveRates}
-                  className="p-3 rounded-xl border border-[var(--accent)]/30 bg-[var(--accent-soft)] space-y-2.5"
+                  className="p-3 rounded-xl border border-[var(--accent-btn)]/30 bg-[var(--accent-soft)] space-y-2.5"
                 >
-                  <p className="text-xs font-semibold text-[var(--accent)]">
+                  <p className="text-xs font-semibold text-[var(--accent-text)]">
                     自定义离线汇率（以 1 {baseCurrency} 为基准）
                   </p>
                   <div className="grid grid-cols-2 gap-2.5">
@@ -752,7 +860,7 @@ export const ToolsTab: React.FC = () => {
                         step="any"
                         value={rateLocalInput}
                         onChange={(e) => setRateLocalInput(e.target.value)}
-                        className="w-full min-h-[42px] px-3 rounded-xl bg-white dark:bg-[#161A22] border border-black/10 dark:border-white/10 text-sm tabular-nums outline-none"
+                        className="w-full min-h-[44px] px-3 rounded-xl bg-white dark:bg-[#161A22] border border-black/10 dark:border-white/10 text-[16px] tabular-nums outline-none"
                       />
                     </div>
                     {secondaryCurrency && (
@@ -765,14 +873,14 @@ export const ToolsTab: React.FC = () => {
                           step="any"
                           value={rateSecondaryInput}
                           onChange={(e) => setRateSecondaryInput(e.target.value)}
-                          className="w-full min-h-[42px] px-3 rounded-xl bg-white dark:bg-[#161A22] border border-black/10 dark:border-white/10 text-sm tabular-nums outline-none"
+                          className="w-full min-h-[44px] px-3 rounded-xl bg-white dark:bg-[#161A22] border border-black/10 dark:border-white/10 text-[16px] tabular-nums outline-none"
                         />
                       </div>
                     )}
                   </div>
                   <button
                     type="submit"
-                    className="w-full min-h-[42px] rounded-xl bg-[var(--accent)] text-white text-xs font-semibold"
+                    className="w-full min-h-[44px] rounded-xl bg-[var(--accent-btn)] text-white text-xs font-semibold"
                   >
                     保存离线汇率
                   </button>
@@ -806,7 +914,7 @@ export const ToolsTab: React.FC = () => {
                     inputMode="decimal"
                     value={fxBase}
                     onChange={(e) => handleFxChange('base', e.target.value)}
-                    className="w-full text-right text-2xl font-bold tabular-nums bg-transparent outline-none text-[var(--accent)]"
+                    className="w-full text-right text-2xl font-bold tabular-nums bg-transparent outline-none text-[var(--accent-text)]"
                     aria-label={baseCurrency}
                   />
                 </div>
@@ -842,13 +950,24 @@ export const ToolsTab: React.FC = () => {
                       key={amt}
                       type="button"
                       onClick={() => handleFxChange('local', String(amt))}
-                      className="min-h-[42px] rounded-xl bg-black/[0.04] dark:bg-white/[0.07] text-xs font-bold tabular-nums text-[#14181F] dark:text-[#F3F4F6] active:scale-[0.97]"
+                      className="min-h-[44px] rounded-xl bg-black/[0.04] dark:bg-white/[0.07] text-xs font-bold tabular-nums text-[#14181F] dark:text-[#F3F4F6] active:scale-[0.97]"
                     >
                       {amt.toLocaleString()}
                     </button>
                   ))}
                 </div>
               </div>
+
+              <button
+                id="btn-fx-to-expense"
+                type="button"
+                disabled={fxLocalNum <= 0}
+                onClick={() => openExpenseFromFx(fxLocalNum)}
+                className="w-full min-h-[48px] px-4 rounded-2xl bg-[var(--accent-btn)] disabled:opacity-45 text-white text-sm font-semibold flex items-center justify-center gap-1.5"
+              >
+                <Plus className="w-4 h-4" />
+                按当前金额记一笔（{formatMoney(fxLocalNum, localCurrency)}）
+              </button>
             </section>
 
             {/* Tip Calculator Card */}
@@ -866,9 +985,9 @@ export const ToolsTab: React.FC = () => {
                     key={pct}
                     type="button"
                     onClick={() => setSelectedTipPct(pct)}
-                    className={`min-h-[42px] rounded-xl text-xs font-bold tabular-nums transition-colors ${
+                    className={`min-h-[44px] rounded-xl text-xs font-bold tabular-nums transition-colors ${
                       selectedTipPct === pct
-                        ? 'bg-[var(--accent)] text-white'
+                        ? 'bg-[var(--accent-btn)] text-white'
                         : 'bg-black/[0.04] dark:bg-white/[0.08] text-[#14181F] dark:text-[#F3F4F6]'
                     }`}
                   >
@@ -885,8 +1004,8 @@ export const ToolsTab: React.FC = () => {
                   </p>
                 </div>
                 <div className="p-3 rounded-xl bg-[var(--accent-soft)]">
-                  <p className="text-[11px] text-[var(--accent)] font-medium">含小费总计</p>
-                  <p className="text-base font-bold tabular-nums mt-0.5 text-[var(--accent)]">
+                  <p className="text-[11px] text-[var(--accent-text)] font-medium">含小费总计</p>
+                  <p className="text-base font-bold tabular-nums mt-0.5 text-[var(--accent-text)]">
                     {formatMoney(totalWithTipLocal, localCurrency)}
                   </p>
                   <p className="text-[11px] text-[#5B6472] dark:text-[#D1D5DB] tabular-nums">
@@ -894,6 +1013,22 @@ export const ToolsTab: React.FC = () => {
                   </p>
                 </div>
               </div>
+
+              <button
+                id="btn-tip-to-expense"
+                type="button"
+                disabled={totalWithTipLocal <= 0}
+                onClick={() =>
+                  openExpenseFromFx(totalWithTipLocal, {
+                    category: 'food',
+                    note: `含 ${selectedTipPct}% 小费（小费 ${formatMoney(tipLocal, localCurrency)}）`,
+                  })
+                }
+                className="w-full min-h-[48px] px-4 rounded-2xl bg-[var(--accent-btn)] disabled:opacity-45 text-white text-sm font-semibold flex items-center justify-center gap-1.5"
+              >
+                <Plus className="w-4 h-4" />
+                按含小费总额记一笔（{formatMoney(totalWithTipLocal, localCurrency)}）
+              </button>
             </section>
           </>
         )}
@@ -905,7 +1040,7 @@ export const ToolsTab: React.FC = () => {
             <section aria-label="全屏超大字沟通卡" className="space-y-2.5">
               <div className="flex items-center justify-between">
                 <h2 className="text-sm font-bold text-[#14181F] dark:text-[#F3F4F6] flex items-center gap-1.5">
-                  <Languages className="w-4 h-4 text-[var(--accent)]" />
+                  <Languages className="w-4 h-4 text-[var(--accent-text)]" />
                   全屏超大字沟通卡
                 </h2>
                 <span className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF]">点击卡片全屏亮给对方看</span>
@@ -932,7 +1067,7 @@ export const ToolsTab: React.FC = () => {
                             重要
                           </span>
                         )}
-                        <span className="text-xs font-bold text-[var(--accent)]">{card.label}</span>
+                        <span className="text-xs font-bold text-[var(--accent-text)]">{card.label}</span>
                       </div>
                       <span className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF] flex items-center gap-1">
                         <Maximize2 className="w-3.5 h-3.5" />
@@ -1039,7 +1174,7 @@ export const ToolsTab: React.FC = () => {
                       <p className="text-sm font-semibold text-[#14181F] dark:text-[#F3F4F6]">
                         {c.label}
                       </p>
-                      <p className="text-xs font-mono text-[var(--accent)] mt-0.5">{c.number}</p>
+                      <p className="text-xs font-mono text-[var(--accent-text)] mt-0.5">{c.number}</p>
                       {c.note && (
                         <p className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF] mt-0.5">{c.note}</p>
                       )}
@@ -1082,7 +1217,7 @@ export const ToolsTab: React.FC = () => {
                 value={expAmount}
                 onChange={(e) => setExpAmount(e.target.value)}
                 placeholder="0"
-                className="w-full min-h-[48px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-xl font-bold tabular-nums outline-none focus:border-[var(--accent)]"
+                className="w-full min-h-[48px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-xl font-bold tabular-nums outline-none focus:border-[var(--accent-btn)]"
               />
             </div>
             <div>
@@ -1092,7 +1227,7 @@ export const ToolsTab: React.FC = () => {
               <select
                 value={expCurrency}
                 onChange={(e) => setExpCurrency(e.target.value)}
-                className="min-h-[48px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-sm font-bold outline-none"
+                className="min-h-[48px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-[16px] font-bold outline-none"
               >
                 {availableCurrencies.map((c) => (
                   <option key={c} value={c}>
@@ -1118,7 +1253,7 @@ export const ToolsTab: React.FC = () => {
                   setExpManualBase((v) => !v);
                   if (!expBaseOverride) setExpBaseOverride(String(autoConvertedBase));
                 }}
-                className="text-[var(--accent)] font-semibold"
+                className="min-h-[44px] px-2 -my-2 text-[var(--accent-text)] font-semibold"
               >
                 {expManualBase ? '恢复自动' : '手动微调'}
               </button>
@@ -1130,7 +1265,7 @@ export const ToolsTab: React.FC = () => {
                 value={expBaseOverride}
                 onChange={(e) => setExpBaseOverride(e.target.value)}
                 placeholder={`输入实际 ${baseCurrency} 入账金额`}
-                className="w-full min-h-[40px] px-3 rounded-lg bg-white dark:bg-[#161A22] border border-black/10 dark:border-white/10 text-sm tabular-nums outline-none"
+                className="w-full min-h-[44px] px-3 rounded-lg bg-white dark:bg-[#161A22] border border-black/10 dark:border-white/10 text-[16px] tabular-nums outline-none"
               />
             )}
           </div>
@@ -1146,7 +1281,7 @@ export const ToolsTab: React.FC = () => {
               value={expTitle}
               onChange={(e) => setExpTitle(e.target.value)}
               placeholder="例如：岚山抹茶拿铁、打车回酒店"
-              className="w-full min-h-[44px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-sm outline-none focus:border-[var(--accent)]"
+              className="w-full min-h-[44px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-[16px] outline-none focus:border-[var(--accent-btn)]"
             />
           </div>
 
@@ -1160,9 +1295,9 @@ export const ToolsTab: React.FC = () => {
                   key={cat}
                   type="button"
                   onClick={() => setExpCategory(cat)}
-                  className={`min-h-[36px] px-3 rounded-xl text-xs font-semibold ${
+                  className={`min-h-[44px] px-3 rounded-xl text-xs font-semibold ${
                     expCategory === cat
-                      ? 'bg-[var(--accent)] text-white'
+                      ? 'bg-[var(--accent-btn)] text-white'
                       : 'bg-black/[0.04] dark:bg-white/[0.08] text-[#5B6472] dark:text-[#D1D5DB]'
                   }`}
                 >
@@ -1180,7 +1315,7 @@ export const ToolsTab: React.FC = () => {
               <select
                 value={expDay}
                 onChange={(e) => setExpDay(Number(e.target.value))}
-                className="w-full min-h-[42px] px-2.5 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-xs outline-none"
+                className="w-full min-h-[44px] px-2.5 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-[16px] outline-none"
               >
                 {activeTrip.days.map((d) => (
                   <option key={d.dayNumber} value={d.dayNumber}>
@@ -1196,7 +1331,7 @@ export const ToolsTab: React.FC = () => {
               <select
                 value={expStatus}
                 onChange={(e) => setExpStatus(e.target.value as ExpenseStatus)}
-                className="w-full min-h-[42px] px-2.5 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-xs outline-none"
+                className="w-full min-h-[44px] px-2.5 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-[16px] outline-none"
               >
                 <option value="spent">实付</option>
                 <option value="prepaid">预付</option>
@@ -1210,7 +1345,7 @@ export const ToolsTab: React.FC = () => {
               <select
                 value={expMethod}
                 onChange={(e) => setExpMethod(e.target.value as PaymentMethod)}
-                className="w-full min-h-[42px] px-2.5 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-xs outline-none"
+                className="w-full min-h-[44px] px-2.5 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-[16px] outline-none"
               >
                 {(Object.keys(PAYMENT_LABEL) as PaymentMethod[]).map((m) => (
                   <option key={m} value={m}>
@@ -1230,17 +1365,32 @@ export const ToolsTab: React.FC = () => {
               value={expNote}
               onChange={(e) => setExpNote(e.target.value)}
               placeholder="例如：含税、两人 AA"
-              className="w-full min-h-[44px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-sm outline-none"
+              className="w-full min-h-[44px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-[16px] outline-none"
             />
           </div>
 
           <button
             id="expense-submit-btn"
             type="submit"
-            className="w-full min-h-[48px] rounded-2xl bg-[var(--accent)] text-white text-sm font-semibold"
+            className="w-full min-h-[48px] rounded-2xl bg-[var(--accent-btn)] text-white text-sm font-semibold"
           >
             {editingExpenseId ? '保存账目修改' : '保存支出'}
           </button>
+
+          {editingExpenseId && (
+            <button
+              type="button"
+              onClick={() => {
+                const targetId = editingExpenseId;
+                setExpenseSheetOpen(false);
+                handleDeleteExpense(targetId);
+              }}
+              className="w-full min-h-[44px] rounded-2xl bg-rose-500/10 text-rose-700 dark:text-rose-300 text-xs font-semibold flex items-center justify-center gap-1.5"
+            >
+              <Trash2 className="w-4 h-4" />
+              删除这笔账目
+            </button>
+          )}
         </form>
       </BottomSheet>
 
@@ -1261,7 +1411,7 @@ export const ToolsTab: React.FC = () => {
               value={newPhraseLabel}
               onChange={(e) => setNewPhraseLabel(e.target.value)}
               placeholder="例如：不加香菜 / 找洗手间"
-              className="w-full min-h-[44px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-sm outline-none"
+              className="w-full min-h-[44px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-[16px] outline-none"
             />
           </div>
           <div>
@@ -1274,7 +1424,7 @@ export const ToolsTab: React.FC = () => {
               value={newPhraseLocal}
               onChange={(e) => setNewPhraseLocal(e.target.value)}
               placeholder="输入给当地司机/店员看的大字原文"
-              className="w-full p-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-sm outline-none resize-none"
+              className="w-full p-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-[16px] outline-none resize-none"
             />
           </div>
           <div>
@@ -1287,7 +1437,7 @@ export const ToolsTab: React.FC = () => {
               value={newPhraseTrans}
               onChange={(e) => setNewPhraseTrans(e.target.value)}
               placeholder="对应的中文含义"
-              className="w-full min-h-[44px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-sm outline-none"
+              className="w-full min-h-[44px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-[16px] outline-none"
             />
           </div>
           <div>
@@ -1299,7 +1449,7 @@ export const ToolsTab: React.FC = () => {
               value={newPhrasePhonetic}
               onChange={(e) => setNewPhrasePhonetic(e.target.value)}
               placeholder="罗马音或谐音提示"
-              className="w-full min-h-[44px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-sm outline-none"
+              className="w-full min-h-[44px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-[16px] outline-none"
             />
           </div>
           <div>
@@ -1311,15 +1461,15 @@ export const ToolsTab: React.FC = () => {
               value={newPhraseContext}
               onChange={(e) => setNewPhraseContext(e.target.value)}
               placeholder="例如：餐厅入座前出示"
-              className="w-full min-h-[44px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-sm outline-none"
+              className="w-full min-h-[44px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-[16px] outline-none"
             />
           </div>
-          <label className="flex items-center gap-2 min-h-[40px] cursor-pointer">
+          <label className="flex items-center gap-2 min-h-[44px] cursor-pointer">
             <input
               type="checkbox"
               checked={newPhraseUrgent}
               onChange={(e) => setNewPhraseUrgent(e.target.checked)}
-              className="w-4 h-4 accent-[var(--accent)]"
+              className="w-4 h-4 accent-[var(--accent-btn)]"
             />
             <span className="text-xs font-medium text-[#14181F] dark:text-[#E5E7EB]">
               标记为重要卡片（如过敏 / 紧急求助）
@@ -1327,7 +1477,7 @@ export const ToolsTab: React.FC = () => {
           </label>
           <button
             type="submit"
-            className="w-full min-h-[48px] rounded-2xl bg-[var(--accent)] text-white text-sm font-semibold"
+            className="w-full min-h-[48px] rounded-2xl bg-[var(--accent-btn)] text-white text-sm font-semibold"
           >
             添加沟通卡
           </button>
@@ -1341,20 +1491,22 @@ export const ToolsTab: React.FC = () => {
           role="dialog"
           aria-modal="true"
           aria-label={activePhrase.label}
-          className={`fixed inset-0 z-[85] flex flex-col justify-between p-6 safe-top safe-bottom transition-colors ${
+          onTouchStart={handlePhraseTouchStart}
+          onTouchEnd={handlePhraseTouchEnd}
+          className={`fixed inset-0 z-[85] flex flex-col justify-between p-6 safe-top safe-bottom transition-colors select-none ${
             phraseDarkBg ? 'bg-[#090B0E] text-white' : 'bg-white text-[#0D1015]'
           }`}
         >
           <div className="flex items-center justify-between gap-2 pt-2">
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 min-w-0">
               {activePhrase.urgent && (
-                <span className="px-2.5 py-1 rounded-full bg-rose-600 text-white text-xs font-bold">
+                <span className="shrink-0 px-2.5 py-1 rounded-full bg-rose-600 text-white text-xs font-bold">
                   IMPORTANT
                 </span>
               )}
-              <span className="text-sm font-bold opacity-75">{activePhrase.label}</span>
+              <span className="text-sm font-bold opacity-75 truncate">{activePhrase.label}</span>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
                 onClick={() => setPhraseDarkBg((v) => !v)}
@@ -1378,7 +1530,7 @@ export const ToolsTab: React.FC = () => {
             </div>
           </div>
 
-          <div className="my-auto py-8 space-y-6">
+          <div className="my-auto py-6 space-y-6">
             <p className="text-[36px] sm:text-[46px] font-extrabold leading-[1.28] tracking-tight whitespace-pre-line break-words">
               {activePhrase.localText}
             </p>
@@ -1389,14 +1541,55 @@ export const ToolsTab: React.FC = () => {
             )}
           </div>
 
-          <div
-            className={`pt-4 border-t space-y-1 ${
-              phraseDarkBg ? 'border-white/15' : 'border-black/10'
-            }`}
-          >
-            <p className="text-base font-semibold">{activePhrase.translation}</p>
-            {activePhrase.context && (
-              <p className="text-xs opacity-65">场景：{activePhrase.context}</p>
+          <div className="space-y-4">
+            <div
+              className={`pt-4 border-t space-y-1 ${
+                phraseDarkBg ? 'border-white/15' : 'border-black/10'
+              }`}
+            >
+              <p className="text-base font-semibold">{activePhrase.translation}</p>
+              {activePhrase.context && (
+                <p className="text-xs opacity-65">场景：{activePhrase.context}</p>
+              )}
+            </div>
+
+            {phraseCards.length > 0 && activePhraseIndex >= 0 && (
+              <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 pt-1">
+                <button
+                  id="phrase-prev-btn"
+                  type="button"
+                  disabled={phraseCards.length <= 1}
+                  onClick={goPrevPhrase}
+                  className={`min-h-[48px] px-3 rounded-2xl text-sm font-bold flex items-center justify-center gap-1 transition-colors disabled:opacity-35 ${
+                    phraseDarkBg
+                      ? 'bg-white/15 active:bg-white/25 text-white'
+                      : 'bg-black/[0.07] active:bg-black/12 text-[#0D1015]'
+                  }`}
+                >
+                  <ChevronLeft className="w-4 h-4 shrink-0" />
+                  上一张
+                </button>
+                <span
+                  id="phrase-counter"
+                  className="px-2 text-xs font-bold tabular-nums opacity-75 text-center"
+                >
+                  第 {activePhraseIndex + 1} / {phraseCards.length} 张
+                </span>
+                <button
+                  id="phrase-next-btn"
+                  type="button"
+                  disabled={phraseCards.length <= 1}
+                  onClick={goNextPhrase}
+                  className={`min-h-[48px] px-3 rounded-2xl text-sm font-bold flex items-center justify-center gap-1 transition-colors disabled:opacity-35 ${
+                    phraseDarkBg
+                      ? 'bg-white/15 active:bg-white/25 text-white'
+                      : 'bg-black/[0.07] active:bg-black/12 text-[#0D1015]'
+                  }`}
+                >
+                  下一张
+                  <ChevronRight className="w-4 h-4 shrink-0" />
+                </button>
+              </div>
             )}
           </div>
         </div>
