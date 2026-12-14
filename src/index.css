@@ -198,3 +198,19 @@ html[data-color-style="minimal"] .vibrant-surface-reset {
 .animate-sheet-up {
   animation: sheet-up 0.24s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
+
+@keyframes search-highlight-pulse {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 45%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 18%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 0%, transparent);
+  }
+}
+
+.search-highlight-ring {
+  animation: search-highlight-pulse 0.75s ease-out 2;
+}

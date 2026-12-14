@@ -80,10 +80,14 @@ src/
     workspaceSync.ts           # Bidirectional full-workspace GitHub private repo sync (incremental trips, blobs, manifest, tombstones)
     icons.ts                   # Semantic category & transport-mode icon resolution across tabs
     itinerary.ts               # Pure helpers for slot-level activity alternatives & promotion
+    time.ts                    # Offline Intl.DateTimeFormat dual-timezone clock & next-up countdown helpers
+    search.ts                  # Offline full-trip Spotlight search engine (including activity alternatives & meal options)
     ios.ts                     # Clipboard, Maps/tel/WhatsApp URLs, currency, SW delta update helpers
     useCopyFeedback.ts         # In-place "Copied" button feedback hook for confirmation codes
   components/
-    itinerary/                 # ActivityEditSheet (mobile quick add/edit, reorder & Plan B editor)
+    itinerary/                 # ActivityEditSheet & MealEditSheet (mobile quick editing, reorder & Plan B editor)
+    search/                    # GlobalSearchSheet (global search BottomSheet with quick filters & cross-tab jump)
+    tools/                     # BudgetEditSheet (mobile quick editing for total & category budgets)
     tabs/                      # ItineraryTab, ChecklistsTab, VaultTab, ToolsTab, TripsTab
     ui/                        # BottomSheet (z-[60], pull-to-dismiss), Toast (Undo support)
 docs/MD_TO_JSON_PROMPT.md      # LLM prompt spec for converting Markdown guides to .trip.json

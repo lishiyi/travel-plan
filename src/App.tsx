@@ -2,6 +2,7 @@ import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'rea
 import { CalendarDays, CheckSquare, Ticket, Wallet, FolderKanban, RefreshCw } from 'lucide-react';
 import { AppProvider, useApp, type TabKey } from './context/AppContext';
 import { Toast } from './components/ui/Toast';
+import { GlobalSearchSheet } from './components/search/GlobalSearchSheet';
 import { ItineraryTab } from './components/tabs/ItineraryTab';
 import { computeTripPhase } from './lib/ios';
 
@@ -39,6 +40,7 @@ const AppShell: React.FC = () => {
     setActiveTab,
     activeTrip,
     focusedHotelId,
+    pendingNavTarget,
     preferences,
     loading,
     pendingUpdate,
@@ -54,13 +56,13 @@ const AppShell: React.FC = () => {
     return () => cancelAnimationFrame(id);
   }, []);
 
-  // Reset scroll position to top when switching tabs, preserving jumpToHotelInVault scroll targeting
+  // Reset scroll position to top when switching tabs, preserving deep-link scroll targeting
   useEffect(() => {
     if (prevTabRef.current === activeTab) return;
     prevTabRef.current = activeTab;
-    if (activeTab === 'vault' && focusedHotelId) return;
+    if ((activeTab === 'vault' && focusedHotelId) || pendingNavTarget) return;
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
-  }, [activeTab, focusedHotelId]);
+  }, [activeTab, focusedHotelId, pendingNavTarget]);
 
   const criticalPreTripRemaining = useMemo(() => {
     if (!activeTrip) return 0;
@@ -169,6 +171,7 @@ const AppShell: React.FC = () => {
         </div>
       </nav>
 
+      <GlobalSearchSheet />
       <Toast />
     </div>
   );

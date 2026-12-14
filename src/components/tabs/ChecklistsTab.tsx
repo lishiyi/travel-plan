@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   Copy,
@@ -16,12 +16,22 @@ import { useCopyFeedback } from '../../lib/useCopyFeedback';
 import { BottomSheet } from '../ui/BottomSheet';
 
 export const ChecklistsTab: React.FC = () => {
-  const { activeTrip, updateActiveTrip, checklistMode, setChecklistMode, preferences, showToast } =
-    useApp();
+  const {
+    activeTrip,
+    updateActiveTrip,
+    checklistMode,
+    setChecklistMode,
+    pendingNavTarget,
+    clearPendingNavTarget,
+    preferences,
+    showToast,
+  } = useApp();
   const { isCopied, copyWithFeedback } = useCopyFeedback();
   const isVibrant = preferences.colorStyle === 'vibrant';
 
   const [onlyUnchecked, setOnlyUnchecked] = useState(false);
+  const [highlightedSearchId, setHighlightedSearchId] = useState<string | null>(null);
+  const highlightTimerRef = useRef<number | null>(null);
 
   // Add / Edit item modal state
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -36,6 +46,53 @@ export const ChecklistsTab: React.FC = () => {
   const [sectionSheetOpen, setSectionSheetOpen] = useState(false);
   const [newSectionTitle, setNewSectionTitle] = useState('');
   const [newSectionSubtitle, setNewSectionSubtitle] = useState('');
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current) {
+        window.clearTimeout(highlightTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Consume cross-tab search navigation targeting ChecklistsTab
+  useEffect(() => {
+    if (!pendingNavTarget || pendingNavTarget.tab !== 'checklists' || !activeTrip) return;
+
+    const target = pendingNavTarget;
+    setChecklistMode(target.subTab);
+
+    if (target.itemId && onlyUnchecked) {
+      const targetSections = activeTrip.checklists[target.subTab];
+      const matchedItem = targetSections
+        .flatMap((s) => s.items)
+        .find((i) => i.id === target.itemId);
+      if (matchedItem?.checked) {
+        setOnlyUnchecked(false);
+      }
+    }
+
+    const searchId = target.itemId ? `checklist-item-${target.itemId}` : null;
+    const timer = window.setTimeout(() => {
+      if (searchId) {
+        const el = document.querySelector(`[data-search-id="${searchId}"]`);
+        if (el) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+        setHighlightedSearchId(searchId);
+        if (highlightTimerRef.current) {
+          window.clearTimeout(highlightTimerRef.current);
+        }
+        highlightTimerRef.current = window.setTimeout(() => {
+          setHighlightedSearchId(null);
+          highlightTimerRef.current = null;
+        }, 1500);
+      }
+      clearPendingNavTarget();
+    }, 120);
+
+    return () => window.clearTimeout(timer);
+  }, [pendingNavTarget, activeTrip, onlyUnchecked, setChecklistMode, clearPendingNavTarget]);
 
   if (!activeTrip) return null;
 
@@ -515,8 +572,18 @@ export const ChecklistsTab: React.FC = () => {
                   </p>
                 ) : (
                   <div className="divide-y divide-black/[0.05] dark:divide-white/[0.06]">
-                    {visibleItems.map((item) => (
-                      <div key={item.id} className="px-3 py-2 flex items-start gap-2">
+                    {visibleItems.map((item) => {
+                      const itemSearchId = `checklist-item-${item.id}`;
+                      return (
+                      <div
+                        key={item.id}
+                        data-search-id={itemSearchId}
+                        className={`px-3 py-2 flex items-start gap-2 transition-all ${
+                          highlightedSearchId === itemSearchId
+                            ? 'ring-2 ring-inset ring-[var(--accent)] bg-[var(--accent-soft)]/50 search-highlight-ring'
+                            : ''
+                        }`}
+                      >
                         <button
                           type="button"
                           onClick={() => toggleItem(section.id, item.id)}
@@ -585,7 +652,8 @@ export const ChecklistsTab: React.FC = () => {
                           </button>
                         </div>
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </section>

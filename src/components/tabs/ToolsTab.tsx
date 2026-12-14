@@ -65,9 +65,18 @@ const PAYMENT_LABEL: Record<PaymentMethod, string> = {
 const TIP_PERCENTS = [10, 15, 18, 20];
 
 export const ToolsTab: React.FC = () => {
-  const { activeTrip, updateActiveTrip, preferences, showToast } = useApp();
+  const {
+    activeTrip,
+    updateActiveTrip,
+    pendingNavTarget,
+    clearPendingNavTarget,
+    preferences,
+    showToast,
+  } = useApp();
   const isVibrant = preferences.colorStyle === 'vibrant';
   const [subTab, setSubTab] = useState<ToolsSubTab>('budget');
+  const [highlightedSearchId, setHighlightedSearchId] = useState<string | null>(null);
+  const highlightTimerRef = useRef<number | null>(null);
 
   // --- Budget & Expense state ---
   const [budgetScope, setBudgetScope] = useState<BudgetScope>('committed');
@@ -110,6 +119,62 @@ export const ToolsTab: React.FC = () => {
   const [newPhraseTrans, setNewPhraseTrans] = useState('');
   const [newPhraseContext, setNewPhraseContext] = useState('');
   const [newPhraseUrgent, setNewPhraseUrgent] = useState(false);
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current) {
+        window.clearTimeout(highlightTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Consume cross-tab search navigation targeting ToolsTab guide section
+  useEffect(() => {
+    if (!pendingNavTarget || pendingNavTarget.tab !== 'tools' || !activeTrip) return;
+
+    const target = pendingNavTarget;
+    setSubTab(target.subTab);
+
+    if (target.section === 'phrases' && target.itemId && target.openFullscreen) {
+      const matched = activeTrip.guide.phraseCards.find((c) => c.id === target.itemId);
+      if (matched) {
+        setPhraseDarkBg(false);
+        setActivePhrase(matched);
+      }
+    }
+
+    if (target.section === 'tips' && target.itemId) {
+      setOpenTipIds((prev) => ({ ...prev, [target.itemId!]: true }));
+    }
+
+    const searchId = target.itemId
+      ? target.section === 'phrases'
+        ? `tools-phrase-${target.itemId}`
+        : target.section === 'tips'
+          ? `tools-tip-${target.itemId}`
+          : `tools-${target.itemId}`
+      : null;
+
+    const timer = window.setTimeout(() => {
+      if (searchId) {
+        const el = document.querySelector(`[data-search-id="${searchId}"]`);
+        if (el) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+        setHighlightedSearchId(searchId);
+        if (highlightTimerRef.current) {
+          window.clearTimeout(highlightTimerRef.current);
+        }
+        highlightTimerRef.current = window.setTimeout(() => {
+          setHighlightedSearchId(null);
+          highlightTimerRef.current = null;
+        }, 1500);
+      }
+      clearPendingNavTarget();
+    }, 120);
+
+    return () => window.clearTimeout(timer);
+  }, [pendingNavTarget, activeTrip, clearPendingNavTarget]);
 
   const cur = activeTrip?.currency;
   const baseCurrency = cur?.baseCurrency ?? 'USD';
@@ -1245,21 +1310,26 @@ export const ToolsTab: React.FC = () => {
               </div>
 
               <div className="grid grid-cols-1 gap-2.5">
-                {activeTrip.guide.phraseCards.map((card) => (
+                {activeTrip.guide.phraseCards.map((card) => {
+                  const phraseSearchId = `tools-phrase-${card.id}`;
+                  return (
                   <button
                     key={card.id}
                     id={`phrase-card-${card.id}`}
+                    data-search-id={phraseSearchId}
                     type="button"
                     onClick={() => {
                       setPhraseDarkBg(false);
                       setActivePhrase(card);
                     }}
-                    className={`relative overflow-hidden w-full text-left surface-card rounded-2xl p-4 active:scale-[0.99] transition-transform ${
-                      card.urgent
-                        ? isVibrant
-                          ? 'pl-[18px] ring-1 ring-rose-500/40'
-                          : 'ring-1 ring-rose-500/40'
-                        : ''
+                    className={`relative overflow-hidden w-full text-left surface-card rounded-2xl p-4 active:scale-[0.99] transition-all ${
+                      highlightedSearchId === phraseSearchId
+                        ? 'ring-2 ring-[var(--accent)] search-highlight-ring'
+                        : card.urgent
+                          ? isVibrant
+                            ? 'pl-[18px] ring-1 ring-rose-500/40'
+                            : 'ring-1 ring-rose-500/40'
+                          : ''
                     }`}
                   >
                     {card.urgent && isVibrant && (
@@ -1295,7 +1365,8 @@ export const ToolsTab: React.FC = () => {
                       <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF]">{card.translation}</p>
                     </div>
                   </button>
-                ))}
+                  );
+                })}
               </div>
             </section>
 
@@ -1305,8 +1376,17 @@ export const ToolsTab: React.FC = () => {
                 <h2 className="text-sm font-bold text-[#14181F] dark:text-[#F3F4F6]">避坑锦囊</h2>
                 {activeTrip.guide.tips.map((tip) => {
                   const isOpen = Boolean(openTipIds[tip.id]);
+                  const tipSearchId = `tools-tip-${tip.id}`;
                   return (
-                    <div key={tip.id} className="surface-card rounded-2xl overflow-hidden">
+                    <div
+                      key={tip.id}
+                      data-search-id={tipSearchId}
+                      className={`surface-card rounded-2xl overflow-hidden transition-all ${
+                        highlightedSearchId === tipSearchId
+                          ? 'ring-2 ring-[var(--accent)] search-highlight-ring'
+                          : ''
+                      }`}
+                    >
                       <button
                         type="button"
                         onClick={() =>
@@ -1352,7 +1432,14 @@ export const ToolsTab: React.FC = () => {
               </h2>
 
               {activeTrip.guide.emergency.insurance && (
-                <div className="surface-card rounded-2xl p-4 space-y-2">
+                <div
+                  data-search-id="tools-emergency-insurance"
+                  className={`surface-card rounded-2xl p-4 space-y-2 transition-all ${
+                    highlightedSearchId === 'tools-emergency-insurance'
+                      ? 'ring-2 ring-[var(--accent)] search-highlight-ring'
+                      : ''
+                  }`}
+                >
                   <p className="text-sm font-bold text-[#14181F] dark:text-[#F3F4F6]">
                     {activeTrip.guide.emergency.insurance.provider}
                   </p>
@@ -1384,8 +1471,18 @@ export const ToolsTab: React.FC = () => {
               )}
 
               <div className="surface-card rounded-2xl divide-y divide-black/[0.05] dark:divide-white/[0.06]">
-                {activeTrip.guide.emergency.contacts.map((c, idx) => (
-                  <div key={idx} className="p-3.5 flex items-center justify-between gap-3">
+                {activeTrip.guide.emergency.contacts.map((c, idx) => {
+                  const contactSearchId = `tools-emergency-contact-${idx}`;
+                  return (
+                  <div
+                    key={idx}
+                    data-search-id={contactSearchId}
+                    className={`p-3.5 flex items-center justify-between gap-3 transition-all ${
+                      highlightedSearchId === contactSearchId
+                        ? 'ring-2 ring-inset ring-[var(--accent)] bg-[var(--accent-soft)]/50 search-highlight-ring'
+                        : ''
+                    }`}
+                  >
                     <div className="min-w-0">
                       <p className="text-sm font-semibold text-[#14181F] dark:text-[#F3F4F6]">
                         {c.label}
@@ -1404,7 +1501,8 @@ export const ToolsTab: React.FC = () => {
                       拨打
                     </a>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             </section>
           </>

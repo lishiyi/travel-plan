@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { AppPreferences, Trip } from '../types/trip';
+import type { SearchTarget } from '../lib/search';
 import { createDemoTrip } from '../data/demoTrip';
 import { deriveThemeTokens } from '../lib/color';
 import { deleteTrip, getAllTrips, saveTrip } from '../lib/db';
@@ -57,6 +58,12 @@ interface AppContextValue {
   jumpToHotelInVault: (hotelId: string) => void;
   clearFocusedHotel: () => void;
   jumpToPreTripChecklist: () => void;
+  pendingNavTarget: SearchTarget | null;
+  navigateToSearchTarget: (target: SearchTarget) => void;
+  clearPendingNavTarget: () => void;
+  isSearchOpen: boolean;
+  openSearch: () => void;
+  closeSearch: () => void;
   preferences: AppPreferences;
   resolvedDark: boolean;
   updatePreferences: (patch: Partial<AppPreferences>) => void;
@@ -102,6 +109,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [checklistMode, setChecklistMode] = useState<ChecklistTabMode>('preTrip');
   const [vaultFilter, setVaultFilter] = useState<VaultFilterMode>('all');
   const [focusedHotelId, setFocusedHotelId] = useState<string | null>(null);
+  const [pendingNavTarget, setPendingNavTarget] = useState<SearchTarget | null>(null);
+  const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [preferences, setPreferences] = useState<AppPreferences>(() => loadPreferences());
   const [resolvedDark, setResolvedDark] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
@@ -373,6 +382,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const selectTrip = useCallback((tripId: string) => {
     setActiveTripId(tripId);
     saveActiveTripId(tripId);
+    setPendingNavTarget(null);
+    setIsSearchOpen(false);
     touchPreferencesUpdatedAt();
   }, []);
 
@@ -491,6 +502,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setActiveTab('checklists');
   }, []);
 
+  const navigateToSearchTarget = useCallback((target: SearchTarget) => {
+    if (target.tab === 'vault') {
+      setVaultFilter(target.subFilter);
+    } else if (target.tab === 'checklists') {
+      setChecklistMode(target.subTab);
+    }
+    setPendingNavTarget(target);
+    setActiveTab(target.tab);
+  }, []);
+
+  const clearPendingNavTarget = useCallback(() => setPendingNavTarget(null), []);
+  const openSearch = useCallback(() => setIsSearchOpen(true), []);
+  const closeSearch = useCallback(() => setIsSearchOpen(false), []);
+
   const value: AppContextValue = {
     trips,
     activeTrip,
@@ -505,6 +530,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     jumpToHotelInVault,
     clearFocusedHotel,
     jumpToPreTripChecklist,
+    pendingNavTarget,
+    navigateToSearchTarget,
+    clearPendingNavTarget,
+    isSearchOpen,
+    openSearch,
+    closeSearch,
     preferences,
     resolvedDark,
     updatePreferences,

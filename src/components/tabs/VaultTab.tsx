@@ -68,6 +68,8 @@ export const VaultTab: React.FC = () => {
     setVaultFilter,
     focusedHotelId,
     clearFocusedHotel,
+    pendingNavTarget,
+    clearPendingNavTarget,
     preferences,
     showToast,
   } = useApp();
@@ -82,6 +84,8 @@ export const VaultTab: React.FC = () => {
     note?: string;
     url: string;
   } | null>(null);
+  const [highlightedSearchId, setHighlightedSearchId] = useState<string | null>(null);
+  const [pendingViewerDocId, setPendingViewerDocId] = useState<string | null>(null);
   const [pendingDeleteDoc, setPendingDeleteDoc] = useState<VaultDocument | null>(null);
   const [expandedTemplateKey, setExpandedTemplateKey] = useState<string | null>(null);
 
@@ -94,6 +98,15 @@ export const VaultTab: React.FC = () => {
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const uploadTargetDocIdRef = useRef<string | null>(null);
+  const highlightTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current) {
+        window.clearTimeout(highlightTimerRef.current);
+      }
+    };
+  }, []);
 
   // Scroll to focused hotel when jumped from Itinerary
   useEffect(() => {
@@ -107,6 +120,56 @@ export const VaultTab: React.FC = () => {
     }, 120);
     return () => window.clearTimeout(timer);
   }, [focusedHotelId, clearFocusedHotel]);
+
+  // Consume cross-tab search navigation targeting VaultTab
+  useEffect(() => {
+    if (!pendingNavTarget || pendingNavTarget.tab !== 'vault' || !activeTrip) return;
+
+    const target = pendingNavTarget;
+    setVaultFilter(target.subFilter);
+
+    if (target.subFilter === 'documents' && target.openViewer) {
+      setPendingViewerDocId(target.itemId);
+    }
+
+    const searchId = `vault-${target.subFilter}-${target.itemId}`;
+    const timer = window.setTimeout(() => {
+      const el = document.querySelector(`[data-search-id="${searchId}"]`);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+      setHighlightedSearchId(searchId);
+      if (highlightTimerRef.current) {
+        window.clearTimeout(highlightTimerRef.current);
+      }
+      highlightTimerRef.current = window.setTimeout(() => {
+        setHighlightedSearchId(null);
+        highlightTimerRef.current = null;
+      }, 1500);
+      clearPendingNavTarget();
+    }, 120);
+
+    return () => window.clearTimeout(timer);
+  }, [pendingNavTarget, activeTrip, setVaultFilter, clearPendingNavTarget]);
+
+  // Open fullscreen QR/voucher viewer once blobUrls finishes hydrating
+  useEffect(() => {
+    if (!pendingViewerDocId || !activeTrip) return;
+    const doc = activeTrip.vault.documents.find((d) => d.id === pendingViewerDocId);
+    if (!doc || !doc.blobKey) {
+      setPendingViewerDocId(null);
+      return;
+    }
+    const url = blobUrls[doc.blobKey];
+    if (!url) return;
+    setViewerDoc({
+      id: doc.id,
+      title: doc.title,
+      note: doc.note,
+      url,
+    });
+    setPendingViewerDocId(null);
+  }, [pendingViewerDocId, blobUrls, activeTrip]);
 
   // Hydrate offline image blobs from IndexedDB
   useEffect(() => {
@@ -380,8 +443,17 @@ export const VaultTab: React.FC = () => {
             {flights.map((flt) => {
               const pnrCopyKey = `flt-pnr-${flt.id}`;
               const pnrCopied = isCopied(pnrCopyKey);
+              const fltSearchId = `vault-flights-${flt.id}`;
               return (
-                <article key={flt.id} className="surface-card relative rounded-2xl overflow-hidden">
+                <article
+                  key={flt.id}
+                  data-search-id={fltSearchId}
+                  className={`surface-card relative rounded-2xl overflow-hidden transition-all ${
+                    highlightedSearchId === fltSearchId
+                      ? 'ring-2 ring-[var(--accent)] search-highlight-ring'
+                      : ''
+                  }`}
+                >
                   {/* Top Boarding Strip */}
                   <div
                     className={`relative overflow-hidden px-4 pt-3.5 pb-3 flex items-center justify-between gap-2 ${
@@ -550,6 +622,8 @@ export const VaultTab: React.FC = () => {
             </div>
 
             {hotels.map((hotel) => {
+              const hotelSearchId = `vault-hotels-${hotel.id}`;
+              const isSearchHighlighted = highlightedSearchId === hotelSearchId;
               const isFocused = focusedHotelId === hotel.id;
               const hotelCodeKey = `hotel-code-${hotel.id}`;
               const hotelCodeCopied = isCopied(hotelCodeKey);
@@ -557,9 +631,16 @@ export const VaultTab: React.FC = () => {
                 <article
                   key={hotel.id}
                   id={`vault-hotel-${hotel.id}`}
+                  data-search-id={hotelSearchId}
                   className={`surface-card rounded-2xl overflow-hidden transition-all ${
                     isVibrant ? '' : 'p-4 space-y-3'
-                  } ${isFocused ? 'ring-2 ring-[var(--accent-btn)]' : ''}`}
+                  } ${
+                    isSearchHighlighted
+                      ? 'ring-2 ring-[var(--accent)] search-highlight-ring'
+                      : isFocused
+                        ? 'ring-2 ring-[var(--accent-btn)]'
+                        : ''
+                  }`}
                 >
                   {isVibrant && (
                     <div
@@ -763,6 +844,7 @@ export const VaultTab: React.FC = () => {
             </div>
 
             {bookings.map((bk) => {
+              const bookingSearchId = `vault-bookings-${bk.id}`;
               const bookingCodeKey = `booking-code-${bk.id}`;
               const bookingCodeCopied = isCopied(bookingCodeKey);
               const bkVisual = resolveBookingVisual(bk);
@@ -770,8 +852,13 @@ export const VaultTab: React.FC = () => {
               return (
                 <article
                   key={bk.id}
-                  className={`relative overflow-hidden surface-card rounded-2xl p-4 ${
+                  data-search-id={bookingSearchId}
+                  className={`relative overflow-hidden surface-card rounded-2xl p-4 transition-all ${
                     isVibrant ? 'pl-[18px]' : ''
+                  } ${
+                    highlightedSearchId === bookingSearchId
+                      ? 'ring-2 ring-[var(--accent)] search-highlight-ring'
+                      : ''
                   }`}
                 >
                   {isVibrant && (
@@ -964,10 +1051,16 @@ export const VaultTab: React.FC = () => {
                       const previewUrl = blobUrls[doc.blobKey!];
                       const docVisual = resolveDocumentVisual(doc.category);
                       const DocIcon = docVisual.icon;
+                      const docSearchId = `vault-documents-${doc.id}`;
                       return (
                         <article
                           key={doc.id}
-                          className="surface-card rounded-2xl overflow-hidden flex flex-col"
+                          data-search-id={docSearchId}
+                          className={`surface-card rounded-2xl overflow-hidden flex flex-col transition-all ${
+                            highlightedSearchId === docSearchId
+                              ? 'ring-2 ring-[var(--accent)] search-highlight-ring'
+                              : ''
+                          }`}
                         >
                           <button
                             type="button"
@@ -1043,8 +1136,17 @@ export const VaultTab: React.FC = () => {
                     {pendingDocs.map((doc) => {
                       const docVisual = resolveDocumentVisual(doc.category);
                       const DocIcon = docVisual.icon;
+                      const docSearchId = `vault-documents-${doc.id}`;
                       return (
-                        <article key={doc.id} className="surface-card rounded-2xl p-4 space-y-3">
+                        <article
+                          key={doc.id}
+                          data-search-id={docSearchId}
+                          className={`surface-card rounded-2xl p-4 space-y-3 transition-all ${
+                            highlightedSearchId === docSearchId
+                              ? 'ring-2 ring-[var(--accent)] search-highlight-ring'
+                              : ''
+                          }`}
+                        >
                           <div className="flex items-start justify-between gap-2">
                             <div className="min-w-0">
                               <span

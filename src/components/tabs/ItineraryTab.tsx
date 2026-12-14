@@ -19,6 +19,7 @@ import {
   Pencil,
   Phone,
   Plus,
+  Search,
   ShieldAlert,
   Sparkles,
   Star,
@@ -92,6 +93,9 @@ export const ItineraryTab: React.FC = () => {
     showToast,
     jumpToHotelInVault,
     jumpToPreTripChecklist,
+    pendingNavTarget,
+    clearPendingNavTarget,
+    openSearch,
   } = useApp();
   const { isCopied, copyWithFeedback } = useCopyFeedback();
 
@@ -99,6 +103,7 @@ export const ItineraryTab: React.FC = () => {
 
   const [nowTick, setNowTick] = useState<Date>(() => new Date());
   const [selectedDayNum, setSelectedDayNum] = useState<number>(1);
+  const [highlightedSearchId, setHighlightedSearchId] = useState<string | null>(null);
   const [expandedActivities, setExpandedActivities] = useState<Record<string, boolean>>({});
   const [expandedAltMeals, setExpandedAltMeals] = useState<Record<string, boolean>>({});
   const [showOverview, setShowOverview] = useState(false);
@@ -112,6 +117,7 @@ export const ItineraryTab: React.FC = () => {
   const stickyBarRef = useRef<HTMLDivElement | null>(null);
   const dayContentTopRef = useRef<HTMLDivElement | null>(null);
   const dayPillRefs = useRef<Record<number, HTMLButtonElement | null>>({});
+  const highlightTimerRef = useRef<number | null>(null);
 
   // Quick carry add state
   const [addingCarry, setAddingCarry] = useState(false);
@@ -188,6 +194,63 @@ export const ItineraryTab: React.FC = () => {
       pill.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
     }
   }, [selectedDayNum, activeTrip?.id]);
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current) {
+        window.clearTimeout(highlightTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Consume cross-tab search navigation targeting ItineraryTab
+  useEffect(() => {
+    if (!pendingNavTarget || pendingNavTarget.tab !== 'itinerary' || !activeTrip) return;
+
+    const target = pendingNavTarget;
+    setSelectedDayNum(target.dayNumber);
+
+    const searchId = target.itemId
+      ? target.section === 'activities'
+        ? `itinerary-activity-${target.itemId}`
+        : target.section === 'carry'
+          ? `itinerary-carry-${target.itemId}`
+          : target.section === 'meals'
+            ? `itinerary-meal-${target.itemId}`
+            : `itinerary-journal-${target.itemId}`
+      : null;
+
+    if (target.section === 'activities' && target.itemId && target.alternativeId) {
+      const day = activeTrip.days.find((d) => d.dayNumber === target.dayNumber);
+      const act = day?.activities.find((a) => a.id === target.itemId);
+      const alt = act?.alternatives?.find((a) => a.id === target.alternativeId);
+      if (alt && act?.activeAlternativeId !== target.alternativeId) {
+        showToast(`已定位至备选「${alt.label}」，可在卡片内一键切换`);
+      }
+    }
+
+    const scrollTimer = window.setTimeout(() => {
+      const targetEl = searchId
+        ? document.querySelector(`[data-search-id="${searchId}"]`)
+        : document.getElementById(`itinerary-sec-${target.section}`);
+      if (targetEl) {
+        targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+      if (searchId) {
+        setHighlightedSearchId(searchId);
+        if (highlightTimerRef.current) {
+          window.clearTimeout(highlightTimerRef.current);
+        }
+        highlightTimerRef.current = window.setTimeout(() => {
+          setHighlightedSearchId(null);
+          highlightTimerRef.current = null;
+        }, 1500);
+      }
+      clearPendingNavTarget();
+    }, 120);
+
+    return () => window.clearTimeout(scrollTimer);
+  }, [pendingNavTarget, activeTrip, clearPendingNavTarget, showToast]);
 
   if (!activeTrip || !phase) return null;
 
@@ -678,17 +741,28 @@ export const ItineraryTab: React.FC = () => {
                   {activeTrip.destination} · {activeTrip.startDate} 至 {activeTrip.endDate}
                 </p>
               </div>
-              {activeTrip.overview && (
+              <div className="shrink-0 flex items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() => setShowOverview((v) => !v)}
-                  aria-expanded={showOverview}
-                  className="shrink-0 min-h-[44px] px-3 rounded-2xl text-xs font-semibold bg-white/18 hover:bg-white/25 text-white border border-white/25 flex items-center gap-1.5 transition-colors active:scale-[0.98]"
+                  id="itinerary-hero-search-btn"
+                  onClick={openSearch}
+                  aria-label="全局搜索"
+                  className="shrink-0 min-w-[44px] min-h-[44px] rounded-2xl bg-white/18 hover:bg-white/25 text-white border border-white/25 flex items-center justify-center transition-colors active:scale-[0.98]"
                 >
-                  <Sparkles className="w-3.5 h-3.5 text-white" />
-                  总览
+                  <Search className="w-4 h-4 text-white" />
                 </button>
-              )}
+                {activeTrip.overview && (
+                  <button
+                    type="button"
+                    onClick={() => setShowOverview((v) => !v)}
+                    aria-expanded={showOverview}
+                    className="shrink-0 min-h-[44px] px-3 rounded-2xl text-xs font-semibold bg-white/18 hover:bg-white/25 text-white border border-white/25 flex items-center gap-1.5 transition-colors active:scale-[0.98]"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 text-white" />
+                    总览
+                  </button>
+                )}
+              </div>
             </div>
 
             {/* Dual Timezone Clock Capsule */}
@@ -770,17 +844,28 @@ export const ItineraryTab: React.FC = () => {
                   {activeTrip.destination} · {activeTrip.startDate} 至 {activeTrip.endDate}
                 </p>
               </div>
-              {activeTrip.overview && (
+              <div className="shrink-0 flex items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() => setShowOverview((v) => !v)}
-                  aria-expanded={showOverview}
-                  className="shrink-0 min-h-[44px] px-3 rounded-xl text-xs font-medium bg-black/[0.04] dark:bg-white/[0.07] text-[#14181F] dark:text-[#F3F4F6] flex items-center gap-1.5"
+                  id="itinerary-hero-search-btn"
+                  onClick={openSearch}
+                  aria-label="全局搜索"
+                  className="shrink-0 min-w-[44px] min-h-[44px] rounded-xl bg-black/[0.04] dark:bg-white/[0.07] text-[#14181F] dark:text-[#F3F4F6] flex items-center justify-center active:opacity-75"
                 >
-                  <Sparkles className="w-3.5 h-3.5 text-[var(--accent-text)]" />
-                  总览
+                  <Search className="w-4 h-4 text-[var(--accent-text)]" />
                 </button>
-              )}
+                {activeTrip.overview && (
+                  <button
+                    type="button"
+                    onClick={() => setShowOverview((v) => !v)}
+                    aria-expanded={showOverview}
+                    className="shrink-0 min-h-[44px] px-3 rounded-xl text-xs font-medium bg-black/[0.04] dark:bg-white/[0.07] text-[#14181F] dark:text-[#F3F4F6] flex items-center gap-1.5"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                    总览
+                  </button>
+                )}
+              </div>
             </div>
 
             {/* Dual Timezone Clock Capsule (Minimal Mode) */}
@@ -882,22 +967,33 @@ export const ItineraryTab: React.FC = () => {
         className="sticky sticky-below-shield z-30 top-header-bar border-b border-black/[0.06] dark:border-white/[0.07]"
       >
         {showCompactTitle && (
-          <button
-            type="button"
-            onClick={scrollToTop}
-            aria-label="回到行程顶部"
-            className="w-full min-h-[44px] px-4 py-1 flex items-center justify-between gap-2 text-left border-b border-black/[0.04] dark:border-white/[0.06] active:opacity-75"
-          >
-            <span className="text-xs font-semibold text-[#14181F] dark:text-[#F3F4F6] truncate">
-              {activeTrip.title}
-            </span>
-            <span className="shrink-0 inline-flex items-center gap-1.5">
-              <span className="text-[11px] font-bold tabular-nums px-2 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent-text)]">
-                Day {currentDay.dayNumber}
+          <div className="w-full min-h-[44px] pl-4 pr-2 py-0.5 flex items-center justify-between gap-1 border-b border-black/[0.04] dark:border-white/[0.06]">
+            <button
+              type="button"
+              onClick={scrollToTop}
+              aria-label="回到行程顶部"
+              className="min-w-0 flex-1 min-h-[44px] flex items-center justify-between gap-2 text-left active:opacity-75"
+            >
+              <span className="text-xs font-semibold text-[#14181F] dark:text-[#F3F4F6] truncate">
+                {activeTrip.title}
               </span>
-              <ArrowUp className="w-3.5 h-3.5 text-[#5B6472] dark:text-[#9CA3AF]" />
-            </span>
-          </button>
+              <span className="shrink-0 inline-flex items-center gap-1.5">
+                <span className="text-[11px] font-bold tabular-nums px-2 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent-text)]">
+                  Day {currentDay.dayNumber}
+                </span>
+                <ArrowUp className="w-3.5 h-3.5 text-[#5B6472] dark:text-[#9CA3AF]" />
+              </span>
+            </button>
+            <button
+              type="button"
+              id="itinerary-sticky-search-btn"
+              onClick={openSearch}
+              aria-label="全局搜索"
+              className="shrink-0 min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center text-[var(--accent-text)] active:bg-black/5 dark:active:bg-white/10"
+            >
+              <Search className="w-4 h-4" />
+            </button>
+          </div>
         )}
 
         {/* Horizontal Scrollable Day Capsules */}
@@ -1160,16 +1256,19 @@ export const ItineraryTab: React.FC = () => {
 
                   {/* Activity Card */}
                   <article
+                    data-search-id={`itinerary-activity-${act.id}`}
                     className={`relative overflow-hidden flex-1 min-w-0 surface-card rounded-2xl transition-all ${
                       isVibrant && !act.completed ? 'p-3.5 pl-4' : 'p-3.5'
                     } ${
-                      act.completed
-                        ? 'opacity-65 saturate-50'
-                        : isNextUp
-                          ? isVibrant
-                            ? 'ring-1.5 ring-[var(--accent)]/45 shadow-[0_8px_22px_-12px_var(--accent)]'
-                            : 'ring-1 ring-[var(--accent)]/40'
-                          : ''
+                      highlightedSearchId === `itinerary-activity-${act.id}`
+                        ? 'ring-2 ring-[var(--accent)] search-highlight-ring'
+                        : act.completed
+                          ? 'opacity-65 saturate-50'
+                          : isNextUp
+                            ? isVibrant
+                              ? 'ring-1.5 ring-[var(--accent)]/45 shadow-[0_8px_22px_-12px_var(--accent)]'
+                              : 'ring-1 ring-[var(--accent)]/40'
+                            : ''
                     }`}
                   >
                     {isVibrant && !act.completed && (
@@ -1516,8 +1615,13 @@ export const ItineraryTab: React.FC = () => {
                         <button
                           key={item.id}
                           type="button"
+                          data-search-id={`itinerary-carry-${item.id}`}
                           onClick={() => toggleCarryItem(item.id)}
-                          className="w-full min-h-[44px] py-2 flex items-start gap-3 text-left"
+                          className={`w-full min-h-[44px] py-2 px-1.5 -mx-1.5 rounded-xl flex items-start gap-3 text-left transition-all ${
+                            highlightedSearchId === `itinerary-carry-${item.id}`
+                              ? 'ring-2 ring-[var(--accent)] search-highlight-ring bg-[var(--accent-soft)]/50'
+                              : ''
+                          }`}
                         >
                           <span
                             className={`mt-0.5 w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition-colors ${
@@ -1605,12 +1709,15 @@ export const ItineraryTab: React.FC = () => {
               return (
                 <div
                   key={meal.id}
-                  className={`relative overflow-hidden rounded-2xl p-4 surface-card ${
-                    isConfirmed
-                      ? isVibrant
-                        ? 'ring-1 ring-orange-500/30 dark:ring-orange-400/25'
-                        : 'ring-1 ring-[var(--accent)]/35'
-                      : ''
+                  data-search-id={`itinerary-meal-${meal.id}`}
+                  className={`relative overflow-hidden rounded-2xl p-4 surface-card transition-all ${
+                    highlightedSearchId === `itinerary-meal-${meal.id}`
+                      ? 'ring-2 ring-[var(--accent)] search-highlight-ring'
+                      : isConfirmed
+                        ? isVibrant
+                          ? 'ring-1 ring-orange-500/30 dark:ring-orange-400/25'
+                          : 'ring-1 ring-[var(--accent)]/35'
+                        : ''
                   }`}
                 >
                   {isVibrant && isConfirmed && (
@@ -1993,7 +2100,12 @@ export const ItineraryTab: React.FC = () => {
               {dayJournals.map((entry) => (
                 <div
                   key={entry.id}
-                  className={`p-3 rounded-xl space-y-1 ${
+                  data-search-id={`itinerary-journal-${entry.id}`}
+                  className={`p-3 rounded-xl space-y-1 transition-all ${
+                    highlightedSearchId === `itinerary-journal-${entry.id}`
+                      ? 'ring-2 ring-[var(--accent)] search-highlight-ring'
+                      : ''
+                  } ${
                     isVibrant
                       ? 'bg-white/75 dark:bg-white/[0.05] border border-amber-200/50 dark:border-amber-500/15'
                       : 'bg-black/[0.025] dark:bg-white/[0.04]'
