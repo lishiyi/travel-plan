@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Archive,
+  ArrowLeftRight,
   ArrowUp,
   Backpack,
   BedDouble,
@@ -29,6 +30,7 @@ import type {
   BookingStatus,
   DailyCarryGroup,
   DayPace,
+  TripMeal,
 } from '../../types/trip';
 import { buildMapUrl, buildTelUrl, computeTripPhase, generateId } from '../../lib/ios';
 import { insertActivityByTime, resolveActivityView } from '../../lib/itinerary';
@@ -39,7 +41,13 @@ import {
   resolvePaceVisual,
 } from '../../lib/icons';
 import { useCopyFeedback } from '../../lib/useCopyFeedback';
+import {
+  getDualTimezoneSnapshot,
+  getNextActivityCountdown,
+  type CountdownTone,
+} from '../../lib/time';
 import { ActivityEditSheet } from '../itinerary/ActivityEditSheet';
+import { MealEditSheet } from '../itinerary/MealEditSheet';
 
 const PACE_STYLE: Record<DayPace, { dot: string; activeBg: string; vibrantActiveBg: string }> = {
   early: {
@@ -69,6 +77,13 @@ const BOOKING_STATUS_META: Record<BookingStatus, { label: string; cls: string }>
 
 const CARRY_GROUP_KEYS: DailyCarryGroup[] = ['verify', 'wear', 'bag', 'optional'];
 
+const COUNTDOWN_TONE_CLS: Record<CountdownTone, string> = {
+  soon: 'bg-amber-600 text-white dark:bg-amber-400 dark:text-[#14181F] shadow-xs',
+  live: 'bg-emerald-600 text-white dark:bg-emerald-400 dark:text-[#0D131A] shadow-xs',
+  normal: 'bg-[var(--accent-soft)] text-[var(--accent-text)]',
+  passed: 'bg-black/[0.06] dark:bg-white/[0.1] text-[#5B6472] dark:text-[#D1D5DB]',
+};
+
 export const ItineraryTab: React.FC = () => {
   const {
     activeTrip,
@@ -82,6 +97,7 @@ export const ItineraryTab: React.FC = () => {
 
   const phase = useMemo(() => (activeTrip ? computeTripPhase(activeTrip) : null), [activeTrip]);
 
+  const [nowTick, setNowTick] = useState<Date>(() => new Date());
   const [selectedDayNum, setSelectedDayNum] = useState<number>(1);
   const [expandedActivities, setExpandedActivities] = useState<Record<string, boolean>>({});
   const [expandedAltMeals, setExpandedAltMeals] = useState<Record<string, boolean>>({});
@@ -89,6 +105,8 @@ export const ItineraryTab: React.FC = () => {
   const [showCompactTitle, setShowCompactTitle] = useState(false);
   const [activitySheetOpen, setActivitySheetOpen] = useState(false);
   const [editingActivityId, setEditingActivityId] = useState<string | null>(null);
+  const [mealSheetOpen, setMealSheetOpen] = useState(false);
+  const [editingMealId, setEditingMealId] = useState<string | null>(null);
 
   const titleSentinelRef = useRef<HTMLDivElement | null>(null);
   const stickyBarRef = useRef<HTMLDivElement | null>(null);
@@ -108,10 +126,36 @@ export const ItineraryTab: React.FC = () => {
 
   const isVibrant = preferences.colorStyle === 'vibrant';
 
+  // Refresh local clock every 30s and immediately when returning to foreground
+  useEffect(() => {
+    const tick = () => setNowTick(new Date());
+    const intervalId = window.setInterval(tick, 30_000);
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        tick();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, []);
+
+  const dualClock = useMemo(
+    () =>
+      activeTrip
+        ? getDualTimezoneSnapshot(activeTrip.timezone, activeTrip.homeTimezone, nowTick)
+        : null,
+    [activeTrip?.timezone, activeTrip?.homeTimezone, nowTick]
+  );
+
   // Auto-select appropriate day when trip changes
   useEffect(() => {
     setActivitySheetOpen(false);
     setEditingActivityId(null);
+    setMealSheetOpen(false);
+    setEditingMealId(null);
     if (!activeTrip) return;
     const p = computeTripPhase(activeTrip);
     if (p.kind === 'during') {
@@ -163,6 +207,8 @@ export const ItineraryTab: React.FC = () => {
   const handleSelectDay = (dayNumber: number) => {
     setActivitySheetOpen(false);
     setEditingActivityId(null);
+    setMealSheetOpen(false);
+    setEditingMealId(null);
     setSelectedDayNum(dayNumber);
     dayPillRefs.current[dayNumber]?.scrollIntoView({
       behavior: 'smooth',
@@ -388,6 +434,163 @@ export const ItineraryTab: React.FC = () => {
     showToast('已保存今日随手记', 'success');
   };
 
+  const openCreateMeal = () => {
+    setEditingMealId(null);
+    setMealSheetOpen(true);
+  };
+
+  const openEditMeal = (mealId: string) => {
+    setEditingMealId(mealId);
+    setMealSheetOpen(true);
+  };
+
+  const closeMealSheet = () => {
+    setMealSheetOpen(false);
+    setEditingMealId(null);
+  };
+
+  const handleSaveMeal = (savedMeal: TripMeal, isNew: boolean) => {
+    const targetDayNumber = currentDay.dayNumber;
+    updateActiveTrip((prev) => ({
+      ...prev,
+      days: prev.days.map((d) => {
+        if (d.dayNumber !== targetDayNumber) return d;
+        return {
+          ...d,
+          meals: isNew
+            ? [...d.meals, savedMeal]
+            : d.meals.map((m) => (m.id === savedMeal.id ? savedMeal : m)),
+        };
+      }),
+    }));
+    closeMealSheet();
+    showToast(isNew ? '已添加到今日餐饮' : '已保存餐饮修改', 'success');
+  };
+
+  const handleDeleteMeal = (mealId: string) => {
+    const targetDayNumber = currentDay.dayNumber;
+    const deletedIndex = currentDay.meals.findIndex((m) => m.id === mealId);
+    if (deletedIndex === -1) return;
+    const deletedMeal = currentDay.meals[deletedIndex];
+
+    updateActiveTrip((prev) => ({
+      ...prev,
+      days: prev.days.map((d) =>
+        d.dayNumber !== targetDayNumber
+          ? d
+          : {
+              ...d,
+              meals: d.meals.filter((m) => m.id !== mealId),
+            }
+      ),
+    }));
+
+    closeMealSheet();
+    showToast(`已删除「${deletedMeal.title}」`, 'default', {
+      durationMs: 4500,
+      action: {
+        label: '撤销',
+        onClick: () => {
+          updateActiveTrip((prev) => ({
+            ...prev,
+            days: prev.days.map((d) => {
+              if (d.dayNumber !== targetDayNumber) return d;
+              if (d.meals.some((m) => m.id === deletedMeal.id)) return d;
+              const restoreAt = Math.min(deletedIndex, d.meals.length);
+              return {
+                ...d,
+                meals: [
+                  ...d.meals.slice(0, restoreAt),
+                  deletedMeal,
+                  ...d.meals.slice(restoreAt),
+                ],
+              };
+            }),
+          }));
+          showToast('已恢复该餐饮', 'success');
+        },
+      },
+    });
+  };
+
+  const handlePromoteMealOption = (mealId: string, optionIdx: number) => {
+    const targetDayNumber = currentDay.dayNumber;
+    const prevMeal = currentDay.meals.find((m) => m.id === mealId);
+    if (!prevMeal || !prevMeal.options || !prevMeal.options[optionIdx]) return;
+
+    const chosenOpt = prevMeal.options[optionIdx];
+    const baseDemotedDesc =
+      prevMeal.notes?.trim() || prevMeal.address?.trim() || '原主选餐厅';
+    const prevCode = prevMeal.confirmationCode?.trim();
+    const demotedDesc =
+      prevMeal.status === 'confirmed' && prevCode
+        ? baseDemotedDesc.includes(prevCode)
+          ? baseDemotedDesc
+          : `${baseDemotedDesc}（原确认号：${prevCode}）`
+        : baseDemotedDesc;
+
+    const demotedOption = {
+      name: prevMeal.title,
+      description: demotedDesc,
+      mapQuery: prevMeal.mapQuery,
+      priceRange: prevMeal.priceRange,
+    };
+
+    const nextOptions = prevMeal.options.map((opt, idx) =>
+      idx === optionIdx ? demotedOption : opt
+    );
+
+    const nextStatus =
+      prevMeal.status === 'alternative' || prevMeal.status === 'confirmed'
+        ? 'recommended'
+        : prevMeal.status;
+
+    const nextMeal: TripMeal = {
+      ...prevMeal,
+      title: chosenOpt.name,
+      status: nextStatus,
+      confirmationCode:
+        prevMeal.status === 'confirmed' ? undefined : prevMeal.confirmationCode,
+      notes: chosenOpt.description?.trim() || undefined,
+      mapQuery: chosenOpt.mapQuery?.trim() || chosenOpt.name,
+      priceRange: chosenOpt.priceRange?.trim() || undefined,
+      options: nextOptions,
+    };
+
+    updateActiveTrip((prev) => ({
+      ...prev,
+      days: prev.days.map((d) =>
+        d.dayNumber !== targetDayNumber
+          ? d
+          : {
+              ...d,
+              meals: d.meals.map((m) => (m.id === mealId ? nextMeal : m)),
+            }
+      ),
+    }));
+
+    showToast(`已将「${chosenOpt.name}」设为正餐`, 'success', {
+      durationMs: 4500,
+      action: {
+        label: '撤销',
+        onClick: () => {
+          updateActiveTrip((prev) => ({
+            ...prev,
+            days: prev.days.map((d) =>
+              d.dayNumber !== targetDayNumber
+                ? d
+                : {
+                    ...d,
+                    meals: d.meals.map((m) => (m.id === mealId ? prevMeal : m)),
+                  }
+            ),
+          }));
+          showToast('已恢复原主选餐厅', 'success');
+        },
+      },
+    });
+  };
+
   const carryCheckedCount = currentDay.dailyCarry.filter((c) => c.checked).length;
   const completedActsCount = currentDay.activities.filter((a) => a.completed).length;
   const nextUpActivityId = currentDay.activities.find((a) => !a.completed)?.id ?? null;
@@ -396,6 +599,9 @@ export const ItineraryTab: React.FC = () => {
     : -1;
   const editingActivity =
     editingActivityIndex >= 0 ? currentDay.activities[editingActivityIndex] : null;
+  const editingMeal = editingMealId
+    ? currentDay.meals.find((m) => m.id === editingMealId) ?? null
+    : null;
 
   const quickAnchors: Array<{
     id: string;
@@ -412,9 +618,7 @@ export const ItineraryTab: React.FC = () => {
       label: `随身包 ${carryCheckedCount}/${currentDay.dailyCarry.length}`,
       icon: Backpack,
     },
-    ...(currentDay.meals.length > 0
-      ? [{ id: 'itinerary-sec-meals', label: `餐饮 ${currentDay.meals.length}`, icon: Utensils }]
-      : []),
+    { id: 'itinerary-sec-meals', label: `餐饮 ${currentDay.meals.length}`, icon: Utensils },
     ...(dayHotel ? [{ id: 'itinerary-sec-hotel', label: '当晚酒店', icon: BedDouble }] : []),
     { id: 'itinerary-sec-journal', label: `随手记 ${dayJournals.length}`, icon: NotebookPen },
   ];
@@ -487,8 +691,32 @@ export const ItineraryTab: React.FC = () => {
               )}
             </div>
 
+            {/* Dual Timezone Clock Capsule */}
+            {dualClock && (
+              <div className="relative z-10 mt-2.5 flex">
+                <div
+                  className="inline-flex max-w-full flex-wrap items-center gap-x-1.5 gap-y-0.5 px-2.5 py-1 rounded-full bg-white/16 border border-white/22 text-[11px] font-medium text-white tabular-nums"
+                  aria-label="目的地与家乡实时时钟"
+                >
+                  <Clock className="w-3 h-3 shrink-0 text-white/90" />
+                  {dualClock.hasDiff && dualClock.home ? (
+                    <>
+                      <span>当地 {dualClock.dest.timeStr}</span>
+                      <span className="text-white/60">·</span>
+                      <span>
+                        家乡 {dualClock.home.timeStr} ({dualClock.diffHoursLabel}
+                        {dualClock.homeDayDeltaLabel ? ` ${dualClock.homeDayDeltaLabel}` : ''})
+                      </span>
+                    </>
+                  ) : (
+                    <span>当地时间 {dualClock.dest.timeStr}</span>
+                  )}
+                </div>
+              </div>
+            )}
+
             {/* Trip Phase Status Banner (Frosted White Capsule) */}
-            <div className="relative z-10 mt-3">
+            <div className="relative z-10 mt-2.5">
               {phase.kind === 'before' && (
                 <button
                   type="button"
@@ -554,6 +782,30 @@ export const ItineraryTab: React.FC = () => {
                 </button>
               )}
             </div>
+
+            {/* Dual Timezone Clock Capsule (Minimal Mode) */}
+            {dualClock && (
+              <div className="mt-2 flex">
+                <div
+                  className="inline-flex max-w-full flex-wrap items-center gap-x-1.5 gap-y-0.5 px-2.5 py-1 rounded-full bg-black/[0.045] dark:bg-white/[0.07] border border-black/[0.06] dark:border-white/[0.08] text-[11px] font-medium text-[#14181F] dark:text-[#E5E7EB] tabular-nums"
+                  aria-label="目的地与家乡实时时钟"
+                >
+                  <Clock className="w-3 h-3 shrink-0 text-[var(--accent-text)]" />
+                  {dualClock.hasDiff && dualClock.home ? (
+                    <>
+                      <span>当地 {dualClock.dest.timeStr}</span>
+                      <span className="text-[#5B6472] dark:text-[#9CA3AF]">·</span>
+                      <span>
+                        家乡 {dualClock.home.timeStr} ({dualClock.diffHoursLabel}
+                        {dualClock.homeDayDeltaLabel ? ` ${dualClock.homeDayDeltaLabel}` : ''})
+                      </span>
+                    </>
+                  ) : (
+                    <span>当地时间 {dualClock.dest.timeStr}</span>
+                  )}
+                </div>
+              </div>
+            )}
 
             {/* Trip Phase Status Banner */}
             <div className="mt-2.5">
@@ -831,6 +1083,15 @@ export const ItineraryTab: React.FC = () => {
               const isFirst = idx === 0;
               const isLast = idx === currentDay.activities.length - 1;
               const isNextUp = act.id === nextUpActivityId;
+              const nextUpCountdown = isNextUp
+                ? getNextActivityCountdown(
+                    currentDay.date,
+                    act.time,
+                    act.endTime,
+                    activeTrip.timezone,
+                    nowTick
+                  )
+                : null;
               const prevCompleted = idx > 0 && Boolean(currentDay.activities[idx - 1].completed);
               const copyKey = `act-code-${act.id}-${view.activeOptionId ?? 'primary'}`;
               const copied = isCopied(copyKey);
@@ -934,6 +1195,19 @@ export const ItineraryTab: React.FC = () => {
                             {isNextUp && (
                               <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[var(--accent-btn)] text-white">
                                 下一站
+                              </span>
+                            )}
+                            {nextUpCountdown && (
+                              <span
+                                className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full tabular-nums ${COUNTDOWN_TONE_CLS[nextUpCountdown.tone]}`}
+                              >
+                                {nextUpCountdown.tone === 'live' && (
+                                  <span
+                                    aria-hidden="true"
+                                    className="w-1.5 h-1.5 rounded-full bg-current opacity-90"
+                                  />
+                                )}
+                                {nextUpCountdown.label}
                               </span>
                             )}
                             <span
@@ -1281,18 +1555,47 @@ export const ItineraryTab: React.FC = () => {
         </section>
 
         {/* Meals Section */}
-        {currentDay.meals.length > 0 && (
-          <section
-            id="itinerary-sec-meals"
-            aria-label="今日餐饮"
-            className="itinerary-anchor-target space-y-2.5"
-          >
-            <div className="flex items-center gap-2">
-              <Utensils className="w-4 h-4 text-[var(--accent-text)]" />
+        <section
+          id="itinerary-sec-meals"
+          aria-label="今日餐饮"
+          className="itinerary-anchor-target space-y-2.5"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <Utensils className="w-4 h-4 shrink-0 text-[var(--accent-text)]" />
               <h3 className="text-sm font-bold text-[#14181F] dark:text-[#F3F4F6]">今日餐饮</h3>
+              {currentDay.meals.length > 0 && (
+                <span className="text-xs text-[#5B6472] dark:text-[#9CA3AF] tabular-nums">
+                  {currentDay.meals.length} 餐
+                </span>
+              )}
             </div>
+            <button
+              type="button"
+              onClick={openCreateMeal}
+              className="shrink-0 min-h-[44px] px-3 rounded-xl text-xs font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] flex items-center gap-1 active:scale-[0.98] transition-transform"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              加一餐
+            </button>
+          </div>
 
-            {currentDay.meals.map((meal) => {
+          {currentDay.meals.length === 0 ? (
+            <div className="surface-card rounded-2xl p-6 text-center space-y-3">
+              <p className="text-sm font-medium text-[#5B6472] dark:text-[#9CA3AF]">
+                这一天还没有安排餐饮
+              </p>
+              <button
+                type="button"
+                onClick={openCreateMeal}
+                className="min-h-[44px] px-4 rounded-xl bg-[var(--accent-btn)] text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-xs active:scale-[0.98] transition-transform"
+              >
+                <Plus className="w-4 h-4" />
+                添加第一餐
+              </button>
+            </div>
+          ) : (
+            currentDay.meals.map((meal) => {
               const isConfirmed = meal.status === 'confirmed';
               const isAltExpanded = Boolean(expandedAltMeals[meal.id]);
               const mealCopyKey = `meal-code-${meal.id}`;
@@ -1397,59 +1700,66 @@ export const ItineraryTab: React.FC = () => {
                   )}
 
                   {/* Meal Quick Actions */}
-                  {(meal.confirmationCode || meal.mapQuery || meal.phone) && (
-                    <div className="flex flex-wrap gap-2 pt-1">
-                      {meal.confirmationCode && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void copyWithFeedback(
-                              mealCopyKey,
-                              meal.confirmationCode!,
-                              '餐厅确认号'
-                            )
-                          }
-                          className={`min-h-[44px] px-3 rounded-xl text-xs font-mono font-semibold flex items-center gap-1.5 transition-colors ${
-                            mealCopied
-                              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                              : 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
-                          }`}
-                        >
-                          {mealCopied ? (
-                            <>
-                              <Check className="w-3.5 h-3.5" />
-                              已复制
-                            </>
-                          ) : (
-                            <>
-                              <Copy className="w-3.5 h-3.5" />
-                              {meal.confirmationCode}
-                            </>
-                          )}
-                        </button>
-                      )}
-                      {meal.mapQuery && (
-                        <a
-                          href={buildMapUrl(meal.mapQuery, preferences.mapApp)}
-                          target={preferences.mapApp === 'google' ? '_blank' : undefined}
-                          rel="noopener noreferrer"
-                          className="min-h-[44px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.08] text-xs font-medium text-[#14181F] dark:text-[#F3F4F6] flex items-center gap-1"
-                        >
-                          <MapPin className="w-3.5 h-3.5 text-[var(--accent-text)]" />
-                          地图
-                        </a>
-                      )}
-                      {meal.phone && (
-                        <a
-                          href={buildTelUrl(meal.phone)}
-                          className="min-h-[44px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.08] text-xs font-medium text-[#14181F] dark:text-[#F3F4F6] flex items-center gap-1"
-                        >
-                          <Phone className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                          拨打
-                        </a>
-                      )}
-                    </div>
-                  )}
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    {meal.confirmationCode && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void copyWithFeedback(
+                            mealCopyKey,
+                            meal.confirmationCode!,
+                            '餐厅确认号'
+                          )
+                        }
+                        className={`min-h-[44px] px-3 rounded-xl text-xs font-mono font-semibold flex items-center gap-1.5 transition-colors ${
+                          mealCopied
+                            ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                            : 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                        }`}
+                      >
+                        {mealCopied ? (
+                          <>
+                            <Check className="w-3.5 h-3.5" />
+                            已复制
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3.5 h-3.5" />
+                            {meal.confirmationCode}
+                          </>
+                        )}
+                      </button>
+                    )}
+                    {meal.mapQuery && (
+                      <a
+                        href={buildMapUrl(meal.mapQuery, preferences.mapApp)}
+                        target={preferences.mapApp === 'google' ? '_blank' : undefined}
+                        rel="noopener noreferrer"
+                        className="min-h-[44px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.08] text-xs font-medium text-[#14181F] dark:text-[#F3F4F6] flex items-center gap-1"
+                      >
+                        <MapPin className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                        地图
+                      </a>
+                    )}
+                    {meal.phone && (
+                      <a
+                        href={buildTelUrl(meal.phone)}
+                        className="min-h-[44px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.08] text-xs font-medium text-[#14181F] dark:text-[#F3F4F6] flex items-center gap-1"
+                      >
+                        <Phone className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                        拨打
+                      </a>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => openEditMeal(meal.id)}
+                      aria-label={`编辑餐饮 ${meal.title}`}
+                      className="min-h-[44px] px-3 rounded-xl text-xs font-medium text-[#5B6472] dark:text-[#9CA3AF] hover:text-[#14181F] dark:hover:text-[#F3F4F6] flex items-center gap-1 ml-auto active:scale-[0.98] transition-transform"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                      编辑
+                    </button>
+                  </div>
 
                   {/* Collapsible Alternative Options */}
                   {meal.options && meal.options.length > 0 && (
@@ -1474,7 +1784,7 @@ export const ItineraryTab: React.FC = () => {
                           {meal.options.map((opt, idx) => (
                             <div
                               key={idx}
-                              className="p-3 rounded-xl bg-black/[0.025] dark:bg-white/[0.04] flex items-start justify-between gap-2"
+                              className="p-3 rounded-xl bg-black/[0.025] dark:bg-white/[0.04] space-y-2"
                             >
                               <div className="min-w-0 space-y-0.5">
                                 <p className="text-xs font-semibold text-[#14181F] dark:text-[#F3F4F6]">
@@ -1489,17 +1799,27 @@ export const ItineraryTab: React.FC = () => {
                                   </p>
                                 )}
                               </div>
-                              {opt.mapQuery && (
-                                <a
-                                  href={buildMapUrl(opt.mapQuery, preferences.mapApp)}
-                                  target={preferences.mapApp === 'google' ? '_blank' : undefined}
-                                  rel="noopener noreferrer"
-                                  className="shrink-0 min-h-[44px] px-3 rounded-xl bg-white dark:bg-[#161A22] border border-black/10 dark:border-white/10 text-xs font-medium flex items-center gap-1"
+                              <div className="flex flex-wrap items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => handlePromoteMealOption(meal.id, idx)}
+                                  className="min-h-[44px] px-3 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] text-xs font-semibold flex items-center gap-1 active:scale-[0.98] transition-transform"
                                 >
-                                  <MapPin className="w-3.5 h-3.5 text-[var(--accent-text)]" />
-                                  地图
-                                </a>
-                              )}
+                                  <ArrowLeftRight className="w-3.5 h-3.5" />
+                                  设为正餐
+                                </button>
+                                {opt.mapQuery && (
+                                  <a
+                                    href={buildMapUrl(opt.mapQuery, preferences.mapApp)}
+                                    target={preferences.mapApp === 'google' ? '_blank' : undefined}
+                                    rel="noopener noreferrer"
+                                    className="min-h-[44px] px-3 rounded-xl bg-white dark:bg-[#161A22] border border-black/10 dark:border-white/10 text-xs font-medium text-[#14181F] dark:text-[#F3F4F6] flex items-center gap-1"
+                                  >
+                                    <MapPin className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                                    地图
+                                  </a>
+                                )}
+                              </div>
                             </div>
                           ))}
                         </div>
@@ -1509,9 +1829,9 @@ export const ItineraryTab: React.FC = () => {
                   </div>
                 </div>
               );
-            })}
-          </section>
-        )}
+            })
+          )}
+        </section>
 
         {/* Tonight's Hotel Shortcut Card */}
         {dayHotel && (
@@ -1717,6 +2037,16 @@ export const ItineraryTab: React.FC = () => {
         onMove={handleMoveActivity}
         onDelete={handleDeleteActivity}
         onNotify={(msg, tone) => showToast(msg, tone)}
+      />
+
+      <MealEditSheet
+        open={mealSheetOpen}
+        onClose={closeMealSheet}
+        dayNumber={currentDay.dayNumber}
+        dayDate={currentDay.date}
+        meal={editingMeal}
+        onSave={handleSaveMeal}
+        onDelete={handleDeleteMeal}
       />
     </div>
   );

@@ -6,6 +6,7 @@ import {
   ChevronRight,
   Languages,
   Maximize2,
+  Pencil,
   Phone,
   Plus,
   Receipt,
@@ -31,6 +32,7 @@ import {
 } from '../../lib/ios';
 import { resolveExpenseVisual } from '../../lib/icons';
 import { BottomSheet } from '../ui/BottomSheet';
+import { BudgetEditSheet, type BudgetEditResult } from '../tools/BudgetEditSheet';
 
 type ToolsSubTab = 'budget' | 'fx' | 'guide';
 type BudgetScope = 'committed' | 'spent' | 'all';
@@ -73,6 +75,7 @@ export const ToolsTab: React.FC = () => {
   const [filterCat, setFilterCat] = useState<string>('all');
   const [filterStatus, setFilterStatus] = useState<string>('all');
 
+  const [budgetSheetOpen, setBudgetSheetOpen] = useState(false);
   const [expenseSheetOpen, setExpenseSheetOpen] = useState(false);
   const [editingExpenseId, setEditingExpenseId] = useState<string | null>(null);
   const [expTitle, setExpTitle] = useState('');
@@ -390,6 +393,19 @@ export const ToolsTab: React.FC = () => {
     showToast(`已切换为「${STATUS_LABEL[nextStatus].label}」`);
   };
 
+  const handleSaveBudget = (result: BudgetEditResult) => {
+    updateActiveTrip((prev) => ({
+      ...prev,
+      currency: {
+        ...prev.currency,
+        budgetTotal: result.budgetTotal,
+        budgetByCategory: result.budgetByCategory,
+      },
+    }));
+    setBudgetSheetOpen(false);
+    showToast('预算已更新', 'success');
+  };
+
   // --- FX handlers ---
   const handleFxChange = (source: 'local' | 'base' | 'secondary', rawValue: string) => {
     const num = parseFloat(rawValue);
@@ -697,7 +713,7 @@ export const ToolsTab: React.FC = () => {
                     )}
                   </div>
 
-                  {budgetTotal > 0 && (
+                  {budgetTotal > 0 ? (
                     <div className="space-y-1.5">
                       <div
                         className={`w-full h-2.5 rounded-full overflow-hidden ${
@@ -717,13 +733,51 @@ export const ToolsTab: React.FC = () => {
                           style={{ width: `${budgetPct}%` }}
                         />
                       </div>
+                      <div className="flex items-center justify-between gap-2 pt-0.5">
+                        <p
+                          className={`text-[11px] tabular-nums ${
+                            isVibrant ? 'text-white/85' : 'text-[#5B6472] dark:text-[#9CA3AF]'
+                          }`}
+                        >
+                          已使用 {Math.round((scopedTotal / budgetTotal) * 100)}%
+                        </p>
+                        <button
+                          id="btn-edit-budget"
+                          type="button"
+                          onClick={() => setBudgetSheetOpen(true)}
+                          className={`min-h-[44px] px-3 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors active:scale-[0.98] ${
+                            isVibrant
+                              ? 'bg-white/18 hover:bg-white/25 text-white border border-white/25 backdrop-blur-sm'
+                              : 'bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-[#14181F] dark:text-[#F3F4F6]'
+                          }`}
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                          编辑预算
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex items-center justify-between gap-2 pt-0.5">
                       <p
-                        className={`text-[11px] text-right tabular-nums ${
-                          isVibrant ? 'text-white/85' : 'text-[#5B6472] dark:text-[#9CA3AF]'
+                        className={`text-xs ${
+                          isVibrant ? 'text-white/80' : 'text-[#5B6472] dark:text-[#9CA3AF]'
                         }`}
                       >
-                        已使用 {Math.round((scopedTotal / budgetTotal) * 100)}%
+                        暂未设置总预算上限
                       </p>
+                      <button
+                        id="btn-edit-budget"
+                        type="button"
+                        onClick={() => setBudgetSheetOpen(true)}
+                        className={`min-h-[44px] px-3 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors active:scale-[0.98] ${
+                          isVibrant
+                            ? 'bg-white/18 hover:bg-white/25 text-white border border-white/25 backdrop-blur-sm'
+                            : 'bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-[#14181F] dark:text-[#F3F4F6]'
+                        }`}
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                        编辑预算
+                      </button>
                     </div>
                   )}
 
@@ -1764,6 +1818,15 @@ export const ToolsTab: React.FC = () => {
           </div>
         </div>
       )}
+
+      <BudgetEditSheet
+        open={budgetSheetOpen}
+        onClose={() => setBudgetSheetOpen(false)}
+        baseCurrency={baseCurrency}
+        budgetTotal={cur.budgetTotal}
+        budgetByCategory={cur.budgetByCategory}
+        onSave={handleSaveBudget}
+      />
     </div>
   );
 };
