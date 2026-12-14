@@ -71,6 +71,7 @@ export const VaultTab: React.FC = () => {
     showToast,
   } = useApp();
   const { isCopied, copyWithFeedback } = useCopyFeedback();
+  const isVibrant = preferences.colorStyle === 'vibrant';
 
   // Blob ObjectURLs map by blobKey
   const [blobUrls, setBlobUrls] = useState<Record<string, string>>({});
@@ -317,7 +318,9 @@ export const VaultTab: React.FC = () => {
                   onClick={() => setVaultFilter(opt.key)}
                   className={`shrink-0 min-h-[44px] px-3.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
                     active
-                      ? 'bg-[#14181F] text-white dark:bg-[#F3F4F6] dark:text-[#14181F]'
+                      ? isVibrant
+                        ? 'bg-[var(--accent-btn)] text-white shadow-sm'
+                        : 'bg-[#14181F] text-white dark:bg-[#F3F4F6] dark:text-[#14181F]'
                       : 'bg-black/[0.05] dark:bg-white/[0.08] text-[#5B6472] dark:text-[#D1D5DB]'
                   }`}
                 >
@@ -345,16 +348,40 @@ export const VaultTab: React.FC = () => {
               return (
                 <article key={flt.id} className="surface-card relative rounded-2xl overflow-hidden">
                   {/* Top Boarding Strip */}
-                  <div className="px-4 pt-3.5 pb-3 flex items-center justify-between gap-2 bg-[var(--accent-soft)]">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span className="shrink-0 text-[11px] font-bold px-2 py-0.5 rounded-full bg-[var(--accent-btn)] text-white">
+                  <div
+                    className={`relative overflow-hidden px-4 pt-3.5 pb-3 flex items-center justify-between gap-2 ${
+                      isVibrant ? 'hero-gradient text-white' : 'bg-[var(--accent-soft)]'
+                    }`}
+                  >
+                    {isVibrant && (
+                      <span
+                        aria-hidden="true"
+                        className="vibrant-only pointer-events-none absolute -right-8 -top-10 w-32 h-32 rounded-full bg-white/15 blur-xl"
+                      />
+                    )}
+                    <div className="relative z-10 flex items-center gap-2 min-w-0">
+                      <span
+                        className={`shrink-0 text-[11px] font-bold px-2 py-0.5 rounded-full ${
+                          isVibrant
+                            ? 'bg-white/20 text-white border border-white/25 backdrop-blur-sm'
+                            : 'bg-[var(--accent-btn)] text-white'
+                        }`}
+                      >
                         {DIRECTION_LABEL[flt.direction]}
                       </span>
-                      <span className="text-xs font-semibold text-[#14181F] dark:text-[#F3F4F6] truncate">
+                      <span
+                        className={`text-xs font-semibold truncate ${
+                          isVibrant ? 'text-white' : 'text-[#14181F] dark:text-[#F3F4F6]'
+                        }`}
+                      >
                         {flt.airline || '航班'} · <span className="font-mono">{flt.flightNumber}</span>
                       </span>
                     </div>
-                    <span className="shrink-0 text-xs font-semibold tabular-nums text-[#5B6472] dark:text-[#D1D5DB]">
+                    <span
+                      className={`relative z-10 shrink-0 text-xs font-semibold tabular-nums ${
+                        isVibrant ? 'text-white/90' : 'text-[#5B6472] dark:text-[#D1D5DB]'
+                      }`}
+                    >
                       {flt.date}
                     </span>
                   </div>
@@ -371,8 +398,32 @@ export const VaultTab: React.FC = () => {
                         </p>
                       </div>
                       <div className="flex flex-col items-center px-2">
-                        <Plane className="w-5 h-5 text-[var(--accent-text)]" />
-                        <div className="w-12 h-px bg-black/15 dark:bg-white/20 mt-1" />
+                        {isVibrant ? (
+                          <div className="flex items-center gap-1.5 min-w-[74px]">
+                            <span
+                              aria-hidden="true"
+                              className="w-1.5 h-1.5 rounded-full bg-[var(--accent)]/60 shrink-0"
+                            />
+                            <span
+                              aria-hidden="true"
+                              className="flex-1 border-t border-dashed border-[var(--accent)]/45"
+                            />
+                            <Plane className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
+                            <span
+                              aria-hidden="true"
+                              className="flex-1 border-t border-dashed border-[var(--accent)]/45"
+                            />
+                            <span
+                              aria-hidden="true"
+                              className="w-1.5 h-1.5 rounded-full bg-[var(--accent)]/60 shrink-0"
+                            />
+                          </div>
+                        ) : (
+                          <>
+                            <Plane className="w-5 h-5 text-[var(--accent-text)]" />
+                            <div className="w-12 h-px bg-black/15 dark:bg-white/20 mt-1" />
+                          </>
+                        )}
                       </div>
                       <div className="text-right">
                         <p className="text-2xl font-extrabold tracking-tight tabular-nums text-[#14181F] dark:text-[#F3F4F6]">
@@ -471,11 +522,23 @@ export const VaultTab: React.FC = () => {
                 <article
                   key={hotel.id}
                   id={`vault-hotel-${hotel.id}`}
-                  className={`surface-card rounded-2xl p-4 space-y-3 transition-all ${
-                    isFocused ? 'ring-2 ring-[var(--accent-btn)]' : ''
-                  }`}
+                  className={`surface-card rounded-2xl overflow-hidden transition-all ${
+                    isVibrant ? '' : 'p-4 space-y-3'
+                  } ${isFocused ? 'ring-2 ring-[var(--accent-btn)]' : ''}`}
                 >
-                  <div className="flex items-start justify-between gap-2">
+                  {isVibrant && (
+                    <div
+                      aria-hidden="true"
+                      className="vibrant-only h-1.5 w-full bg-gradient-to-r from-teal-500 to-cyan-500"
+                    />
+                  )}
+                  <div
+                    className={`flex items-start justify-between gap-2 ${
+                      isVibrant
+                        ? 'px-4 pt-3.5 pb-3 bg-gradient-to-r from-teal-500/[0.08] via-cyan-500/[0.045] to-transparent dark:from-teal-400/[0.14] dark:via-cyan-400/[0.07] dark:to-transparent border-b border-black/[0.05] dark:border-white/[0.07]'
+                        : ''
+                    }`}
+                  >
                     <div className="min-w-0">
                       {hotel.brandProgram && (
                         <p className="text-[11px] font-semibold text-[var(--accent-text)]">
@@ -500,13 +563,14 @@ export const VaultTab: React.FC = () => {
                     </span>
                   </div>
 
-                  <div className="text-xs space-y-1 text-[#5B6472] dark:text-[#D1D5DB]">
-                    {hotel.roomType && <p>房型：{hotel.roomType}</p>}
-                    <p>地址：{hotel.address}</p>
-                    {hotel.loyaltyNumber && (
-                      <p className="font-mono">会员号：{hotel.loyaltyNumber}</p>
-                    )}
-                  </div>
+                  <div className={isVibrant ? 'p-4 pt-3 space-y-3' : 'space-y-3'}>
+                    <div className="text-xs space-y-1 text-[#5B6472] dark:text-[#D1D5DB]">
+                      {hotel.roomType && <p>房型：{hotel.roomType}</p>}
+                      <p>地址：{hotel.address}</p>
+                      {hotel.loyaltyNumber && (
+                        <p className="font-mono">会员号：{hotel.loyaltyNumber}</p>
+                      )}
+                    </div>
 
                   {/* Quick Copy & Direct Contact */}
                   <div className="flex flex-wrap gap-2">
@@ -648,6 +712,7 @@ export const VaultTab: React.FC = () => {
                       })}
                     </div>
                   )}
+                  </div>
                 </article>
               );
             })}
@@ -668,7 +733,25 @@ export const VaultTab: React.FC = () => {
               const bkVisual = resolveBookingVisual(bk);
               const BkIcon = bkVisual.icon;
               return (
-                <article key={bk.id} className="surface-card rounded-2xl p-4 space-y-3">
+                <article
+                  key={bk.id}
+                  className={`relative overflow-hidden surface-card rounded-2xl p-4 ${
+                    isVibrant ? 'pl-[18px]' : ''
+                  }`}
+                >
+                  {isVibrant && (
+                    <>
+                      <span
+                        aria-hidden="true"
+                        className={`vibrant-only absolute left-0 top-0 bottom-0 w-[3.5px] ${bkVisual.stripCls}`}
+                      />
+                      <span
+                        aria-hidden="true"
+                        className={`vibrant-only pointer-events-none absolute inset-0 ${bkVisual.tintCls}`}
+                      />
+                    </>
+                  )}
+                  <div className="relative z-10 space-y-3">
                   <div className="flex items-start justify-between gap-2.5">
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5 flex-wrap">
@@ -810,6 +893,7 @@ export const VaultTab: React.FC = () => {
                       ))}
                     </div>
                   )}
+                  </div>
                 </article>
               );
             })}

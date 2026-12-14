@@ -36,7 +36,7 @@ import type {
   ThemePaletteId,
   Trip,
 } from '../../types/trip';
-import { THEME_PALETTES, deriveTripPreviewGradient } from '../../lib/color';
+import { THEME_PALETTES, deriveThemeTokens, deriveTripPreviewGradient } from '../../lib/color';
 import { decryptTrip, encryptTrip, isEncryptedEnvelope } from '../../lib/crypto';
 import { validateTripObject } from '../../lib/db';
 import {
@@ -69,6 +69,7 @@ export const TripsTab: React.FC = () => {
     resetDemoTrip,
     updateActiveTrip,
     preferences,
+    resolvedDark,
     updatePreferences,
     showToast,
     pendingUpdate,
@@ -111,6 +112,7 @@ export const TripsTab: React.FC = () => {
   const [pullingPath, setPullingPath] = useState<string | null>(null);
 
   const standaloneMode = useMemo(() => isIosStandalone(), []);
+  const isVibrant = preferences.colorStyle === 'vibrant';
   const tripSwatch = useMemo(
     () => deriveTripPreviewGradient(activeTrip?.accentColor),
     [activeTrip?.accentColor]
@@ -393,74 +395,99 @@ export const TripsTab: React.FC = () => {
 
   const renderTripCard = (trip: Trip) => {
     const isCurrent = trip.id === activeTrip.id;
+    const tripTokens = deriveThemeTokens(trip.accentColor, 'trip', resolvedDark);
     return (
       <article
         key={trip.id}
-        className={`surface-card rounded-2xl p-4 space-y-3 ${
-          isCurrent ? 'ring-1.5 ring-[var(--accent-btn)]' : ''
+        className={`surface-card rounded-2xl overflow-hidden transition-all ${
+          isCurrent
+            ? isVibrant
+              ? 'ring-1.5 ring-[var(--accent-btn)] shadow-[0_6px_20px_-10px_var(--accent)]'
+              : 'ring-1.5 ring-[var(--accent-btn)]'
+            : ''
         }`}
       >
-        <div className="flex items-start justify-between gap-2">
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5 flex-wrap">
-              {isCurrent && (
-                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[var(--accent-btn)] text-white">
-                  当前行程
-                </span>
-              )}
-              {trip.isDemo && (
-                <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-black/[0.06] dark:bg-white/[0.1] text-[#5B6472] dark:text-[#D1D5DB]">
-                  内置示例
-                </span>
-              )}
-              {trip.status === 'archived' && (
-                <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-stone-500/15 text-stone-600 dark:text-stone-300">
-                  已归档
-                </span>
-              )}
+        {isVibrant && (
+          <div
+            aria-hidden="true"
+            className="vibrant-only h-1.5 w-full"
+            style={{
+              background: `linear-gradient(90deg, ${tripTokens.heroFrom} 0%, ${tripTokens.heroTo} 100%)`,
+            }}
+          />
+        )}
+        <div
+          className="p-4 space-y-3"
+          style={
+            isVibrant && isCurrent
+              ? {
+                  backgroundImage: `linear-gradient(135deg, ${tripTokens.accentTint} 0%, transparent 72%)`,
+                }
+              : undefined
+          }
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {isCurrent && (
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[var(--accent-btn)] text-white">
+                    当前行程
+                  </span>
+                )}
+                {trip.isDemo && (
+                  <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-black/[0.06] dark:bg-white/[0.1] text-[#5B6472] dark:text-[#D1D5DB]">
+                    内置示例
+                  </span>
+                )}
+                {trip.status === 'archived' && (
+                  <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-stone-500/15 text-stone-600 dark:text-stone-300">
+                    已归档
+                  </span>
+                )}
+              </div>
+              <h3 className="text-[15px] font-bold text-[#14181F] dark:text-[#F3F4F6] mt-1 truncate">
+                {trip.title}
+              </h3>
+              <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF] tabular-nums mt-0.5">
+                {trip.destination} · {trip.startDate} ~ {trip.endDate}（{trip.days.length} 天）
+              </p>
             </div>
-            <h3 className="text-[15px] font-bold text-[#14181F] dark:text-[#F3F4F6] mt-1 truncate">
-              {trip.title}
-            </h3>
-            <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF] tabular-nums mt-0.5">
-              {trip.destination} · {trip.startDate} ~ {trip.endDate}（{trip.days.length} 天）
-            </p>
+            {!isCurrent && (
+              <button
+                type="button"
+                onClick={() => {
+                  selectTrip(trip.id);
+                  showToast(`已切换至「${trip.title}」`, 'success');
+                }}
+                className="shrink-0 min-h-[44px] px-3.5 rounded-xl bg-[var(--accent-btn)] text-white text-xs font-semibold"
+              >
+                切换
+              </button>
+            )}
           </div>
-          {!isCurrent && (
+
+          <div className="flex items-center gap-2 pt-0.5">
             <button
               type="button"
-              onClick={() => {
-                selectTrip(trip.id);
-                showToast(`已切换至「${trip.title}」`, 'success');
-              }}
-              className="shrink-0 min-h-[44px] px-3.5 rounded-xl bg-[var(--accent-btn)] text-white text-xs font-semibold"
+              onClick={() =>
+                void toggleArchiveTrip(trip.id).then(() =>
+                  showToast(trip.status === 'archived' ? '已取消归档' : '已归档行程')
+                )
+              }
+              className="min-h-[44px] px-3.5 rounded-xl bg-black/[0.04] dark:bg-white/[0.08] text-xs font-medium text-[#14181F] dark:text-[#E5E7EB] flex items-center gap-1.5"
             >
-              切换
+              <Archive className="w-3.5 h-3.5" />
+              {trip.status === 'archived' ? '恢复进行中' : '归档'}
             </button>
-          )}
-        </div>
-
-        <div className="flex items-center gap-2 pt-0.5">
-          <button
-            type="button"
-            onClick={() =>
-              void toggleArchiveTrip(trip.id).then(() =>
-                showToast(trip.status === 'archived' ? '已取消归档' : '已归档行程')
-              )
-            }
-            className="min-h-[44px] px-3.5 rounded-xl bg-black/[0.04] dark:bg-white/[0.08] text-xs font-medium text-[#14181F] dark:text-[#E5E7EB] flex items-center gap-1.5"
-          >
-            <Archive className="w-3.5 h-3.5" />
-            {trip.status === 'archived' ? '恢复进行中' : '归档'}
-          </button>
-          <button
-            type="button"
-            onClick={() => setConfirmDeleteTrip(trip)}
-            className="min-h-[44px] px-3.5 rounded-xl bg-rose-500/10 text-rose-600 dark:text-rose-300 text-xs font-medium flex items-center gap-1.5"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-            删除
-          </button>
+            <button
+              type="button"
+              onClick={() => setConfirmDeleteTrip(trip)}
+              className="min-h-[44px] px-3.5 rounded-xl bg-rose-500/10 text-rose-600 dark:text-rose-300 text-xs font-medium flex items-center gap-1.5"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              删除
+            </button>
+          </div>
         </div>
       </article>
     );

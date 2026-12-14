@@ -16,8 +16,10 @@ import { useCopyFeedback } from '../../lib/useCopyFeedback';
 import { BottomSheet } from '../ui/BottomSheet';
 
 export const ChecklistsTab: React.FC = () => {
-  const { activeTrip, updateActiveTrip, checklistMode, setChecklistMode, showToast } = useApp();
+  const { activeTrip, updateActiveTrip, checklistMode, setChecklistMode, preferences, showToast } =
+    useApp();
   const { isCopied, copyWithFeedback } = useCopyFeedback();
+  const isVibrant = preferences.colorStyle === 'vibrant';
 
   const [onlyUnchecked, setOnlyUnchecked] = useState(false);
 
@@ -52,6 +54,7 @@ export const ChecklistsTab: React.FC = () => {
   }, [sections]);
 
   const progressPct = totalCount === 0 ? 0 : Math.round((checkedCount / totalCount) * 100);
+  const allDone = totalCount > 0 && progressPct === 100;
 
   const toggleItem = (sectionId: string, itemId: string) => {
     updateActiveTrip((prev) => ({
@@ -295,24 +298,40 @@ export const ChecklistsTab: React.FC = () => {
             <button
               type="button"
               onClick={() => setChecklistMode('preTrip')}
-              className={`min-h-[44px] rounded-xl text-xs font-semibold transition-all ${
+              className={`relative min-h-[44px] rounded-xl text-xs font-semibold transition-all ${
                 checklistMode === 'preTrip'
-                  ? 'bg-white dark:bg-[#1E2430] text-[#14181F] dark:text-[#F3F4F6] shadow-sm'
+                  ? isVibrant
+                    ? 'bg-white dark:bg-[#1E2430] text-[var(--accent-text)] shadow-sm'
+                    : 'bg-white dark:bg-[#1E2430] text-[#14181F] dark:text-[#F3F4F6] shadow-sm'
                   : 'text-[#5B6472] dark:text-[#9CA3AF]'
               }`}
             >
               行前待办
+              {checklistMode === 'preTrip' && isVibrant && (
+                <span
+                  aria-hidden="true"
+                  className="vibrant-only absolute bottom-1 left-1/2 -translate-x-1/2 w-5 h-[2.5px] rounded-full bg-[var(--accent-btn)]"
+                />
+              )}
             </button>
             <button
               type="button"
               onClick={() => setChecklistMode('packing')}
-              className={`min-h-[44px] rounded-xl text-xs font-semibold transition-all ${
+              className={`relative min-h-[44px] rounded-xl text-xs font-semibold transition-all ${
                 checklistMode === 'packing'
-                  ? 'bg-white dark:bg-[#1E2430] text-[#14181F] dark:text-[#F3F4F6] shadow-sm'
+                  ? isVibrant
+                    ? 'bg-white dark:bg-[#1E2430] text-[var(--accent-text)] shadow-sm'
+                    : 'bg-white dark:bg-[#1E2430] text-[#14181F] dark:text-[#F3F4F6] shadow-sm'
                   : 'text-[#5B6472] dark:text-[#9CA3AF]'
               }`}
             >
               总行李清单
+              {checklistMode === 'packing' && isVibrant && (
+                <span
+                  aria-hidden="true"
+                  className="vibrant-only absolute bottom-1 left-1/2 -translate-x-1/2 w-5 h-[2.5px] rounded-full bg-[var(--accent-btn)]"
+                />
+              )}
             </button>
           </div>
         </div>
@@ -320,22 +339,55 @@ export const ChecklistsTab: React.FC = () => {
 
       <div className="px-4 pt-4 space-y-4">
         {/* Progress & Filter Card */}
-        <section className="surface-card rounded-2xl p-4 space-y-3">
+        <section
+          className={`relative overflow-hidden surface-card rounded-2xl p-4 space-y-3 transition-all ${
+            isVibrant && allDone ? 'ring-1 ring-emerald-500/40' : ''
+          }`}
+          style={
+            isVibrant
+              ? allDone
+                ? {
+                    backgroundImage:
+                      'linear-gradient(135deg, rgba(16, 185, 129, 0.14) 0%, rgba(13, 148, 136, 0.06) 60%, transparent 100%)',
+                  }
+                : {
+                    backgroundImage:
+                      'linear-gradient(135deg, var(--accent-tint) 0%, transparent 72%)',
+                  }
+              : undefined
+          }
+        >
           <div className="flex items-center justify-between gap-2">
             <div>
               <p className="text-xs font-medium text-[#5B6472] dark:text-[#9CA3AF]">
                 {checklistMode === 'preTrip' ? '行前待办完成度' : '行李打包进度'}
               </p>
-              <p className="text-lg font-bold tabular-nums text-[#14181F] dark:text-[#F3F4F6]">
-                {checkedCount} / {totalCount}
-                <span className="text-xs font-semibold text-[var(--accent-text)] ml-2">{progressPct}%</span>
-              </p>
+              <div className="flex items-center gap-2 flex-wrap">
+                <p className="text-lg font-bold tabular-nums text-[#14181F] dark:text-[#F3F4F6]">
+                  {checkedCount} / {totalCount}
+                  <span
+                    className={`text-xs font-semibold ml-2 ${
+                      isVibrant && allDone
+                        ? 'text-emerald-700 dark:text-emerald-300'
+                        : 'text-[var(--accent-text)]'
+                    }`}
+                  >
+                    {progressPct}%
+                  </span>
+                </p>
+                {isVibrant && allDone && (
+                  <span className="vibrant-only inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
+                    <Check className="w-3 h-3" />
+                    全部完成，准备出发
+                  </span>
+                )}
+              </div>
             </div>
             <button
               type="button"
               onClick={() => setOnlyUnchecked((v) => !v)}
               aria-pressed={onlyUnchecked}
-              className={`min-h-[44px] px-3.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition-colors ${
+              className={`shrink-0 whitespace-nowrap min-h-[44px] px-3.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition-colors ${
                 onlyUnchecked
                   ? 'bg-[var(--accent-btn)] text-white border-[var(--accent-btn)]'
                   : 'bg-transparent border-black/10 dark:border-white/15 text-[#14181F] dark:text-[#E5E7EB]'
@@ -348,8 +400,19 @@ export const ChecklistsTab: React.FC = () => {
 
           <div className="w-full h-2 rounded-full bg-black/[0.06] dark:bg-white/[0.08] overflow-hidden">
             <div
-              className="h-full rounded-full bg-[var(--accent-btn)] transition-all duration-300"
-              style={{ width: `${progressPct}%` }}
+              className={`h-full rounded-full transition-all duration-300 ${
+                isVibrant ? '' : 'bg-[var(--accent-btn)]'
+              }`}
+              style={
+                isVibrant
+                  ? {
+                      width: `${progressPct}%`,
+                      background: allDone
+                        ? 'linear-gradient(90deg, #10B981, #0D9488)'
+                        : 'linear-gradient(90deg, var(--hero-from), var(--hero-to))',
+                    }
+                  : { width: `${progressPct}%` }
+              }
             />
           </div>
 
@@ -400,22 +463,39 @@ export const ChecklistsTab: React.FC = () => {
               ? section.items.filter((i) => !i.checked)
               : section.items;
             const secDone = section.items.filter((i) => i.checked).length;
+            const secComplete = section.items.length > 0 && secDone === section.items.length;
 
             return (
               <section key={section.id} className="surface-card rounded-2xl overflow-hidden">
                 <div className="px-4 py-3 border-b border-black/[0.05] dark:border-white/[0.07] flex items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <h2 className="text-sm font-bold text-[#14181F] dark:text-[#F3F4F6] truncate">
-                      {section.title}
-                    </h2>
-                    {section.subtitle && (
-                      <p className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF] mt-0.5">
-                        {section.subtitle}
-                      </p>
+                  <div className="min-w-0 flex items-start gap-2.5">
+                    {isVibrant && (
+                      <span
+                        aria-hidden="true"
+                        className={`vibrant-only w-1 h-4 rounded-full shrink-0 mt-0.5 transition-colors ${
+                          secComplete ? 'bg-emerald-500' : 'bg-[var(--accent-btn)]'
+                        }`}
+                      />
                     )}
+                    <div className="min-w-0">
+                      <h2 className="text-sm font-bold text-[#14181F] dark:text-[#F3F4F6] truncate">
+                        {section.title}
+                      </h2>
+                      {section.subtitle && (
+                        <p className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF] mt-0.5">
+                          {section.subtitle}
+                        </p>
+                      )}
+                    </div>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
-                    <span className="text-xs text-[#5B6472] dark:text-[#9CA3AF] tabular-nums">
+                    <span
+                      className={`text-xs tabular-nums ${
+                        isVibrant && secComplete
+                          ? 'font-semibold text-emerald-600 dark:text-emerald-400'
+                          : 'text-[#5B6472] dark:text-[#9CA3AF]'
+                      }`}
+                    >
                       {secDone}/{section.items.length}
                     </span>
                     <button

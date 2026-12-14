@@ -55,6 +55,7 @@ interface AppContextValue {
   clearFocusedHotel: () => void;
   jumpToPreTripChecklist: () => void;
   preferences: AppPreferences;
+  resolvedDark: boolean;
   updatePreferences: (patch: Partial<AppPreferences>) => void;
   selectTrip: (tripId: string) => void;
   updateActiveTrip: (updater: (prev: Trip) => Trip) => void;
@@ -477,6 +478,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     clearFocusedHotel,
     jumpToPreTripChecklist,
     preferences,
+    resolvedDark,
     updatePreferences,
     selectTrip,
     updateActiveTrip,

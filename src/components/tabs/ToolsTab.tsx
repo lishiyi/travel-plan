@@ -63,7 +63,8 @@ const PAYMENT_LABEL: Record<PaymentMethod, string> = {
 const TIP_PERCENTS = [10, 15, 18, 20];
 
 export const ToolsTab: React.FC = () => {
-  const { activeTrip, updateActiveTrip, showToast } = useApp();
+  const { activeTrip, updateActiveTrip, preferences, showToast } = useApp();
+  const isVibrant = preferences.colorStyle === 'vibrant';
   const [subTab, setSubTab] = useState<ToolsSubTab>('budget');
 
   // --- Budget & Expense state ---
@@ -555,13 +556,21 @@ export const ToolsTab: React.FC = () => {
                 id={`tools-subtab-${tab.key}`}
                 type="button"
                 onClick={() => setSubTab(tab.key)}
-                className={`min-h-[44px] rounded-xl text-xs font-semibold transition-all ${
+                className={`relative min-h-[44px] rounded-xl text-xs font-semibold transition-all ${
                   subTab === tab.key
-                    ? 'bg-white dark:bg-[#1E2430] text-[#14181F] dark:text-[#F3F4F6] shadow-sm'
+                    ? isVibrant
+                      ? 'bg-white dark:bg-[#1E2430] text-[var(--accent-text)] shadow-sm'
+                      : 'bg-white dark:bg-[#1E2430] text-[#14181F] dark:text-[#F3F4F6] shadow-sm'
                     : 'text-[#5B6472] dark:text-[#9CA3AF]'
                 }`}
               >
                 {tab.label}
+                {subTab === tab.key && isVibrant && (
+                  <span
+                    aria-hidden="true"
+                    className="vibrant-only absolute bottom-1 left-1/2 -translate-x-1/2 w-5 h-[2.5px] rounded-full bg-[var(--accent-btn)]"
+                  />
+                )}
               </button>
             ))}
           </div>
@@ -573,85 +582,193 @@ export const ToolsTab: React.FC = () => {
         {subTab === 'budget' && (
           <>
             {/* Budget Overview Card */}
-            <section className="surface-card rounded-2xl p-4 space-y-3.5">
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <span className="text-xs font-semibold text-[#5B6472] dark:text-[#9CA3AF]">
-                  统计口径
-                </span>
-                <div className="flex gap-1">
-                  {[
-                    { key: 'committed' as const, label: '实付+预付' },
-                    { key: 'spent' as const, label: '仅实付' },
-                    { key: 'all' as const, label: '含计划' },
-                  ].map((s) => (
-                    <button
-                      key={s.key}
-                      type="button"
-                      onClick={() => setBudgetScope(s.key)}
-                      className={`min-h-[44px] px-2.5 rounded-xl text-[11px] font-semibold ${
-                        budgetScope === s.key
-                          ? 'bg-[var(--accent-btn)] text-white'
-                          : 'bg-black/[0.05] dark:bg-white/[0.08] text-[#5B6472] dark:text-[#D1D5DB]'
+            <section
+              className={`surface-card rounded-2xl ${
+                isVibrant ? 'overflow-hidden' : 'p-4 space-y-3.5'
+              }`}
+            >
+              <div
+                className={
+                  isVibrant
+                    ? 'relative overflow-hidden hero-gradient text-white p-4 space-y-3.5'
+                    : 'space-y-3.5'
+                }
+              >
+                {isVibrant && (
+                  <>
+                    <span
+                      aria-hidden="true"
+                      className="vibrant-only pointer-events-none absolute -right-10 -top-12 w-40 h-40 rounded-full bg-white/15 blur-2xl"
+                    />
+                    <span
+                      aria-hidden="true"
+                      className="vibrant-only pointer-events-none absolute -left-8 -bottom-10 w-32 h-32 rounded-full bg-white/10 blur-2xl"
+                    />
+                  </>
+                )}
+
+                <div className="relative z-10 space-y-3.5">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span
+                      className={`text-xs font-semibold ${
+                        isVibrant ? 'text-white/85' : 'text-[#5B6472] dark:text-[#9CA3AF]'
                       }`}
                     >
-                      {s.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
+                      统计口径
+                    </span>
+                    <div
+                      className={`flex gap-1 ${
+                        isVibrant ? 'p-0.5 rounded-xl bg-black/15 backdrop-blur-sm' : ''
+                      }`}
+                    >
+                      {[
+                        { key: 'committed' as const, label: '实付+预付' },
+                        { key: 'spent' as const, label: '仅实付' },
+                        { key: 'all' as const, label: '含计划' },
+                      ].map((s) => (
+                        <button
+                          key={s.key}
+                          type="button"
+                          onClick={() => setBudgetScope(s.key)}
+                          className={`min-h-[44px] px-2.5 rounded-xl text-[11px] font-semibold transition-all ${
+                            budgetScope === s.key
+                              ? isVibrant
+                                ? 'bg-white/25 text-white border border-white/35 backdrop-blur-sm shadow-sm'
+                                : 'bg-[var(--accent-btn)] text-white'
+                              : isVibrant
+                                ? 'text-white/80 hover:text-white'
+                                : 'bg-black/[0.05] dark:bg-white/[0.08] text-[#5B6472] dark:text-[#D1D5DB]'
+                          }`}
+                        >
+                          {s.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
 
-              <div className="flex items-end justify-between gap-2">
-                <div>
-                  <p className="text-2xl font-extrabold tracking-tight tabular-nums text-[#14181F] dark:text-[#F3F4F6]">
-                    {formatMoney(scopedTotal, baseCurrency)}
-                  </p>
-                  {secondaryCurrency && (
-                    <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF] tabular-nums mt-0.5">
-                      约合{' '}
-                      {formatMoney(
-                        convertCurrency(scopedTotal, baseCurrency, secondaryCurrency, rates, baseCurrency),
-                        secondaryCurrency
+                  <div className="flex items-end justify-between gap-2">
+                    <div>
+                      <p
+                        className={`text-2xl font-extrabold tracking-tight tabular-nums ${
+                          isVibrant ? 'text-white' : 'text-[#14181F] dark:text-[#F3F4F6]'
+                        }`}
+                      >
+                        {formatMoney(scopedTotal, baseCurrency)}
+                      </p>
+                      {secondaryCurrency && (
+                        <p
+                          className={`text-xs tabular-nums mt-0.5 ${
+                            isVibrant ? 'text-white/85' : 'text-[#5B6472] dark:text-[#9CA3AF]'
+                          }`}
+                        >
+                          约合{' '}
+                          {formatMoney(
+                            convertCurrency(scopedTotal, baseCurrency, secondaryCurrency, rates, baseCurrency),
+                            secondaryCurrency
+                          )}
+                        </p>
                       )}
-                    </p>
+                    </div>
+                    {budgetTotal > 0 && (
+                      <div className="text-right tabular-nums">
+                        <p
+                          className={`text-xs ${
+                            isVibrant ? 'text-white/85' : 'text-[#5B6472] dark:text-[#9CA3AF]'
+                          }`}
+                        >
+                          总预算 {formatMoney(budgetTotal, baseCurrency)}
+                        </p>
+                        <p
+                          className={`text-xs font-bold mt-1 ${
+                            isVibrant
+                              ? overBudget
+                                ? 'inline-flex items-center px-2 py-0.5 rounded-full bg-black/30 text-amber-200 border border-amber-300/45'
+                                : 'inline-flex items-center px-2 py-0.5 rounded-full bg-black/20 text-emerald-100 border border-emerald-200/35'
+                              : overBudget
+                                ? 'text-rose-600 dark:text-rose-400'
+                                : 'text-emerald-600 dark:text-emerald-400'
+                          }`}
+                        >
+                          {overBudget
+                            ? `超支 ${formatMoney(scopedTotal - budgetTotal, baseCurrency)}`
+                            : `剩余 ${formatMoney(budgetTotal - scopedTotal, baseCurrency)}`}
+                        </p>
+                      </div>
+                    )}
+                  </div>
+
+                  {budgetTotal > 0 && (
+                    <div className="space-y-1.5">
+                      <div
+                        className={`w-full h-2.5 rounded-full overflow-hidden ${
+                          isVibrant ? 'bg-black/20' : 'bg-black/[0.06] dark:bg-white/[0.08]'
+                        }`}
+                      >
+                        <div
+                          className={`h-full rounded-full transition-all duration-300 ${
+                            isVibrant
+                              ? overBudget
+                                ? 'bg-amber-300'
+                                : 'bg-white'
+                              : overBudget
+                                ? 'bg-rose-600'
+                                : 'bg-[var(--accent-btn)]'
+                          }`}
+                          style={{ width: `${budgetPct}%` }}
+                        />
+                      </div>
+                      <p
+                        className={`text-[11px] text-right tabular-nums ${
+                          isVibrant ? 'text-white/85' : 'text-[#5B6472] dark:text-[#9CA3AF]'
+                        }`}
+                      >
+                        已使用 {Math.round((scopedTotal / budgetTotal) * 100)}%
+                      </p>
+                    </div>
+                  )}
+
+                  {/* Multi-Color Stacked Category Breakdown Bar */}
+                  {isVibrant && categoryTotals.length > 0 && scopedTotal > 0 && (
+                    <div className="vibrant-only space-y-1.5 pt-0.5">
+                      <div className="flex items-center justify-between text-[10px] font-semibold text-white/80">
+                        <span>支出构成</span>
+                        <span className="tabular-nums">{categoryTotals.length} 个分类</span>
+                      </div>
+                      <div
+                        aria-label="分类支出多色堆叠占比条"
+                        className="flex w-full h-2.5 rounded-full overflow-hidden gap-[1px] bg-black/20 p-[1px]"
+                      >
+                        {categoryTotals.map(({ cat, total }) => {
+                          const share = (total / scopedTotal) * 100;
+                          const catVisual = resolveExpenseVisual(cat);
+                          return (
+                            <span
+                              key={cat}
+                              title={`${catVisual.label} ${Math.round(share)}%`}
+                              className="h-full first:rounded-l-full last:rounded-r-full transition-all duration-300"
+                              style={{
+                                width: `${share}%`,
+                                minWidth: '4px',
+                                backgroundColor: catVisual.color,
+                              }}
+                            />
+                          );
+                        })}
+                      </div>
+                    </div>
                   )}
                 </div>
-                {budgetTotal > 0 && (
-                  <div className="text-right tabular-nums">
-                    <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF]">
-                      总预算 {formatMoney(budgetTotal, baseCurrency)}
-                    </p>
-                    <p
-                      className={`text-xs font-bold mt-0.5 ${
-                        overBudget ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'
-                      }`}
-                    >
-                      {overBudget
-                        ? `超支 ${formatMoney(scopedTotal - budgetTotal, baseCurrency)}`
-                        : `剩余 ${formatMoney(budgetTotal - scopedTotal, baseCurrency)}`}
-                    </p>
-                  </div>
-                )}
               </div>
-
-              {budgetTotal > 0 && (
-                <div className="space-y-1">
-                  <div className="w-full h-2.5 rounded-full bg-black/[0.06] dark:bg-white/[0.08] overflow-hidden">
-                    <div
-                      className={`h-full rounded-full transition-all duration-300 ${
-                        overBudget ? 'bg-rose-600' : 'bg-[var(--accent-btn)]'
-                      }`}
-                      style={{ width: `${budgetPct}%` }}
-                    />
-                  </div>
-                  <p className="text-[11px] text-right text-[#5B6472] dark:text-[#9CA3AF] tabular-nums">
-                    已使用 {Math.round((scopedTotal / budgetTotal) * 100)}%
-                  </p>
-                </div>
-              )}
 
               {/* Category Horizontal Bar Chart */}
               {categoryTotals.length > 0 && (
-                <div className="pt-2 border-t border-black/[0.06] dark:border-white/[0.08] space-y-2.5">
+                <div
+                  className={
+                    isVibrant
+                      ? 'p-4 space-y-2.5'
+                      : 'pt-2 border-t border-black/[0.06] dark:border-white/[0.08] space-y-2.5'
+                  }
+                >
                   <p className="text-xs font-semibold text-[#14181F] dark:text-[#F3F4F6]">分类占比</p>
                   {categoryTotals.map(({ cat, total }) => {
                     const pct = scopedTotal > 0 ? Math.round((total / scopedTotal) * 100) : 0;
@@ -914,12 +1031,18 @@ export const ToolsTab: React.FC = () => {
                     inputMode="decimal"
                     value={fxLocal}
                     onChange={(e) => handleFxChange('local', e.target.value)}
-                    className="w-full text-right text-2xl font-bold tabular-nums bg-transparent outline-none text-[#14181F] dark:text-[#F3F4F6]"
+                    className="w-full min-h-[44px] text-right text-2xl font-bold tabular-nums bg-transparent outline-none text-[#14181F] dark:text-[#F3F4F6]"
                     aria-label={localCurrency}
                   />
                 </div>
 
-                <div className="p-3 rounded-2xl bg-black/[0.03] dark:bg-white/[0.05] flex items-center justify-between gap-3">
+                <div
+                  className={`p-3 rounded-2xl flex items-center justify-between gap-3 transition-all ${
+                    isVibrant
+                      ? 'border border-[var(--accent)]/30 bg-gradient-to-r from-[var(--accent-soft)] via-[var(--accent-tint)] to-transparent shadow-[0_2px_12px_-6px_var(--accent)]'
+                      : 'bg-black/[0.03] dark:bg-white/[0.05]'
+                  }`}
+                >
                   <div className="shrink-0">
                     <p className="text-sm font-bold text-[#14181F] dark:text-[#F3F4F6]">{baseCurrency}</p>
                     <p className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF]">基准货币</p>
@@ -929,7 +1052,7 @@ export const ToolsTab: React.FC = () => {
                     inputMode="decimal"
                     value={fxBase}
                     onChange={(e) => handleFxChange('base', e.target.value)}
-                    className="w-full text-right text-2xl font-bold tabular-nums bg-transparent outline-none text-[var(--accent-text)]"
+                    className="w-full min-h-[44px] text-right text-2xl font-bold tabular-nums bg-transparent outline-none text-[var(--accent-text)]"
                     aria-label={baseCurrency}
                   />
                 </div>
@@ -947,7 +1070,7 @@ export const ToolsTab: React.FC = () => {
                       inputMode="decimal"
                       value={fxSecondary}
                       onChange={(e) => handleFxChange('secondary', e.target.value)}
-                      className="w-full text-right text-2xl font-bold tabular-nums bg-transparent outline-none text-[#14181F] dark:text-[#F3F4F6]"
+                      className="w-full min-h-[44px] text-right text-2xl font-bold tabular-nums bg-transparent outline-none text-[#14181F] dark:text-[#F3F4F6]"
                       aria-label={secondaryCurrency}
                     />
                   </div>
@@ -1018,7 +1141,13 @@ export const ToolsTab: React.FC = () => {
                     {formatMoney(tipLocal, localCurrency)}
                   </p>
                 </div>
-                <div className="p-3 rounded-xl bg-[var(--accent-soft)]">
+                <div
+                  className={`p-3 rounded-xl transition-all ${
+                    isVibrant
+                      ? 'border border-[var(--accent)]/30 bg-gradient-to-br from-[var(--accent-soft)] to-[var(--accent-tint)] shadow-[0_2px_12px_-6px_var(--accent)]'
+                      : 'bg-[var(--accent-soft)]'
+                  }`}
+                >
                   <p className="text-[11px] text-[var(--accent-text)] font-medium">含小费总计</p>
                   <p className="text-base font-bold tabular-nums mt-0.5 text-[var(--accent-text)]">
                     {formatMoney(totalWithTipLocal, localCurrency)}
@@ -1071,28 +1200,46 @@ export const ToolsTab: React.FC = () => {
                       setPhraseDarkBg(false);
                       setActivePhrase(card);
                     }}
-                    className={`w-full text-left surface-card rounded-2xl p-4 space-y-1.5 active:scale-[0.99] transition-transform ${
-                      card.urgent ? 'ring-1 ring-rose-500/40' : ''
+                    className={`relative overflow-hidden w-full text-left surface-card rounded-2xl p-4 active:scale-[0.99] transition-transform ${
+                      card.urgent
+                        ? isVibrant
+                          ? 'pl-[18px] ring-1 ring-rose-500/40'
+                          : 'ring-1 ring-rose-500/40'
+                        : ''
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5">
-                        {card.urgent && (
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-600 text-white">
-                            重要
-                          </span>
-                        )}
-                        <span className="text-xs font-bold text-[var(--accent-text)]">{card.label}</span>
+                    {card.urgent && isVibrant && (
+                      <>
+                        <span
+                          aria-hidden="true"
+                          className="vibrant-only absolute left-0 top-0 bottom-0 w-[3.5px] bg-rose-500"
+                        />
+                        <span
+                          aria-hidden="true"
+                          className="vibrant-only pointer-events-none absolute inset-0 bg-rose-500/[0.045] dark:bg-rose-400/[0.07]"
+                        />
+                      </>
+                    )}
+                    <div className="relative z-10 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5">
+                          {card.urgent && (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-600 text-white">
+                              重要
+                            </span>
+                          )}
+                          <span className="text-xs font-bold text-[var(--accent-text)]">{card.label}</span>
+                        </div>
+                        <span className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF] flex items-center gap-1">
+                          <Maximize2 className="w-3.5 h-3.5" />
+                          全屏展示
+                        </span>
                       </div>
-                      <span className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF] flex items-center gap-1">
-                        <Maximize2 className="w-3.5 h-3.5" />
-                        全屏展示
-                      </span>
+                      <p className="text-base font-bold leading-snug text-[#14181F] dark:text-[#F3F4F6] whitespace-pre-line">
+                        {card.localText}
+                      </p>
+                      <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF]">{card.translation}</p>
                     </div>
-                    <p className="text-base font-bold leading-snug text-[#14181F] dark:text-[#F3F4F6] whitespace-pre-line">
-                      {card.localText}
-                    </p>
-                    <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF]">{card.translation}</p>
                   </button>
                 ))}
               </div>
