@@ -46,9 +46,16 @@ const AppShell: React.FC = () => {
 
   return (
     <div className="min-h-dvh w-full max-w-lg mx-auto relative flex flex-col bg-[var(--surface-canvas)]">
+      {/* Solid blur-free status bar mask for iOS Standalone PWA */}
+      <div
+        aria-hidden="true"
+        className="fixed top-0 inset-x-0 z-50 pointer-events-none bg-[var(--surface-canvas)]"
+        style={{ height: 'env(safe-area-inset-top, 0px)' }}
+      />
+
       {/* Incremental PWA delta update banner */}
       {pendingUpdate && (
-        <div className="sticky top-0 z-40 px-4 pt-2">
+        <div className="sticky top-0 z-40 px-4 pt-2 safe-top">
           <div className="flex items-center justify-between gap-2 px-3.5 py-2 rounded-2xl bg-[#14181F] text-white dark:bg-[#F3F4F6] dark:text-[#14181F] text-xs shadow-md">
             <span className="truncate">新版本资源已增量预热，点击秒级更新</span>
             <button

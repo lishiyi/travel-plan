@@ -406,7 +406,7 @@ export const ToolsTab: React.FC = () => {
   return (
     <div className="w-full">
       {/* Sticky Header + 3-Way Segmented Control */}
-      <header className="sticky top-0 z-30 frosted-bar border-b border-black/[0.06] dark:border-white/[0.07] safe-top">
+      <header className="sticky top-0 z-30 top-header-bar border-b border-black/[0.06] dark:border-white/[0.07] safe-top">
         <div className="px-4 pb-3 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <div>
@@ -1345,7 +1345,7 @@ export const ToolsTab: React.FC = () => {
             phraseDarkBg ? 'bg-[#090B0E] text-white' : 'bg-white text-[#0D1015]'
           }`}
         >
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center justify-between gap-2 pt-2">
             <div className="flex items-center gap-2">
               {activePhrase.urgent && (
                 <span className="px-2.5 py-1 rounded-full bg-rose-600 text-white text-xs font-bold">

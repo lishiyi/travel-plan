@@ -229,7 +229,7 @@ export const ItineraryTab: React.FC = () => {
   return (
     <div className="w-full">
       {/* Top Safe-Area Sticky Header */}
-      <header className="sticky top-0 z-30 frosted-bar border-b border-black/[0.06] dark:border-white/[0.07] safe-top">
+      <header className="sticky top-0 z-30 top-header-bar border-b border-black/[0.06] dark:border-white/[0.07] safe-top">
         <div className="px-4 pb-3">
           {/* Trip title & status row */}
           <div className="flex items-start justify-between gap-2">

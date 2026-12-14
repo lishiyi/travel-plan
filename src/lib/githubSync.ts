@@ -63,14 +63,28 @@ function buildHeaders(token: string): HeadersInit {
   };
 }
 
+export interface GitHubTripFile {
+  name: string;
+  path: string;
+  sha: string;
+  size: number;
+}
+
+function validateRepoConfig(config: GitHubSyncConfig): void {
+  if (!config.owner.trim() || !config.repo.trim() || !config.token.trim()) {
+    throw new Error('请填写完整的 Owner、Repo 与 Fine-grained PAT');
+  }
+}
+
 function validateConfig(config: GitHubSyncConfig): void {
-  if (!config.owner.trim() || !config.repo.trim() || !config.filePath.trim() || !config.token.trim()) {
-    throw new Error('请填写完整的 Owner、Repo、文件路径与 Fine-grained PAT');
+  validateRepoConfig(config);
+  if (!config.filePath.trim()) {
+    throw new Error('请填写完整的文件路径');
   }
 }
 
 export async function testGitHubConnection(config: GitHubSyncConfig): Promise<{ repoName: string; isPrivate: boolean }> {
-  validateConfig(config);
+  validateRepoConfig(config);
   const url = `https://api.github.com/repos/${encodeURIComponent(config.owner.trim())}/${encodeURIComponent(config.repo.trim())}`;
   const res = await fetch(url, { headers: buildHeaders(config.token) });
   if (!res.ok) {
@@ -84,22 +98,74 @@ export async function testGitHubConnection(config: GitHubSyncConfig): Promise<{ 
   };
 }
 
-function contentsUrl(config: GitHubSyncConfig): string {
-  const cleanPath = config.filePath.trim().replace(/^\/+/, '');
+function contentsUrlForPath(config: GitHubSyncConfig, rawPath: string): string {
+  const cleanPath = rawPath.trim().replace(/^\/+|\/+$/g, '');
   const encodedPath = cleanPath
-    .split('/')
-    .map((seg) => encodeURIComponent(seg))
-    .join('/');
-  return `https://api.github.com/repos/${encodeURIComponent(config.owner.trim())}/${encodeURIComponent(config.repo.trim())}/contents/${encodedPath}`;
+    ? cleanPath
+        .split('/')
+        .map((seg) => encodeURIComponent(seg))
+        .join('/')
+    : '';
+  const suffix = encodedPath ? `/${encodedPath}` : '';
+  return `https://api.github.com/repos/${encodeURIComponent(config.owner.trim())}/${encodeURIComponent(config.repo.trim())}/contents${suffix}`;
 }
 
-export async function pullFromGitHub(config: GitHubSyncConfig): Promise<{ text: string; sha: string }> {
-  validateConfig(config);
+function contentsUrl(config: GitHubSyncConfig): string {
+  return contentsUrlForPath(config, config.filePath);
+}
+
+export async function listGitHubTripFiles(
+  config: GitHubSyncConfig,
+  dirPath = 'trips'
+): Promise<GitHubTripFile[]> {
+  validateRepoConfig(config);
   const branch = config.branch.trim() || 'main';
-  const url = `${contentsUrl(config)}?ref=${encodeURIComponent(branch)}`;
+  const url = `${contentsUrlForPath(config, dirPath)}?ref=${encodeURIComponent(branch)}`;
   const res = await fetch(url, { headers: buildHeaders(config.token), cache: 'no-store' });
   if (res.status === 404) {
-    throw new Error(`远端仓库分支 ${branch} 中尚未找到文件 ${config.filePath}`);
+    throw new Error(`远端仓库分支 ${branch} 中尚未找到目录 ${dirPath}`);
+  }
+  if (!res.ok) {
+    throw new Error(`获取行程列表失败（HTTP ${res.status}）`);
+  }
+  const data = (await res.json()) as unknown;
+  if (!Array.isArray(data)) {
+    throw new Error(`路径 ${dirPath} 不是一个目录`);
+  }
+  return data
+    .filter((item): item is { type: string; name: string; path: string; sha?: string; size?: number } => {
+      if (!item || typeof item !== 'object') return false;
+      const obj = item as Record<string, unknown>;
+      return (
+        obj.type === 'file' &&
+        typeof obj.name === 'string' &&
+        typeof obj.path === 'string' &&
+        (obj.name.endsWith('.trip.json') || obj.name.endsWith('.enc.json'))
+      );
+    })
+    .map((item) => ({
+      name: item.name,
+      path: item.path,
+      sha: item.sha ?? '',
+      size: typeof item.size === 'number' ? item.size : 0,
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+export async function pullFromGitHub(
+  config: GitHubSyncConfig,
+  overridePath?: string
+): Promise<{ text: string; sha: string }> {
+  const targetPath = (overridePath ?? config.filePath).trim();
+  validateRepoConfig(config);
+  if (!targetPath) {
+    throw new Error('请填写完整的文件路径');
+  }
+  const branch = config.branch.trim() || 'main';
+  const url = `${contentsUrlForPath(config, targetPath)}?ref=${encodeURIComponent(branch)}`;
+  const res = await fetch(url, { headers: buildHeaders(config.token), cache: 'no-store' });
+  if (res.status === 404) {
+    throw new Error(`远端仓库分支 ${branch} 中尚未找到文件 ${targetPath}`);
   }
   if (!res.ok) {
     throw new Error(`拉取失败（HTTP ${res.status}）`);

@@ -265,7 +265,7 @@ export const VaultTab: React.FC = () => {
       />
 
       {/* Sticky Header + Category Filter Pills */}
-      <header className="sticky top-0 z-30 frosted-bar border-b border-black/[0.06] dark:border-white/[0.07] safe-top">
+      <header className="sticky top-0 z-30 top-header-bar border-b border-black/[0.06] dark:border-white/[0.07] safe-top">
         <div className="px-4 pb-3 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <div>
@@ -581,7 +581,7 @@ export const VaultTab: React.FC = () => {
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5 flex-wrap">
                       <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-black/[0.05] dark:bg-white/[0.08] text-[#14181F] dark:text-[#E5E7EB]">
-                        {BOOKING_TYPE_LABEL[bk.type]}
+                        {(BOOKING_TYPE_LABEL as Record<string, string>)[bk.type] ?? '其他预订'}
                       </span>
                       <span className="text-xs font-semibold tabular-nums text-[#5B6472] dark:text-[#9CA3AF]">
                         {bk.date} {bk.time ?? ''}

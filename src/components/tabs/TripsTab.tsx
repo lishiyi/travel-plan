@@ -10,6 +10,7 @@ import {
   EyeOff,
   FileJson,
   FolderCheck,
+  FolderOpen,
   Github,
   KeyRound,
   Lock,
@@ -35,14 +36,22 @@ import type {
 import { decryptTrip, encryptTrip, isEncryptedEnvelope } from '../../lib/crypto';
 import { validateTripObject } from '../../lib/db';
 import {
+  listGitHubTripFiles,
   loadGitHubSyncConfig,
   pullFromGitHub,
   pushToGitHub,
   saveGitHubSyncConfig,
   testGitHubConnection,
+  type GitHubTripFile,
 } from '../../lib/githubSync';
 import { exportJsonFile, getCurrentBuildId, isIosStandalone } from '../../lib/ios';
 import { BottomSheet } from '../ui/BottomSheet';
+
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
 
 export const TripsTab: React.FC = () => {
   const {
@@ -88,10 +97,13 @@ export const TripsTab: React.FC = () => {
   const [syncConfig, setSyncConfig] = useState<GitHubSyncConfig>(() => loadGitHubSyncConfig());
   const [showToken, setShowToken] = useState(false);
   const [syncOpen, setSyncOpen] = useState(false);
-  const [syncBusy, setSyncBusy] = useState<'test' | 'push' | 'pull' | null>(null);
+  const [syncBusy, setSyncBusy] = useState<'test' | 'push' | 'pull' | 'list' | null>(null);
   const [syncStatusMsg, setSyncStatusMsg] = useState<string>('');
   const [pushPassOpen, setPushPassOpen] = useState(false);
   const [pushPassphrase, setPushPassphrase] = useState('');
+  const [remoteFiles, setRemoteFiles] = useState<GitHubTripFile[]>([]);
+  const [remoteFilesLoaded, setRemoteFilesLoaded] = useState(false);
+  const [pullingPath, setPullingPath] = useState<string | null>(null);
 
   const standaloneMode = useMemo(() => isIosStandalone(), []);
 
@@ -290,15 +302,40 @@ export const TripsTab: React.FC = () => {
     }
   };
 
-  const handlePullClick = async () => {
+  const handlePullClick = async (overridePath?: string) => {
     setSyncBusy('pull');
+    if (overridePath) setPullingPath(overridePath);
     setSyncStatusMsg('');
     try {
-      const { text } = await pullFromGitHub(syncConfig);
-      setSyncStatusMsg('已拉取远端文件，正在校验/导入…');
+      const targetLabel = overridePath ?? syncConfig.filePath;
+      const { text } = await pullFromGitHub(syncConfig, overridePath);
+      setSyncStatusMsg(`已拉取 ${targetLabel}，正在校验/导入…`);
       processIncomingJsonText(text);
     } catch (err) {
       const msg = err instanceof Error ? err.message : '拉取失败';
+      setSyncStatusMsg(msg);
+      showToast(msg, 'error');
+    } finally {
+      setSyncBusy(null);
+      setPullingPath(null);
+    }
+  };
+
+  const handleListRemoteFiles = async () => {
+    setSyncBusy('list');
+    setSyncStatusMsg('');
+    try {
+      const files = await listGitHubTripFiles(syncConfig);
+      setRemoteFiles(files);
+      setRemoteFilesLoaded(true);
+      setSyncStatusMsg(
+        files.length > 0
+          ? `已在私有库 trips/ 中找到 ${files.length} 个行程文件`
+          : '私有库 trips/ 目录中暂无 .trip.json 或 .enc.json 文件'
+      );
+      showToast(`已加载 ${files.length} 个远端行程文件`, 'success');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '获取行程列表失败';
       setSyncStatusMsg(msg);
       showToast(msg, 'error');
     } finally {
@@ -414,7 +451,7 @@ export const TripsTab: React.FC = () => {
       />
 
       {/* Sticky Header */}
-      <header className="sticky top-0 z-30 frosted-bar border-b border-black/[0.06] dark:border-white/[0.07] safe-top">
+      <header className="sticky top-0 z-30 top-header-bar border-b border-black/[0.06] dark:border-white/[0.07] safe-top">
         <div className="px-4 pb-3">
           <h1 className="text-[20px] font-bold tracking-tight text-[#14181F] dark:text-[#F3F4F6]">
             行程库、同步与设置
@@ -619,17 +656,22 @@ export const TripsTab: React.FC = () => {
                 </div>
               </div>
 
-              <label className="flex items-center gap-2 min-h-[38px] cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={syncConfig.encryptBeforePush}
-                  onChange={(e) => updateSyncField('encryptBeforePush', e.target.checked)}
-                  className="w-4 h-4 accent-[var(--accent)]"
-                />
-                <span className="text-xs font-medium text-[#14181F] dark:text-[#E5E7EB]">
-                  Push 前使用 AES-256-GCM 加密（双重隐私保护）
-                </span>
-              </label>
+              <div className="space-y-1">
+                <label className="flex items-center gap-2 min-h-[38px] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={syncConfig.encryptBeforePush}
+                    onChange={(e) => updateSyncField('encryptBeforePush', e.target.checked)}
+                    className="w-4 h-4 accent-[var(--accent)]"
+                  />
+                  <span className="text-xs font-medium text-[#14181F] dark:text-[#E5E7EB]">
+                    Push 前使用 AES-256-GCM 加密（双重隐私保护）
+                  </span>
+                </label>
+                <p className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF] leading-relaxed pl-6">
+                  目标库为私有库时可按需取消勾选，直接读写明文 <code className="font-mono">.trip.json</code>（兼容 GitHub Action 自动生成的明文行程）。
+                </p>
+              </div>
 
               {syncStatusMsg && (
                 <p className="text-xs px-3 py-2 rounded-xl bg-black/[0.04] dark:bg-white/[0.06] text-[#14181F] dark:text-[#E5E7EB]">
@@ -658,12 +700,76 @@ export const TripsTab: React.FC = () => {
                 <button
                   type="button"
                   disabled={syncBusy !== null}
-                  onClick={handlePullClick}
+                  onClick={() => void handlePullClick()}
                   className="min-h-[44px] rounded-xl bg-[#14181F] text-white dark:bg-[#F3F4F6] dark:text-[#14181F] text-xs font-semibold flex items-center justify-center gap-1 disabled:opacity-50"
                 >
                   <CloudDownload className="w-3.5 h-3.5" />
-                  {syncBusy === 'pull' ? '拉取中…' : 'Pull'}
+                  {syncBusy === 'pull' && !pullingPath ? '拉取中…' : 'Pull'}
                 </button>
+              </div>
+
+              {/* Browse trips/ directory in private repo */}
+              <div className="pt-2 border-t border-black/[0.06] dark:border-white/[0.08] space-y-2.5">
+                <button
+                  id="btn-refresh-remote-trips"
+                  type="button"
+                  disabled={syncBusy !== null}
+                  onClick={handleListRemoteFiles}
+                  className="w-full min-h-[44px] px-3 rounded-xl bg-[var(--accent-soft)] text-[var(--accent)] text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50"
+                >
+                  <FolderOpen className="w-4 h-4" />
+                  {syncBusy === 'list' ? '正在读取 trips/ 目录…' : '刷新私有库行程列表'}
+                </button>
+
+                {remoteFilesLoaded && (
+                  remoteFiles.length === 0 ? (
+                    <p className="text-[11px] text-center text-[#5B6472] dark:text-[#9CA3AF] py-1">
+                      私有库 <code className="font-mono">trips/</code> 目录下暂无 <code className="font-mono">.trip.json</code> 或 <code className="font-mono">.enc.json</code> 文件
+                    </p>
+                  ) : (
+                    <ul className="space-y-2">
+                      {remoteFiles.map((file) => {
+                        const isEncrypted = file.name.endsWith('.enc.json');
+                        const isPullingThis = syncBusy === 'pull' && pullingPath === file.path;
+                        return (
+                          <li
+                            key={file.path}
+                            className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-black/[0.03] dark:bg-white/[0.05] border border-black/[0.05] dark:border-white/[0.07]"
+                          >
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span
+                                  className={`shrink-0 text-[10px] font-semibold px-1.5 py-0.5 rounded-md ${
+                                    isEncrypted
+                                      ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                                      : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                  }`}
+                                >
+                                  {isEncrypted ? '加密' : '明文'}
+                                </span>
+                                <p className="text-xs font-mono font-semibold text-[#14181F] dark:text-[#F3F4F6] truncate">
+                                  {file.name}
+                                </p>
+                              </div>
+                              <p className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF] tabular-nums mt-0.5">
+                                {file.path} · {formatFileSize(file.size)}
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={syncBusy !== null}
+                              onClick={() => void handlePullClick(file.path)}
+                              className="shrink-0 min-h-[38px] px-3 rounded-xl bg-[var(--accent)] text-white text-xs font-semibold flex items-center gap-1 disabled:opacity-50"
+                            >
+                              <CloudDownload className="w-3.5 h-3.5" />
+                              {isPullingThis ? '拉取中…' : '一键拉取'}
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )
+                )}
               </div>
             </div>
           )}
