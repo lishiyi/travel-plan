@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <title>Travel Plan — 离线旅行助手</title>
+    <meta
+      name="description"
+      content="面向 iPhone 主屏幕模式的隐私优先、100% 离线通用旅行助手，支持行程全景、清单、票夹凭证、记账汇率与 AES-256 加密同步。"
+    />
+    <!-- iOS Standalone PWA Meta -->
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Travel Plan" />
+    <meta name="format-detection" content="telephone=no" />
+    <meta name="theme-color" content="#F7F6F2" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0D1015" media="(prefers-color-scheme: dark)" />
+
+    <!-- Icons -->
+    <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png" />
+    <link rel="icon" type="image/png" sizes="32x32" href="./icons/favicon-32x32.png" />
+
+    <!-- Prevent dark-mode flash before React mounts -->
+    <script>
+      (function () {
+        try {
+          var pref = localStorage.getItem('tp_theme_mode') || 'system';
+          var isDark =
+            pref === 'dark' ||
+            (pref === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+          if (isDark) document.documentElement.classList.add('dark');
+        } catch (e) {}
+      })();
+    </script>
+  </head>
+  <body class="bg-[#F7F6F2] text-[#14181F] dark:bg-[#0D1015] dark:text-[#F3F4F6] antialiased selection:bg-[#C84B31]/20">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

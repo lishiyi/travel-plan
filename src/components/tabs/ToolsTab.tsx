@@ -1,0 +1,1406 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  ArrowLeftRight,
+  ChevronDown,
+  Languages,
+  Maximize2,
+  Phone,
+  Plus,
+  Receipt,
+  Shield,
+  SlidersHorizontal,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { useApp } from '../../context/AppContext';
+import type {
+  ExpenseCategory,
+  ExpenseStatus,
+  PaymentMethod,
+  PhraseCard,
+  TripExpense,
+} from '../../types/trip';
+import { buildTelUrl, convertCurrency, formatMoney, generateId } from '../../lib/ios';
+import { BottomSheet } from '../ui/BottomSheet';
+
+type ToolsSubTab = 'budget' | 'fx' | 'guide';
+type BudgetScope = 'committed' | 'spent' | 'all';
+
+const CATEGORY_META: Record<ExpenseCategory, { label: string; color: string }> = {
+  flight: { label: '机票', color: '#2563EB' },
+  hotel: { label: '酒店', color: '#0D9488' },
+  transport: { label: '交通', color: '#0284C7' },
+  food: { label: '餐饮', color: '#EA580C' },
+  activity: { label: '门票体验', color: '#C84B31' },
+  shopping: { label: '购物', color: '#D97706' },
+  tips: { label: '小费', color: '#65A30D' },
+  gear: { label: '装备', color: '#475569' },
+  other: { label: '其他', color: '#64748B' },
+};
+
+const STATUS_LABEL: Record<ExpenseStatus, { label: string; cls: string }> = {
+  spent: { label: '实付', cls: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' },
+  prepaid: { label: '预付', cls: 'bg-sky-500/15 text-sky-700 dark:text-sky-300' },
+  planned: { label: '计划', cls: 'bg-stone-500/15 text-stone-600 dark:text-stone-300' },
+};
+
+const PAYMENT_LABEL: Record<PaymentMethod, string> = {
+  card: '信用卡',
+  cash: '现金',
+  prepaid: '在线预付',
+  points: '积分/里程',
+};
+
+const TIP_PERCENTS = [10, 15, 18, 20];
+
+export const ToolsTab: React.FC = () => {
+  const { activeTrip, updateActiveTrip, showToast } = useApp();
+  const [subTab, setSubTab] = useState<ToolsSubTab>('budget');
+
+  // --- Budget & Expense state ---
+  const [budgetScope, setBudgetScope] = useState<BudgetScope>('committed');
+  const [filterDay, setFilterDay] = useState<string>('all');
+  const [filterCat, setFilterCat] = useState<string>('all');
+  const [filterStatus, setFilterStatus] = useState<string>('all');
+
+  const [expenseSheetOpen, setExpenseSheetOpen] = useState(false);
+  const [editingExpenseId, setEditingExpenseId] = useState<string | null>(null);
+  const [expTitle, setExpTitle] = useState('');
+  const [expCategory, setExpCategory] = useState<ExpenseCategory>('food');
+  const [expAmount, setExpAmount] = useState('');
+  const [expCurrency, setExpCurrency] = useState('JPY');
+  const [expManualBase, setExpManualBase] = useState(false);
+  const [expBaseOverride, setExpBaseOverride] = useState('');
+  const [expDay, setExpDay] = useState<number>(1);
+  const [expStatus, setExpStatus] = useState<ExpenseStatus>('spent');
+  const [expMethod, setExpMethod] = useState<PaymentMethod>('card');
+  const [expNote, setExpNote] = useState('');
+
+  // --- FX Calculator state ---
+  const [fxLocal, setFxLocal] = useState('3000');
+  const [fxBase, setFxBase] = useState('');
+  const [fxSecondary, setFxSecondary] = useState('');
+  const [selectedTipPct, setSelectedTipPct] = useState<number>(15);
+  const [editingRates, setEditingRates] = useState(false);
+  const [rateLocalInput, setRateLocalInput] = useState('');
+  const [rateSecondaryInput, setRateSecondaryInput] = useState('');
+
+  // --- Guide & Phrase Cards state ---
+  const [openTipIds, setOpenTipIds] = useState<Record<string, boolean>>({});
+  const [activePhrase, setActivePhrase] = useState<PhraseCard | null>(null);
+  const [phraseDarkBg, setPhraseDarkBg] = useState(false);
+  const [phraseSheetOpen, setPhraseSheetOpen] = useState(false);
+  const [newPhraseLabel, setNewPhraseLabel] = useState('');
+  const [newPhraseLocal, setNewPhraseLocal] = useState('');
+  const [newPhrasePhonetic, setNewPhrasePhonetic] = useState('');
+  const [newPhraseTrans, setNewPhraseTrans] = useState('');
+  const [newPhraseContext, setNewPhraseContext] = useState('');
+  const [newPhraseUrgent, setNewPhraseUrgent] = useState(false);
+
+  const cur = activeTrip?.currency;
+  const baseCurrency = cur?.baseCurrency ?? 'USD';
+  const localCurrency = cur?.localCurrency ?? 'JPY';
+  const secondaryCurrency = cur?.secondaryCurrency;
+  const rates = cur?.ratesFromBase ?? { [baseCurrency]: 1, [localCurrency]: 1 };
+
+  // Sync FX inputs when trip or rates change
+  useEffect(() => {
+    if (!cur) return;
+    const defaultLocal = (cur.ratesFromBase[cur.localCurrency] ?? 1) >= 50 ? 3000 : 100;
+    const localStr = String(defaultLocal);
+    setFxLocal(localStr);
+    const bVal = convertCurrency(defaultLocal, cur.localCurrency, cur.baseCurrency, cur.ratesFromBase, cur.baseCurrency);
+    setFxBase(bVal.toFixed(2));
+    if (cur.secondaryCurrency) {
+      const sVal = convertCurrency(defaultLocal, cur.localCurrency, cur.secondaryCurrency, cur.ratesFromBase, cur.baseCurrency);
+      setFxSecondary(sVal.toFixed(2));
+    }
+    setRateLocalInput(String(cur.ratesFromBase[cur.localCurrency] ?? 1));
+    if (cur.secondaryCurrency) {
+      setRateSecondaryInput(String(cur.ratesFromBase[cur.secondaryCurrency] ?? 1));
+    }
+    setExpCurrency(cur.localCurrency);
+  }, [activeTrip?.id, cur?.localCurrency, cur?.baseCurrency, cur?.secondaryCurrency]);
+
+  // Default open critical tips
+  useEffect(() => {
+    if (!activeTrip) return;
+    const init: Record<string, boolean> = {};
+    for (const t of activeTrip.guide.tips) {
+      if (t.priority === 'critical') init[t.id] = true;
+    }
+    setOpenTipIds(init);
+  }, [activeTrip?.id]);
+
+  // Budget computations
+  const { scopedTotal, categoryTotals, filteredExpenses } = useMemo(() => {
+    if (!activeTrip) {
+      return { scopedTotal: 0, categoryTotals: [] as Array<{ cat: ExpenseCategory; total: number }>, filteredExpenses: [] as TripExpense[] };
+    }
+    const inScope = activeTrip.expenses.filter((e) => {
+      if (budgetScope === 'spent') return e.status === 'spent';
+      if (budgetScope === 'committed') return e.status === 'spent' || e.status === 'prepaid';
+      return true;
+    });
+
+    let total = 0;
+    const catMap = new Map<ExpenseCategory, number>();
+    for (const e of inScope) {
+      total += e.amountInBase;
+      catMap.set(e.category, (catMap.get(e.category) ?? 0) + e.amountInBase);
+    }
+
+    const sortedCats = Array.from(catMap.entries())
+      .map(([cat, sum]) => ({ cat, total: sum }))
+      .sort((a, b) => b.total - a.total);
+
+    const filtered = activeTrip.expenses.filter((e) => {
+      if (filterDay !== 'all' && String(e.dayNumber ?? '') !== filterDay) return false;
+      if (filterCat !== 'all' && e.category !== filterCat) return false;
+      if (filterStatus !== 'all' && e.status !== filterStatus) return false;
+      return true;
+    });
+
+    return { scopedTotal: total, categoryTotals: sortedCats, filteredExpenses: filtered };
+  }, [activeTrip, budgetScope, filterDay, filterCat, filterStatus]);
+
+  if (!activeTrip || !cur) return null;
+
+  const availableCurrencies = Array.from(
+    new Set([localCurrency, baseCurrency, ...(secondaryCurrency ? [secondaryCurrency] : [])])
+  );
+
+  const autoConvertedBase = useMemo(() => {
+    const num = parseFloat(expAmount);
+    if (!Number.isFinite(num)) return 0;
+    return Math.round(convertCurrency(num, expCurrency, baseCurrency, rates, baseCurrency) * 100) / 100;
+  }, [expAmount, expCurrency, baseCurrency, rates]);
+
+  const openNewExpense = () => {
+    setEditingExpenseId(null);
+    setExpTitle('');
+    setExpCategory('food');
+    setExpAmount('');
+    setExpCurrency(localCurrency);
+    setExpManualBase(false);
+    setExpBaseOverride('');
+    setExpDay(activeTrip.days[0]?.dayNumber ?? 1);
+    setExpStatus('spent');
+    setExpMethod('card');
+    setExpNote('');
+    setExpenseSheetOpen(true);
+  };
+
+  const openEditExpense = (exp: TripExpense) => {
+    setEditingExpenseId(exp.id);
+    setExpTitle(exp.title);
+    setExpCategory(exp.category);
+    setExpAmount(String(exp.amount));
+    setExpCurrency(exp.currency);
+    setExpManualBase(true);
+    setExpBaseOverride(String(exp.amountInBase));
+    setExpDay(exp.dayNumber ?? 1);
+    setExpStatus(exp.status);
+    setExpMethod(exp.paymentMethod ?? 'card');
+    setExpNote(exp.note ?? '');
+    setExpenseSheetOpen(true);
+  };
+
+  const handleSaveExpense = (e: React.FormEvent) => {
+    e.preventDefault();
+    const amount = parseFloat(expAmount);
+    if (!expTitle.trim() || !Number.isFinite(amount) || amount <= 0) return;
+    const baseVal = expManualBase
+      ? parseFloat(expBaseOverride) || autoConvertedBase
+      : autoConvertedBase;
+    const matchedDay = activeTrip.days.find((d) => d.dayNumber === expDay);
+    const date = matchedDay?.date ?? activeTrip.startDate;
+
+    updateActiveTrip((prev) => {
+      if (editingExpenseId) {
+        return {
+          ...prev,
+          expenses: prev.expenses.map((ex) =>
+            ex.id === editingExpenseId
+              ? {
+                  ...ex,
+                  title: expTitle.trim(),
+                  category: expCategory,
+                  amount,
+                  currency: expCurrency,
+                  amountInBase: Math.round(baseVal * 100) / 100,
+                  dayNumber: expDay,
+                  date,
+                  status: expStatus,
+                  paymentMethod: expMethod,
+                  note: expNote.trim() || undefined,
+                }
+              : ex
+          ),
+        };
+      }
+      const nextExp: TripExpense = {
+        id: generateId('exp'),
+        date,
+        dayNumber: expDay,
+        title: expTitle.trim(),
+        category: expCategory,
+        amount,
+        currency: expCurrency,
+        amountInBase: Math.round(baseVal * 100) / 100,
+        paymentMethod: expMethod,
+        status: expStatus,
+        note: expNote.trim() || undefined,
+        createdAt: new Date().toISOString(),
+      };
+      return {
+        ...prev,
+        expenses: [nextExp, ...prev.expenses],
+      };
+    });
+
+    setExpenseSheetOpen(false);
+    showToast(editingExpenseId ? '已更新账目' : '已记一笔', 'success');
+  };
+
+  const handleDeleteExpense = (id: string) => {
+    updateActiveTrip((prev) => ({
+      ...prev,
+      expenses: prev.expenses.filter((ex) => ex.id !== id),
+    }));
+    showToast('已删除账目');
+  };
+
+  const cycleExpenseStatus = (exp: TripExpense) => {
+    const nextMap: Record<ExpenseStatus, ExpenseStatus> = {
+      planned: 'spent',
+      spent: 'prepaid',
+      prepaid: 'planned',
+    };
+    const nextStatus = nextMap[exp.status];
+    updateActiveTrip((prev) => ({
+      ...prev,
+      expenses: prev.expenses.map((ex) => (ex.id === exp.id ? { ...ex, status: nextStatus } : ex)),
+    }));
+    showToast(`已切换为「${STATUS_LABEL[nextStatus].label}」`);
+  };
+
+  // --- FX handlers ---
+  const handleFxChange = (source: 'local' | 'base' | 'secondary', rawValue: string) => {
+    const num = parseFloat(rawValue);
+    if (source === 'local') {
+      setFxLocal(rawValue);
+      if (!Number.isFinite(num)) {
+        setFxBase('');
+        setFxSecondary('');
+        return;
+      }
+      setFxBase(convertCurrency(num, localCurrency, baseCurrency, rates, baseCurrency).toFixed(2));
+      if (secondaryCurrency) {
+        setFxSecondary(convertCurrency(num, localCurrency, secondaryCurrency, rates, baseCurrency).toFixed(2));
+      }
+    } else if (source === 'base') {
+      setFxBase(rawValue);
+      if (!Number.isFinite(num)) {
+        setFxLocal('');
+        setFxSecondary('');
+        return;
+      }
+      const l = convertCurrency(num, baseCurrency, localCurrency, rates, baseCurrency);
+      setFxLocal((rates[localCurrency] ?? 1) >= 50 ? String(Math.round(l)) : l.toFixed(2));
+      if (secondaryCurrency) {
+        setFxSecondary(convertCurrency(num, baseCurrency, secondaryCurrency, rates, baseCurrency).toFixed(2));
+      }
+    } else if (source === 'secondary' && secondaryCurrency) {
+      setFxSecondary(rawValue);
+      if (!Number.isFinite(num)) {
+        setFxLocal('');
+        setFxBase('');
+        return;
+      }
+      const l = convertCurrency(num, secondaryCurrency, localCurrency, rates, baseCurrency);
+      setFxLocal((rates[localCurrency] ?? 1) >= 50 ? String(Math.round(l)) : l.toFixed(2));
+      setFxBase(convertCurrency(num, secondaryCurrency, baseCurrency, rates, baseCurrency).toFixed(2));
+    }
+  };
+
+  const handleSaveRates = (e: React.FormEvent) => {
+    e.preventDefault();
+    const nextLocalRate = parseFloat(rateLocalInput);
+    const nextSecRate = secondaryCurrency ? parseFloat(rateSecondaryInput) : undefined;
+    if (!Number.isFinite(nextLocalRate) || nextLocalRate <= 0) {
+      showToast('请输入有效的汇率数字', 'error');
+      return;
+    }
+    const nextRates: Record<string, number> = {
+      ...rates,
+      [baseCurrency]: 1,
+      [localCurrency]: nextLocalRate,
+    };
+    if (secondaryCurrency && nextSecRate && Number.isFinite(nextSecRate) && nextSecRate > 0) {
+      nextRates[secondaryCurrency] = nextSecRate;
+    }
+    updateActiveTrip((prev) => ({
+      ...prev,
+      currency: {
+        ...prev.currency,
+        ratesFromBase: nextRates,
+      },
+    }));
+    const curLocal = parseFloat(fxLocal);
+    if (Number.isFinite(curLocal)) {
+      setFxBase(convertCurrency(curLocal, localCurrency, baseCurrency, nextRates, baseCurrency).toFixed(2));
+      if (secondaryCurrency) {
+        setFxSecondary(convertCurrency(curLocal, localCurrency, secondaryCurrency, nextRates, baseCurrency).toFixed(2));
+      }
+    }
+    setEditingRates(false);
+    showToast('离线汇率已更新', 'success');
+  };
+
+  const handleCreatePhrase = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newPhraseLabel.trim() || !newPhraseLocal.trim() || !newPhraseTrans.trim()) return;
+    updateActiveTrip((prev) => ({
+      ...prev,
+      guide: {
+        ...prev.guide,
+        phraseCards: [
+          {
+            id: generateId('phr'),
+            label: newPhraseLabel.trim(),
+            localText: newPhraseLocal.trim(),
+            phonetic: newPhrasePhonetic.trim() || undefined,
+            translation: newPhraseTrans.trim(),
+            context: newPhraseContext.trim() || undefined,
+            urgent: newPhraseUrgent,
+          },
+          ...prev.guide.phraseCards,
+        ],
+      },
+    }));
+    setNewPhraseLabel('');
+    setNewPhraseLocal('');
+    setNewPhrasePhonetic('');
+    setNewPhraseTrans('');
+    setNewPhraseContext('');
+    setNewPhraseUrgent(false);
+    setPhraseSheetOpen(false);
+    showToast('已添加沟通大字卡', 'success');
+  };
+
+  const budgetTotal = cur.budgetTotal ?? 0;
+  const budgetPct = budgetTotal > 0 ? Math.min(100, Math.round((scopedTotal / budgetTotal) * 100)) : 0;
+  const overBudget = budgetTotal > 0 && scopedTotal > budgetTotal;
+
+  const quickLocalChips =
+    (rates[localCurrency] ?? 1) >= 50
+      ? [500, 1000, 3000, 5000, 10000, 30000]
+      : [10, 50, 100, 250, 500, 1000];
+
+  const fxLocalNum = parseFloat(fxLocal) || 0;
+  const tipLocal = fxLocalNum * (selectedTipPct / 100);
+  const totalWithTipLocal = fxLocalNum + tipLocal;
+  const totalWithTipBase = convertCurrency(totalWithTipLocal, localCurrency, baseCurrency, rates, baseCurrency);
+
+  return (
+    <div className="w-full">
+      {/* Sticky Header + 3-Way Segmented Control */}
+      <header className="sticky top-0 z-30 frosted-bar border-b border-black/[0.06] dark:border-white/[0.07] safe-top">
+        <div className="px-4 pb-3 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h1 className="text-[20px] font-bold tracking-tight text-[#14181F] dark:text-[#F3F4F6]">
+                记账与离线工具
+              </h1>
+              <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF]">
+                预算追踪 · 三币速算 · 避坑指南与全屏大字沟通卡
+              </p>
+            </div>
+            {subTab === 'budget' && (
+              <button
+                id="btn-add-expense"
+                type="button"
+                onClick={openNewExpense}
+                className="shrink-0 min-h-[44px] px-3.5 rounded-xl bg-[var(--accent)] text-white text-xs font-semibold flex items-center gap-1"
+              >
+                <Plus className="w-4 h-4" />
+                记一笔
+              </button>
+            )}
+            {subTab === 'guide' && (
+              <button
+                type="button"
+                onClick={() => setPhraseSheetOpen(true)}
+                className="shrink-0 min-h-[44px] px-3 rounded-xl bg-[var(--accent)] text-white text-xs font-semibold flex items-center gap-1"
+              >
+                <Plus className="w-4 h-4" />
+                新大字卡
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-3 p-1 rounded-2xl bg-black/[0.05] dark:bg-white/[0.07]">
+            {[
+              { key: 'budget' as const, label: '记账与预算' },
+              { key: 'fx' as const, label: '离线汇率' },
+              { key: 'guide' as const, label: '指南与大字卡' },
+            ].map((tab) => (
+              <button
+                key={tab.key}
+                id={`tools-subtab-${tab.key}`}
+                type="button"
+                onClick={() => setSubTab(tab.key)}
+                className={`min-h-[38px] rounded-xl text-xs font-semibold transition-all ${
+                  subTab === tab.key
+                    ? 'bg-white dark:bg-[#1E2430] text-[#14181F] dark:text-[#F3F4F6] shadow-sm'
+                    : 'text-[#5B6472] dark:text-[#9CA3AF]'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </header>
+
+      <div className="px-4 pt-4 space-y-4">
+        {/* ================= SUB-TAB 1: BUDGET & EXPENSES ================= */}
+        {subTab === 'budget' && (
+          <>
+            {/* Budget Overview Card */}
+            <section className="surface-card rounded-2xl p-4 space-y-3.5">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="text-xs font-semibold text-[#5B6472] dark:text-[#9CA3AF]">
+                  统计口径
+                </span>
+                <div className="flex gap-1">
+                  {[
+                    { key: 'committed' as const, label: '实付+预付' },
+                    { key: 'spent' as const, label: '仅实付' },
+                    { key: 'all' as const, label: '含计划' },
+                  ].map((s) => (
+                    <button
+                      key={s.key}
+                      type="button"
+                      onClick={() => setBudgetScope(s.key)}
+                      className={`min-h-[32px] px-2.5 rounded-lg text-[11px] font-semibold ${
+                        budgetScope === s.key
+                          ? 'bg-[var(--accent)] text-white'
+                          : 'bg-black/[0.05] dark:bg-white/[0.08] text-[#5B6472] dark:text-[#D1D5DB]'
+                      }`}
+                    >
+                      {s.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex items-end justify-between gap-2">
+                <div>
+                  <p className="text-2xl font-extrabold tracking-tight tabular-nums text-[#14181F] dark:text-[#F3F4F6]">
+                    {formatMoney(scopedTotal, baseCurrency)}
+                  </p>
+                  {secondaryCurrency && (
+                    <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF] tabular-nums mt-0.5">
+                      约合{' '}
+                      {formatMoney(
+                        convertCurrency(scopedTotal, baseCurrency, secondaryCurrency, rates, baseCurrency),
+                        secondaryCurrency
+                      )}
+                    </p>
+                  )}
+                </div>
+                {budgetTotal > 0 && (
+                  <div className="text-right tabular-nums">
+                    <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF]">
+                      总预算 {formatMoney(budgetTotal, baseCurrency)}
+                    </p>
+                    <p
+                      className={`text-xs font-bold mt-0.5 ${
+                        overBudget ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'
+                      }`}
+                    >
+                      {overBudget
+                        ? `超支 ${formatMoney(scopedTotal - budgetTotal, baseCurrency)}`
+                        : `剩余 ${formatMoney(budgetTotal - scopedTotal, baseCurrency)}`}
+                    </p>
+                  </div>
+                )}
+              </div>
+
+              {budgetTotal > 0 && (
+                <div className="space-y-1">
+                  <div className="w-full h-2.5 rounded-full bg-black/[0.06] dark:bg-white/[0.08] overflow-hidden">
+                    <div
+                      className={`h-full rounded-full transition-all duration-300 ${
+                        overBudget ? 'bg-rose-600' : 'bg-[var(--accent)]'
+                      }`}
+                      style={{ width: `${budgetPct}%` }}
+                    />
+                  </div>
+                  <p className="text-[11px] text-right text-[#5B6472] dark:text-[#9CA3AF] tabular-nums">
+                    已使用 {Math.round((scopedTotal / budgetTotal) * 100)}%
+                  </p>
+                </div>
+              )}
+
+              {/* Category Horizontal Bar Chart */}
+              {categoryTotals.length > 0 && (
+                <div className="pt-2 border-t border-black/[0.06] dark:border-white/[0.08] space-y-2.5">
+                  <p className="text-xs font-semibold text-[#14181F] dark:text-[#F3F4F6]">分类占比</p>
+                  {categoryTotals.map(({ cat, total }) => {
+                    const pct = scopedTotal > 0 ? Math.round((total / scopedTotal) * 100) : 0;
+                    const catBudget = cur.budgetByCategory?.[cat];
+                    return (
+                      <div key={cat} className="space-y-1">
+                        <div className="flex items-center justify-between text-xs tabular-nums">
+                          <span className="font-medium text-[#14181F] dark:text-[#E5E7EB]">
+                            {CATEGORY_META[cat].label}
+                            <span className="text-[#5B6472] dark:text-[#9CA3AF] ml-1.5">{pct}%</span>
+                          </span>
+                          <span className="font-semibold text-[#14181F] dark:text-[#F3F4F6]">
+                            {formatMoney(total, baseCurrency)}
+                            {catBudget ? (
+                              <span className="text-[#5B6472] dark:text-[#9CA3AF] font-normal">
+                                {' '}
+                                / {formatMoney(catBudget, baseCurrency)}
+                              </span>
+                            ) : null}
+                          </span>
+                        </div>
+                        <div className="w-full h-1.5 rounded-full bg-black/[0.05] dark:bg-white/[0.07] overflow-hidden">
+                          <div
+                            className="h-full rounded-full"
+                            style={{
+                              width: `${Math.max(4, pct)}%`,
+                              backgroundColor: CATEGORY_META[cat].color,
+                            }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+
+            {/* Expense Filters */}
+            <section className="flex gap-2 overflow-x-auto no-scrollbar">
+              <select
+                aria-label="按天筛选"
+                value={filterDay}
+                onChange={(e) => setFilterDay(e.target.value)}
+                className="min-h-[40px] px-3 rounded-xl surface-card text-xs font-medium outline-none"
+              >
+                <option value="all">全部天数</option>
+                {activeTrip.days.map((d) => (
+                  <option key={d.dayNumber} value={String(d.dayNumber)}>
+                    Day {d.dayNumber}
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label="按分类筛选"
+                value={filterCat}
+                onChange={(e) => setFilterCat(e.target.value)}
+                className="min-h-[40px] px-3 rounded-xl surface-card text-xs font-medium outline-none"
+              >
+                <option value="all">全部分类</option>
+                {(Object.keys(CATEGORY_META) as ExpenseCategory[]).map((c) => (
+                  <option key={c} value={c}>
+                    {CATEGORY_META[c].label}
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label="按状态筛选"
+                value={filterStatus}
+                onChange={(e) => setFilterStatus(e.target.value)}
+                className="min-h-[40px] px-3 rounded-xl surface-card text-xs font-medium outline-none"
+              >
+                <option value="all">全部状态</option>
+                <option value="spent">实付</option>
+                <option value="prepaid">预付</option>
+                <option value="planned">计划</option>
+              </select>
+            </section>
+
+            {/* Expense List */}
+            <section className="space-y-2.5">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-bold text-[#14181F] dark:text-[#F3F4F6] flex items-center gap-1.5">
+                  <Receipt className="w-4 h-4 text-[var(--accent)]" />
+                  支出明细（{filteredExpenses.length}）
+                </h2>
+              </div>
+
+              {filteredExpenses.length === 0 ? (
+                <div className="surface-card rounded-2xl p-6 text-center text-xs text-[#5B6472] dark:text-[#9CA3AF]">
+                  暂无符合筛选条件的支出记录
+                </div>
+              ) : (
+                filteredExpenses.map((exp) => (
+                  <article key={exp.id} className="surface-card rounded-2xl p-3.5 flex items-start justify-between gap-3">
+                    <div
+                      className="min-w-0 flex-1 cursor-pointer space-y-1"
+                      onClick={() => openEditExpense(exp)}
+                    >
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span
+                          className="w-2 h-2 rounded-full shrink-0"
+                          style={{ backgroundColor: CATEGORY_META[exp.category].color }}
+                        />
+                        <span className="text-[11px] font-semibold text-[#5B6472] dark:text-[#9CA3AF]">
+                          {CATEGORY_META[exp.category].label}
+                        </span>
+                        {exp.dayNumber && (
+                          <span className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF] tabular-nums">
+                            · D{exp.dayNumber}
+                          </span>
+                        )}
+                        {exp.paymentMethod && (
+                          <span className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF]">
+                            · {PAYMENT_LABEL[exp.paymentMethod]}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-sm font-semibold text-[#14181F] dark:text-[#F3F4F6] truncate">
+                        {exp.title}
+                      </p>
+                      {exp.note && (
+                        <p className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF] truncate">{exp.note}</p>
+                      )}
+                    </div>
+
+                    <div className="shrink-0 text-right space-y-1">
+                      <p className="text-sm font-bold tabular-nums text-[#14181F] dark:text-[#F3F4F6]">
+                        {formatMoney(exp.amount, exp.currency)}
+                      </p>
+                      {exp.currency !== baseCurrency && (
+                        <p className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF] tabular-nums">
+                          ≈ {formatMoney(exp.amountInBase, baseCurrency)}
+                        </p>
+                      )}
+                      <div className="flex items-center justify-end gap-1 pt-0.5">
+                        <button
+                          type="button"
+                          onClick={() => cycleExpenseStatus(exp)}
+                          className={`min-h-[28px] px-2 rounded-md text-[10px] font-semibold ${
+                            STATUS_LABEL[exp.status].cls
+                          }`}
+                        >
+                          {STATUS_LABEL[exp.status].label}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteExpense(exp.id)}
+                          aria-label={`删除 ${exp.title}`}
+                          className="min-w-[32px] min-h-[32px] flex items-center justify-center text-[#5B6472] hover:text-rose-600"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  </article>
+                ))
+              )}
+            </section>
+          </>
+        )}
+
+        {/* ================= SUB-TAB 2: OFFLINE FX CALCULATOR ================= */}
+        {subTab === 'fx' && (
+          <>
+            <section className="surface-card rounded-2xl p-4 space-y-4">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <ArrowLeftRight className="w-4 h-4 text-[var(--accent)]" />
+                  <h2 className="text-sm font-bold text-[#14181F] dark:text-[#F3F4F6]">三币联动速算</h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setEditingRates((v) => !v)}
+                  className="min-h-[36px] px-2.5 rounded-xl bg-black/[0.04] dark:bg-white/[0.08] text-xs font-semibold text-[#14181F] dark:text-[#F3F4F6] flex items-center gap-1"
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5 text-[var(--accent)]" />
+                  修改汇率
+                </button>
+              </div>
+
+              {/* Rate Reference Banner */}
+              <div className="px-3 py-2 rounded-xl bg-black/[0.03] dark:bg-white/[0.05] text-xs text-[#5B6472] dark:text-[#D1D5DB] tabular-nums">
+                当前离线基准：1 {baseCurrency} = {rates[localCurrency] ?? 1} {localCurrency}
+                {secondaryCurrency ? ` · ${rates[secondaryCurrency] ?? 1} ${secondaryCurrency}` : ''}
+              </div>
+
+              {editingRates && (
+                <form
+                  onSubmit={handleSaveRates}
+                  className="p-3 rounded-xl border border-[var(--accent)]/30 bg-[var(--accent-soft)] space-y-2.5"
+                >
+                  <p className="text-xs font-semibold text-[var(--accent)]">
+                    自定义离线汇率（以 1 {baseCurrency} 为基准）
+                  </p>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block text-[11px] font-medium mb-1">
+                        1 {baseCurrency} = ? {localCurrency}
+                      </label>
+                      <input
+                        type="number"
+                        step="any"
+                        value={rateLocalInput}
+                        onChange={(e) => setRateLocalInput(e.target.value)}
+                        className="w-full min-h-[42px] px-3 rounded-xl bg-white dark:bg-[#161A22] border border-black/10 dark:border-white/10 text-sm tabular-nums outline-none"
+                      />
+                    </div>
+                    {secondaryCurrency && (
+                      <div>
+                        <label className="block text-[11px] font-medium mb-1">
+                          1 {baseCurrency} = ? {secondaryCurrency}
+                        </label>
+                        <input
+                          type="number"
+                          step="any"
+                          value={rateSecondaryInput}
+                          onChange={(e) => setRateSecondaryInput(e.target.value)}
+                          className="w-full min-h-[42px] px-3 rounded-xl bg-white dark:bg-[#161A22] border border-black/10 dark:border-white/10 text-sm tabular-nums outline-none"
+                        />
+                      </div>
+                    )}
+                  </div>
+                  <button
+                    type="submit"
+                    className="w-full min-h-[42px] rounded-xl bg-[var(--accent)] text-white text-xs font-semibold"
+                  >
+                    保存离线汇率
+                  </button>
+                </form>
+              )}
+
+              {/* Linked Currency Inputs */}
+              <div className="space-y-3">
+                <div className="p-3 rounded-2xl bg-black/[0.03] dark:bg-white/[0.05] flex items-center justify-between gap-3">
+                  <div className="shrink-0">
+                    <p className="text-sm font-bold text-[#14181F] dark:text-[#F3F4F6]">{localCurrency}</p>
+                    <p className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF]">当地货币</p>
+                  </div>
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    value={fxLocal}
+                    onChange={(e) => handleFxChange('local', e.target.value)}
+                    className="w-full text-right text-2xl font-bold tabular-nums bg-transparent outline-none text-[#14181F] dark:text-[#F3F4F6]"
+                    aria-label={localCurrency}
+                  />
+                </div>
+
+                <div className="p-3 rounded-2xl bg-black/[0.03] dark:bg-white/[0.05] flex items-center justify-between gap-3">
+                  <div className="shrink-0">
+                    <p className="text-sm font-bold text-[#14181F] dark:text-[#F3F4F6]">{baseCurrency}</p>
+                    <p className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF]">基准货币</p>
+                  </div>
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    value={fxBase}
+                    onChange={(e) => handleFxChange('base', e.target.value)}
+                    className="w-full text-right text-2xl font-bold tabular-nums bg-transparent outline-none text-[var(--accent)]"
+                    aria-label={baseCurrency}
+                  />
+                </div>
+
+                {secondaryCurrency && (
+                  <div className="p-3 rounded-2xl bg-black/[0.03] dark:bg-white/[0.05] flex items-center justify-between gap-3">
+                    <div className="shrink-0">
+                      <p className="text-sm font-bold text-[#14181F] dark:text-[#F3F4F6]">
+                        {secondaryCurrency}
+                      </p>
+                      <p className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF]">参考货币</p>
+                    </div>
+                    <input
+                      type="number"
+                      inputMode="decimal"
+                      value={fxSecondary}
+                      onChange={(e) => handleFxChange('secondary', e.target.value)}
+                      className="w-full text-right text-2xl font-bold tabular-nums bg-transparent outline-none text-[#14181F] dark:text-[#F3F4F6]"
+                      aria-label={secondaryCurrency}
+                    />
+                  </div>
+                )}
+              </div>
+
+              {/* Quick Local Amount Chips */}
+              <div className="space-y-1.5">
+                <p className="text-[11px] font-semibold text-[#5B6472] dark:text-[#9CA3AF]">
+                  常用 {localCurrency} 快捷金额
+                </p>
+                <div className="grid grid-cols-3 gap-2">
+                  {quickLocalChips.map((amt) => (
+                    <button
+                      key={amt}
+                      type="button"
+                      onClick={() => handleFxChange('local', String(amt))}
+                      className="min-h-[42px] rounded-xl bg-black/[0.04] dark:bg-white/[0.07] text-xs font-bold tabular-nums text-[#14181F] dark:text-[#F3F4F6] active:scale-[0.97]"
+                    >
+                      {amt.toLocaleString()}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </section>
+
+            {/* Tip Calculator Card */}
+            <section className="surface-card rounded-2xl p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-bold text-[#14181F] dark:text-[#F3F4F6]">小费速算</h2>
+                <span className="text-xs text-[#5B6472] dark:text-[#9CA3AF] tabular-nums">
+                  基于 {formatMoney(fxLocalNum, localCurrency)}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-4 gap-2">
+                {TIP_PERCENTS.map((pct) => (
+                  <button
+                    key={pct}
+                    type="button"
+                    onClick={() => setSelectedTipPct(pct)}
+                    className={`min-h-[42px] rounded-xl text-xs font-bold tabular-nums transition-colors ${
+                      selectedTipPct === pct
+                        ? 'bg-[var(--accent)] text-white'
+                        : 'bg-black/[0.04] dark:bg-white/[0.08] text-[#14181F] dark:text-[#F3F4F6]'
+                    }`}
+                  >
+                    {pct}%
+                  </button>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 pt-1">
+                <div className="p-3 rounded-xl bg-black/[0.03] dark:bg-white/[0.05]">
+                  <p className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF]">小费金额（{selectedTipPct}%）</p>
+                  <p className="text-base font-bold tabular-nums mt-0.5 text-[#14181F] dark:text-[#F3F4F6]">
+                    {formatMoney(tipLocal, localCurrency)}
+                  </p>
+                </div>
+                <div className="p-3 rounded-xl bg-[var(--accent-soft)]">
+                  <p className="text-[11px] text-[var(--accent)] font-medium">含小费总计</p>
+                  <p className="text-base font-bold tabular-nums mt-0.5 text-[var(--accent)]">
+                    {formatMoney(totalWithTipLocal, localCurrency)}
+                  </p>
+                  <p className="text-[11px] text-[#5B6472] dark:text-[#D1D5DB] tabular-nums">
+                    ≈ {formatMoney(totalWithTipBase, baseCurrency)}
+                  </p>
+                </div>
+              </div>
+            </section>
+          </>
+        )}
+
+        {/* ================= SUB-TAB 3: GUIDE, PHRASE CARDS & EMERGENCY ================= */}
+        {subTab === 'guide' && (
+          <>
+            {/* Fullscreen Phrase Cards Grid */}
+            <section aria-label="全屏超大字沟通卡" className="space-y-2.5">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-bold text-[#14181F] dark:text-[#F3F4F6] flex items-center gap-1.5">
+                  <Languages className="w-4 h-4 text-[var(--accent)]" />
+                  全屏超大字沟通卡
+                </h2>
+                <span className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF]">点击卡片全屏亮给对方看</span>
+              </div>
+
+              <div className="grid grid-cols-1 gap-2.5">
+                {activeTrip.guide.phraseCards.map((card) => (
+                  <button
+                    key={card.id}
+                    id={`phrase-card-${card.id}`}
+                    type="button"
+                    onClick={() => {
+                      setPhraseDarkBg(false);
+                      setActivePhrase(card);
+                    }}
+                    className={`w-full text-left surface-card rounded-2xl p-4 space-y-1.5 active:scale-[0.99] transition-transform ${
+                      card.urgent ? 'ring-1 ring-rose-500/40' : ''
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5">
+                        {card.urgent && (
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-600 text-white">
+                            重要
+                          </span>
+                        )}
+                        <span className="text-xs font-bold text-[var(--accent)]">{card.label}</span>
+                      </div>
+                      <span className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF] flex items-center gap-1">
+                        <Maximize2 className="w-3.5 h-3.5" />
+                        全屏展示
+                      </span>
+                    </div>
+                    <p className="text-base font-bold leading-snug text-[#14181F] dark:text-[#F3F4F6] whitespace-pre-line">
+                      {card.localText}
+                    </p>
+                    <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF]">{card.translation}</p>
+                  </button>
+                ))}
+              </div>
+            </section>
+
+            {/* Collapsible Tips */}
+            {activeTrip.guide.tips.length > 0 && (
+              <section aria-label="避坑锦囊" className="space-y-2.5">
+                <h2 className="text-sm font-bold text-[#14181F] dark:text-[#F3F4F6]">避坑锦囊</h2>
+                {activeTrip.guide.tips.map((tip) => {
+                  const isOpen = Boolean(openTipIds[tip.id]);
+                  return (
+                    <div key={tip.id} className="surface-card rounded-2xl overflow-hidden">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setOpenTipIds((prev) => ({ ...prev, [tip.id]: !prev[tip.id] }))
+                        }
+                        aria-expanded={isOpen}
+                        className="w-full min-h-[52px] px-4 py-3 flex items-center justify-between gap-2 text-left"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          {tip.priority === 'critical' && (
+                            <span className="shrink-0 text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300">
+                              必看
+                            </span>
+                          )}
+                          <span className="text-sm font-bold text-[#14181F] dark:text-[#F3F4F6] truncate">
+                            {tip.title}
+                          </span>
+                        </div>
+                        <ChevronDown
+                          className={`w-4 h-4 text-[#5B6472] shrink-0 transition-transform ${
+                            isOpen ? 'rotate-180' : ''
+                          }`}
+                        />
+                      </button>
+                      {isOpen && (
+                        <ul className="px-4 pb-4 pt-1 border-t border-black/[0.05] dark:border-white/[0.06] space-y-2 text-xs leading-relaxed text-[#14181F]/90 dark:text-[#D1D5DB] list-disc pl-8">
+                          {tip.points.map((pt, idx) => (
+                            <li key={idx}>{pt}</li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  );
+                })}
+              </section>
+            )}
+
+            {/* Insurance & Emergency Contacts */}
+            <section aria-label="应急与保险" className="space-y-2.5">
+              <h2 className="text-sm font-bold text-[#14181F] dark:text-[#F3F4F6] flex items-center gap-1.5">
+                <Shield className="w-4 h-4 text-rose-600 dark:text-rose-400" />
+                保险与应急直拨
+              </h2>
+
+              {activeTrip.guide.emergency.insurance && (
+                <div className="surface-card rounded-2xl p-4 space-y-2">
+                  <p className="text-sm font-bold text-[#14181F] dark:text-[#F3F4F6]">
+                    {activeTrip.guide.emergency.insurance.provider}
+                  </p>
+                  {activeTrip.guide.emergency.insurance.policyInfo && (
+                    <p className="text-xs font-mono text-[#5B6472] dark:text-[#D1D5DB]">
+                      {activeTrip.guide.emergency.insurance.policyInfo}
+                    </p>
+                  )}
+                  {activeTrip.guide.emergency.insurance.coveragePeriod && (
+                    <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF]">
+                      保障期：{activeTrip.guide.emergency.insurance.coveragePeriod}
+                    </p>
+                  )}
+                  {activeTrip.guide.emergency.insurance.coverageSummary && (
+                    <p className="text-xs leading-relaxed text-[#14181F]/85 dark:text-[#D1D5DB]">
+                      {activeTrip.guide.emergency.insurance.coverageSummary}
+                    </p>
+                  )}
+                  {activeTrip.guide.emergency.insurance.hotline && (
+                    <a
+                      href={buildTelUrl(activeTrip.guide.emergency.insurance.hotline)}
+                      className="mt-1 min-h-[44px] px-4 rounded-xl bg-rose-600 text-white text-xs font-semibold inline-flex items-center gap-2"
+                    >
+                      <Phone className="w-4 h-4" />
+                      拨打 24h 援助热线：{activeTrip.guide.emergency.insurance.hotline}
+                    </a>
+                  )}
+                </div>
+              )}
+
+              <div className="surface-card rounded-2xl divide-y divide-black/[0.05] dark:divide-white/[0.06]">
+                {activeTrip.guide.emergency.contacts.map((c, idx) => (
+                  <div key={idx} className="p-3.5 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-[#14181F] dark:text-[#F3F4F6]">
+                        {c.label}
+                      </p>
+                      <p className="text-xs font-mono text-[var(--accent)] mt-0.5">{c.number}</p>
+                      {c.note && (
+                        <p className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF] mt-0.5">{c.note}</p>
+                      )}
+                    </div>
+                    <a
+                      href={buildTelUrl(c.number)}
+                      aria-label={`拨打 ${c.label}`}
+                      className="shrink-0 min-w-[44px] min-h-[44px] px-3.5 rounded-xl bg-emerald-600 text-white text-xs font-semibold flex items-center gap-1.5"
+                    >
+                      <Phone className="w-4 h-4" />
+                      拨打
+                    </a>
+                  </div>
+                ))}
+              </div>
+            </section>
+          </>
+        )}
+      </div>
+
+      {/* Add / Edit Expense BottomSheet */}
+      <BottomSheet
+        open={expenseSheetOpen}
+        onClose={() => setExpenseSheetOpen(false)}
+        title={editingExpenseId ? '编辑账目' : '快速记一笔'}
+        subtitle={`基准货币 ${baseCurrency} · 自动按离线汇率折算`}
+      >
+        <form onSubmit={handleSaveExpense} className="space-y-3.5">
+          <div className="grid grid-cols-[1fr_auto] gap-2">
+            <div>
+              <label className="block text-xs font-semibold text-[#5B6472] dark:text-[#9CA3AF] mb-1">
+                金额 *
+              </label>
+              <input
+                id="expense-amount-input"
+                type="number"
+                inputMode="decimal"
+                step="any"
+                required
+                value={expAmount}
+                onChange={(e) => setExpAmount(e.target.value)}
+                placeholder="0"
+                className="w-full min-h-[48px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-xl font-bold tabular-nums outline-none focus:border-[var(--accent)]"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-[#5B6472] dark:text-[#9CA3AF] mb-1">
+                币种
+              </label>
+              <select
+                value={expCurrency}
+                onChange={(e) => setExpCurrency(e.target.value)}
+                className="min-h-[48px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-sm font-bold outline-none"
+              >
+                {availableCurrencies.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {/* Auto conversion preview + manual override */}
+          <div className="p-3 rounded-xl bg-black/[0.03] dark:bg-white/[0.05] space-y-2">
+            <div className="flex items-center justify-between text-xs">
+              <span className="text-[#5B6472] dark:text-[#9CA3AF]">
+                折算基准货币（{baseCurrency}）：
+                <strong className="text-[#14181F] dark:text-[#F3F4F6] tabular-nums ml-1">
+                  {formatMoney(autoConvertedBase, baseCurrency)}
+                </strong>
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setExpManualBase((v) => !v);
+                  if (!expBaseOverride) setExpBaseOverride(String(autoConvertedBase));
+                }}
+                className="text-[var(--accent)] font-semibold"
+              >
+                {expManualBase ? '恢复自动' : '手动微调'}
+              </button>
+            </div>
+            {expManualBase && (
+              <input
+                type="number"
+                step="any"
+                value={expBaseOverride}
+                onChange={(e) => setExpBaseOverride(e.target.value)}
+                placeholder={`输入实际 ${baseCurrency} 入账金额`}
+                className="w-full min-h-[40px] px-3 rounded-lg bg-white dark:bg-[#161A22] border border-black/10 dark:border-white/10 text-sm tabular-nums outline-none"
+              />
+            )}
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-[#5B6472] dark:text-[#9CA3AF] mb-1">
+              消费说明 *
+            </label>
+            <input
+              id="expense-title-input"
+              type="text"
+              required
+              value={expTitle}
+              onChange={(e) => setExpTitle(e.target.value)}
+              placeholder="例如：岚山抹茶拿铁、打车回酒店"
+              className="w-full min-h-[44px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-sm outline-none focus:border-[var(--accent)]"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-[#5B6472] dark:text-[#9CA3AF] mb-1">
+              分类
+            </label>
+            <div className="flex flex-wrap gap-1.5">
+              {(Object.keys(CATEGORY_META) as ExpenseCategory[]).map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setExpCategory(cat)}
+                  className={`min-h-[36px] px-3 rounded-xl text-xs font-semibold ${
+                    expCategory === cat
+                      ? 'bg-[var(--accent)] text-white'
+                      : 'bg-black/[0.04] dark:bg-white/[0.08] text-[#5B6472] dark:text-[#D1D5DB]'
+                  }`}
+                >
+                  {CATEGORY_META[cat].label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-3 gap-2">
+            <div>
+              <label className="block text-xs font-semibold text-[#5B6472] dark:text-[#9CA3AF] mb-1">
+                天数
+              </label>
+              <select
+                value={expDay}
+                onChange={(e) => setExpDay(Number(e.target.value))}
+                className="w-full min-h-[42px] px-2.5 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-xs outline-none"
+              >
+                {activeTrip.days.map((d) => (
+                  <option key={d.dayNumber} value={d.dayNumber}>
+                    Day {d.dayNumber}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-[#5B6472] dark:text-[#9CA3AF] mb-1">
+                状态
+              </label>
+              <select
+                value={expStatus}
+                onChange={(e) => setExpStatus(e.target.value as ExpenseStatus)}
+                className="w-full min-h-[42px] px-2.5 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-xs outline-none"
+              >
+                <option value="spent">实付</option>
+                <option value="prepaid">预付</option>
+                <option value="planned">计划</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-[#5B6472] dark:text-[#9CA3AF] mb-1">
+                支付方式
+              </label>
+              <select
+                value={expMethod}
+                onChange={(e) => setExpMethod(e.target.value as PaymentMethod)}
+                className="w-full min-h-[42px] px-2.5 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-xs outline-none"
+              >
+                {(Object.keys(PAYMENT_LABEL) as PaymentMethod[]).map((m) => (
+                  <option key={m} value={m}>
+                    {PAYMENT_LABEL[m]}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-[#5B6472] dark:text-[#9CA3AF] mb-1">
+              备注（可选）
+            </label>
+            <input
+              type="text"
+              value={expNote}
+              onChange={(e) => setExpNote(e.target.value)}
+              placeholder="例如：含税、两人 AA"
+              className="w-full min-h-[44px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-sm outline-none"
+            />
+          </div>
+
+          <button
+            id="expense-submit-btn"
+            type="submit"
+            className="w-full min-h-[48px] rounded-2xl bg-[var(--accent)] text-white text-sm font-semibold"
+          >
+            {editingExpenseId ? '保存账目修改' : '保存支出'}
+          </button>
+        </form>
+      </BottomSheet>
+
+      {/* Add Custom Phrase Card BottomSheet */}
+      <BottomSheet
+        open={phraseSheetOpen}
+        onClose={() => setPhraseSheetOpen(false)}
+        title="新增全屏沟通大字卡"
+      >
+        <form onSubmit={handleCreatePhrase} className="space-y-3">
+          <div>
+            <label className="block text-xs font-semibold text-[#5B6472] dark:text-[#9CA3AF] mb-1">
+              场景标签 *
+            </label>
+            <input
+              type="text"
+              required
+              value={newPhraseLabel}
+              onChange={(e) => setNewPhraseLabel(e.target.value)}
+              placeholder="例如：不加香菜 / 找洗手间"
+              className="w-full min-h-[44px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-sm outline-none"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-[#5B6472] dark:text-[#9CA3AF] mb-1">
+              当地语言原文（全屏超大字展示）*
+            </label>
+            <textarea
+              rows={2}
+              required
+              value={newPhraseLocal}
+              onChange={(e) => setNewPhraseLocal(e.target.value)}
+              placeholder="输入给当地司机/店员看的大字原文"
+              className="w-full p-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-sm outline-none resize-none"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-[#5B6472] dark:text-[#9CA3AF] mb-1">
+              中文意思 *
+            </label>
+            <input
+              type="text"
+              required
+              value={newPhraseTrans}
+              onChange={(e) => setNewPhraseTrans(e.target.value)}
+              placeholder="对应的中文含义"
+              className="w-full min-h-[44px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-sm outline-none"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-[#5B6472] dark:text-[#9CA3AF] mb-1">
+              读音注音（可选）
+            </label>
+            <input
+              type="text"
+              value={newPhrasePhonetic}
+              onChange={(e) => setNewPhrasePhonetic(e.target.value)}
+              placeholder="罗马音或谐音提示"
+              className="w-full min-h-[44px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-sm outline-none"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-[#5B6472] dark:text-[#9CA3AF] mb-1">
+              使用场景说明（可选）
+            </label>
+            <input
+              type="text"
+              value={newPhraseContext}
+              onChange={(e) => setNewPhraseContext(e.target.value)}
+              placeholder="例如：餐厅入座前出示"
+              className="w-full min-h-[44px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-sm outline-none"
+            />
+          </div>
+          <label className="flex items-center gap-2 min-h-[40px] cursor-pointer">
+            <input
+              type="checkbox"
+              checked={newPhraseUrgent}
+              onChange={(e) => setNewPhraseUrgent(e.target.checked)}
+              className="w-4 h-4 accent-[var(--accent)]"
+            />
+            <span className="text-xs font-medium text-[#14181F] dark:text-[#E5E7EB]">
+              标记为重要卡片（如过敏 / 紧急求助）
+            </span>
+          </label>
+          <button
+            type="submit"
+            className="w-full min-h-[48px] rounded-2xl bg-[var(--accent)] text-white text-sm font-semibold"
+          >
+            添加沟通卡
+          </button>
+        </form>
+      </BottomSheet>
+
+      {/* Fullscreen High-Contrast Giant Phrase Card Modal */}
+      {activePhrase && (
+        <div
+          id="fullscreen-phrase-modal"
+          role="dialog"
+          aria-modal="true"
+          aria-label={activePhrase.label}
+          className={`fixed inset-0 z-[85] flex flex-col justify-between p-6 safe-top safe-bottom transition-colors ${
+            phraseDarkBg ? 'bg-[#090B0E] text-white' : 'bg-white text-[#0D1015]'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              {activePhrase.urgent && (
+                <span className="px-2.5 py-1 rounded-full bg-rose-600 text-white text-xs font-bold">
+                  IMPORTANT
+                </span>
+              )}
+              <span className="text-sm font-bold opacity-75">{activePhrase.label}</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setPhraseDarkBg((v) => !v)}
+                className={`min-h-[44px] px-3.5 rounded-full text-xs font-semibold border ${
+                  phraseDarkBg ? 'border-white/25 text-white' : 'border-black/15 text-[#14181F]'
+                }`}
+              >
+                {phraseDarkBg ? '切白底' : '切黑底'}
+              </button>
+              <button
+                id="close-phrase-modal-btn"
+                type="button"
+                onClick={() => setActivePhrase(null)}
+                aria-label="关闭全屏沟通卡"
+                className={`min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center ${
+                  phraseDarkBg ? 'bg-white/15 text-white' : 'bg-black/8 text-[#14181F]'
+                }`}
+              >
+                <X className="w-6 h-6" />
+              </button>
+            </div>
+          </div>
+
+          <div className="my-auto py-8 space-y-6">
+            <p className="text-[36px] sm:text-[46px] font-extrabold leading-[1.28] tracking-tight whitespace-pre-line break-words">
+              {activePhrase.localText}
+            </p>
+            {activePhrase.phonetic && (
+              <p className="text-base font-medium opacity-65 leading-relaxed">
+                {activePhrase.phonetic}
+              </p>
+            )}
+          </div>
+
+          <div
+            className={`pt-4 border-t space-y-1 ${
+              phraseDarkBg ? 'border-white/15' : 'border-black/10'
+            }`}
+          >
+            <p className="text-base font-semibold">{activePhrase.translation}</p>
+            {activePhrase.context && (
+              <p className="text-xs opacity-65">场景：{activePhrase.context}</p>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

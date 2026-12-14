@@ -1,0 +1,234 @@
+import type { AppPreferences, MapAppPreference, ThemeMode, Trip } from '../types/trip';
+
+const PREF_THEME_KEY = 'tp_theme_mode';
+const PREF_MAP_KEY = 'tp_map_app';
+const ACTIVE_TRIP_KEY = 'tp_active_trip_id';
+
+export function loadPreferences(): AppPreferences {
+  const themeRaw = localStorage.getItem(PREF_THEME_KEY);
+  const mapRaw = localStorage.getItem(PREF_MAP_KEY);
+  const theme: ThemeMode = themeRaw === 'light' || themeRaw === 'dark' || themeRaw === 'system' ? themeRaw : 'system';
+  const mapApp: MapAppPreference = mapRaw === 'google' || mapRaw === 'apple' ? mapRaw : 'apple';
+  return { theme, mapApp };
+}
+
+export function savePreferences(prefs: AppPreferences): void {
+  localStorage.setItem(PREF_THEME_KEY, prefs.theme);
+  localStorage.setItem(PREF_MAP_KEY, prefs.mapApp);
+}
+
+export function loadActiveTripId(): string | null {
+  return localStorage.getItem(ACTIVE_TRIP_KEY);
+}
+
+export function saveActiveTripId(id: string): void {
+  localStorage.setItem(ACTIVE_TRIP_KEY, id);
+}
+
+export async function copyToClipboard(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fallback below
+  }
+  try {
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.setAttribute('readonly', '');
+    textarea.style.position = 'fixed';
+    textarea.style.opacity = '0';
+    document.body.appendChild(textarea);
+    textarea.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(textarea);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+export function buildMapUrl(query: string, mapApp: MapAppPreference): string {
+  const encoded = encodeURIComponent(query.trim());
+  if (mapApp === 'apple') {
+    return `maps://?q=${encoded}`;
+  }
+  return `https://www.google.com/maps/search/?api=1&query=${encoded}`;
+}
+
+export function buildTelUrl(phone: string): string {
+  return `tel:${phone.replace(/[^\d+*#]/g, '')}`;
+}
+
+export function buildWhatsAppUrl(whatsapp: string): string {
+  const digits = whatsapp.replace(/\D/g, '');
+  return `https://wa.me/${digits}`;
+}
+
+export async function exportJsonFile(filename: string, jsonText: string, shareTitle?: string): Promise<'shared' | 'downloaded'> {
+  const file = new File([jsonText], filename, { type: 'application/json' });
+  const nav = navigator as Navigator & {
+    canShare?: (data?: ShareData) => boolean;
+  };
+
+  if (typeof nav.share === 'function' && typeof nav.canShare === 'function' && nav.canShare({ files: [file] })) {
+    try {
+      await nav.share({
+        title: shareTitle ?? filename,
+        files: [file],
+      });
+      return 'shared';
+    } catch (err) {
+      if ((err as DOMException)?.name === 'AbortError') {
+        return 'shared';
+      }
+      // Fall through to anchor download if share fails
+    }
+  }
+
+  const blob = new Blob([jsonText], { type: 'application/json;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return 'downloaded';
+}
+
+export function formatMoney(amount: number, currency: string): string {
+  const zeroDecimal = currency === 'JPY' || currency === 'KRW' || currency === 'VND' || currency === 'TWD';
+  const rounded = zeroDecimal ? Math.round(amount) : Math.round(amount * 100) / 100;
+  try {
+    return new Intl.NumberFormat('zh-CN', {
+      style: 'currency',
+      currency,
+      maximumFractionDigits: zeroDecimal ? 0 : 2,
+      minimumFractionDigits: zeroDecimal ? 0 : rounded % 1 === 0 ? 0 : 2,
+    }).format(rounded);
+  } catch {
+    return `${currency} ${rounded.toLocaleString('zh-CN')}`;
+  }
+}
+
+export function convertCurrency(
+  amount: number,
+  fromCurrency: string,
+  toCurrency: string,
+  ratesFromBase: Record<string, number>,
+  baseCurrency: string
+): number {
+  if (!Number.isFinite(amount)) return 0;
+  if (fromCurrency === toCurrency) return amount;
+  const fromRate = fromCurrency === baseCurrency ? 1 : (ratesFromBase[fromCurrency] ?? 1);
+  const toRate = toCurrency === baseCurrency ? 1 : (ratesFromBase[toCurrency] ?? 1);
+  if (fromRate <= 0) return 0;
+  return (amount / fromRate) * toRate;
+}
+
+export function getTodayDateInTimezone(timezone: string): string {
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: timezone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(new Date());
+    const year = parts.find((p) => p.type === 'year')?.value ?? '2026';
+    const month = parts.find((p) => p.type === 'month')?.value ?? '01';
+    const day = parts.find((p) => p.type === 'day')?.value ?? '01';
+    return `${year}-${month}-${day}`;
+  } catch {
+    return new Date().toISOString().slice(0, 10);
+  }
+}
+
+export function diffDays(fromYmd: string, toYmd: string): number {
+  const a = Date.parse(`${fromYmd}T00:00:00Z`);
+  const b = Date.parse(`${toYmd}T00:00:00Z`);
+  if (Number.isNaN(a) || Number.isNaN(b)) return 0;
+  return Math.round((b - a) / 86_400_000);
+}
+
+export type TripPhase =
+  | { kind: 'archived' }
+  | { kind: 'before'; daysUntil: number }
+  | { kind: 'during'; dayNumber: number }
+  | { kind: 'after'; daysSince: number };
+
+export function computeTripPhase(trip: Trip): TripPhase {
+  if (trip.status === 'archived') {
+    return { kind: 'archived' };
+  }
+  const today = getTodayDateInTimezone(trip.timezone);
+  const daysToStart = diffDays(today, trip.startDate);
+  if (daysToStart > 0) {
+    return { kind: 'before', daysUntil: daysToStart };
+  }
+  const daysAfterEnd = diffDays(trip.endDate, today);
+  if (daysAfterEnd > 0) {
+    return { kind: 'after', daysSince: daysAfterEnd };
+  }
+  const matchingDay = trip.days.find((d) => d.date === today);
+  const fallbackDayNumber = Math.min(Math.max(1, diffDays(trip.startDate, today) + 1), trip.days.length);
+  return { kind: 'during', dayNumber: matchingDay?.dayNumber ?? fallbackDayNumber };
+}
+
+export function generateId(prefix: string): string {
+  const rand = Math.random().toString(36).slice(2, 8);
+  return `${prefix}-${Date.now().toString(36)}-${rand}`;
+}
+
+export function isIosStandalone(): boolean {
+  const nav = window.navigator as Navigator & { standalone?: boolean };
+  return Boolean(nav.standalone) || window.matchMedia('(display-mode: standalone)').matches;
+}
+
+// Incremental PWA delta check against dist/version.json (never cached)
+export interface VersionManifest {
+  buildId: string;
+  builtAt: string;
+  base: string;
+  assetHashes: Record<string, string>;
+}
+
+export async function checkForDeltaUpdate(): Promise<VersionManifest | null> {
+  if (import.meta.env.DEV) return null;
+  try {
+    const versionUrl = new URL('version.json', document.baseURI).toString();
+    const res = await fetch(versionUrl, { cache: 'no-store' });
+    if (!res.ok) return null;
+    const remote = (await res.json()) as VersionManifest;
+    if (!remote?.buildId || remote.buildId === __APP_BUILD_ID__) {
+      return null;
+    }
+    return remote;
+  } catch {
+    return null;
+  }
+}
+
+export async function prewarmDeltaInServiceWorker(manifest: VersionManifest, timeoutMs = 1200): Promise<void> {
+  if (!('serviceWorker' in navigator)) return;
+  const controller = navigator.serviceWorker.controller;
+  if (!controller) return;
+
+  await new Promise<void>((resolve) => {
+    const channel = new MessageChannel();
+    const timer = window.setTimeout(() => resolve(), timeoutMs);
+    channel.port1.onmessage = () => {
+      window.clearTimeout(timer);
+      resolve();
+    };
+    try {
+      controller.postMessage({ type: 'SYNC_DELTA', payload: manifest }, [channel.port2]);
+    } catch {
+      window.clearTimeout(timer);
+      resolve();
+    }
+  });
+}

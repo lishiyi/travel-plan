@@ -1,0 +1,916 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  AlertCircle,
+  Building2,
+  CheckCircle2,
+  Copy,
+  ExternalLink,
+  FileImage,
+  Mail,
+  MapPin,
+  Maximize2,
+  MessageCircle,
+  Phone,
+  Plane,
+  Plus,
+  ShieldCheck,
+  Sun,
+  Ticket,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
+import { useApp, type VaultFilterMode } from '../../context/AppContext';
+import type { VaultDocument } from '../../types/trip';
+import { deleteBlob, getBlob, saveBlob } from '../../lib/db';
+import { buildMapUrl, buildTelUrl, buildWhatsAppUrl, generateId } from '../../lib/ios';
+import { BottomSheet } from '../ui/BottomSheet';
+
+const FILTER_OPTIONS: Array<{ key: VaultFilterMode; label: string }> = [
+  { key: 'all', label: '全部' },
+  { key: 'flights', label: '航班' },
+  { key: 'hotels', label: '酒店' },
+  { key: 'bookings', label: '交通与活动' },
+  { key: 'documents', label: '离线凭证图' },
+];
+
+const DIRECTION_LABEL = {
+  outbound: '去程',
+  inbound: '返程',
+  connecting: '中转',
+};
+
+const BOOKING_TYPE_LABEL = {
+  transfer: '接送 / 交通',
+  tour: '行程 / 向导',
+  ticket: '门票 / 车票',
+  car: '租车',
+  other: '其他预订',
+};
+
+const DOC_CATEGORY_LABEL: Record<VaultDocument['category'], string> = {
+  qr: '二维码',
+  boarding: '登机牌',
+  voucher: '电子凭证',
+  insurance: '保险单',
+  other: '其他凭证',
+};
+
+export const VaultTab: React.FC = () => {
+  const {
+    activeTrip,
+    updateActiveTrip,
+    vaultFilter,
+    setVaultFilter,
+    focusedHotelId,
+    clearFocusedHotel,
+    preferences,
+    copyText,
+    showToast,
+  } = useApp();
+
+  // Blob ObjectURLs map by blobKey
+  const [blobUrls, setBlobUrls] = useState<Record<string, string>>({});
+  const [viewerDoc, setViewerDoc] = useState<{ title: string; note?: string; url: string } | null>(
+    null
+  );
+  const [expandedTemplateKey, setExpandedTemplateKey] = useState<string | null>(null);
+
+  // New offline document sheet
+  const [newDocOpen, setNewDocOpen] = useState(false);
+  const [newDocTitle, setNewDocTitle] = useState('');
+  const [newDocCategory, setNewDocCategory] = useState<VaultDocument['category']>('qr');
+  const [newDocNote, setNewDocNote] = useState('');
+  const [newDocFile, setNewDocFile] = useState<File | null>(null);
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const uploadTargetDocIdRef = useRef<string | null>(null);
+
+  // Scroll to focused hotel when jumped from Itinerary
+  useEffect(() => {
+    if (!focusedHotelId) return;
+    const timer = window.setTimeout(() => {
+      const el = document.getElementById(`vault-hotel-${focusedHotelId}`);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+      window.setTimeout(clearFocusedHotel, 2200);
+    }, 120);
+    return () => window.clearTimeout(timer);
+  }, [focusedHotelId, clearFocusedHotel]);
+
+  // Hydrate offline image blobs from IndexedDB
+  useEffect(() => {
+    if (!activeTrip) return;
+    let cancelled = false;
+    const createdUrls: string[] = [];
+
+    (async () => {
+      const nextUrls: Record<string, string> = {};
+      for (const doc of activeTrip.vault.documents) {
+        if (!doc.blobKey) continue;
+        try {
+          const rec = await getBlob(doc.blobKey);
+          if (rec && !cancelled) {
+            const url = URL.createObjectURL(rec.blob);
+            createdUrls.push(url);
+            nextUrls[doc.blobKey] = url;
+          }
+        } catch {
+          // ignore missing blob
+        }
+      }
+      if (!cancelled) {
+        setBlobUrls((prev) => {
+          Object.values(prev).forEach((u) => URL.revokeObjectURL(u));
+          return nextUrls;
+        });
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      createdUrls.forEach((u) => URL.revokeObjectURL(u));
+    };
+  }, [activeTrip?.id, activeTrip?.vault.documents]);
+
+  if (!activeTrip) return null;
+
+  const { flights, hotels, bookings, documents } = activeTrip.vault;
+
+  const triggerUploadForDoc = (docId: string) => {
+    uploadTargetDocIdRef.current = docId;
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+      fileInputRef.current.click();
+    }
+  };
+
+  const handleFileInputChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    const targetDocId = uploadTargetDocIdRef.current;
+    if (!file || !targetDocId) return;
+
+    const existingDoc = documents.find((d) => d.id === targetDocId);
+    const oldBlobKey = existingDoc?.blobKey;
+    const blobKey = generateId('blob');
+
+    try {
+      await saveBlob({
+        key: blobKey,
+        blob: file,
+        mimeType: file.type || 'image/png',
+        name: file.name,
+        createdAt: new Date().toISOString(),
+      });
+      if (oldBlobKey) {
+        await deleteBlob(oldBlobKey).catch(() => {});
+      }
+      updateActiveTrip((prev) => ({
+        ...prev,
+        vault: {
+          ...prev.vault,
+          documents: prev.vault.documents.map((d) =>
+            d.id === targetDocId
+              ? {
+                  ...d,
+                  blobKey,
+                  mimeType: file.type || 'image/png',
+                  createdAt: new Date().toISOString(),
+                }
+              : d
+          ),
+        },
+      }));
+      showToast('已存入本机离线凭证库', 'success');
+    } catch {
+      showToast('图片保存失败，请重试', 'error');
+    }
+  };
+
+  const handleCreateDoc = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const title = newDocTitle.trim();
+    if (!title) return;
+
+    let blobKey: string | undefined;
+    let mimeType: string | undefined;
+    if (newDocFile) {
+      blobKey = generateId('blob');
+      mimeType = newDocFile.type || 'image/png';
+      await saveBlob({
+        key: blobKey,
+        blob: newDocFile,
+        mimeType,
+        name: newDocFile.name,
+        createdAt: new Date().toISOString(),
+      });
+    }
+
+    updateActiveTrip((prev) => ({
+      ...prev,
+      vault: {
+        ...prev.vault,
+        documents: [
+          {
+            id: generateId('doc'),
+            title,
+            category: newDocCategory,
+            note: newDocNote.trim() || undefined,
+            blobKey,
+            mimeType,
+            createdAt: new Date().toISOString(),
+          },
+          ...prev.vault.documents,
+        ],
+      },
+    }));
+
+    setNewDocTitle('');
+    setNewDocNote('');
+    setNewDocCategory('qr');
+    setNewDocFile(null);
+    setNewDocOpen(false);
+    showToast('已添加离线凭证条目', 'success');
+  };
+
+  const handleDeleteDoc = async (doc: VaultDocument) => {
+    if (doc.blobKey) {
+      await deleteBlob(doc.blobKey).catch(() => {});
+    }
+    updateActiveTrip((prev) => ({
+      ...prev,
+      vault: {
+        ...prev.vault,
+        documents: prev.vault.documents.filter((d) => d.id !== doc.id),
+      },
+    }));
+    showToast('已移除凭证条目');
+  };
+
+  const showFlights = vaultFilter === 'all' || vaultFilter === 'flights';
+  const showHotels = vaultFilter === 'all' || vaultFilter === 'hotels';
+  const showBookings = vaultFilter === 'all' || vaultFilter === 'bookings';
+  const showDocuments = vaultFilter === 'all' || vaultFilter === 'documents';
+
+  return (
+    <div className="w-full">
+      {/* Hidden native image uploader */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/*"
+        onChange={handleFileInputChange}
+        className="hidden"
+      />
+
+      {/* Sticky Header + Category Filter Pills */}
+      <header className="sticky top-0 z-30 frosted-bar border-b border-black/[0.06] dark:border-white/[0.07] safe-top">
+        <div className="px-4 pb-3 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h1 className="text-[20px] font-bold tracking-tight text-[#14181F] dark:text-[#F3F4F6]">
+                行程票夹与凭证
+              </h1>
+              <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF]">
+                航班、酒店模板、核销清单与 100% 本机离线二维码
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setNewDocOpen(true)}
+              className="shrink-0 min-h-[44px] px-3 rounded-xl bg-[var(--accent)] text-white text-xs font-semibold flex items-center gap-1"
+            >
+              <Plus className="w-4 h-4" />
+              存凭证
+            </button>
+          </div>
+
+          <div className="-mx-4 px-4 flex gap-2 overflow-x-auto no-scrollbar">
+            {FILTER_OPTIONS.map((opt) => {
+              const active = vaultFilter === opt.key;
+              return (
+                <button
+                  key={opt.key}
+                  type="button"
+                  onClick={() => setVaultFilter(opt.key)}
+                  className={`shrink-0 min-h-[38px] px-3.5 rounded-full text-xs font-semibold transition-colors ${
+                    active
+                      ? 'bg-[#14181F] text-white dark:bg-[#F3F4F6] dark:text-[#14181F]'
+                      : 'bg-black/[0.05] dark:bg-white/[0.08] text-[#5B6472] dark:text-[#D1D5DB]'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </header>
+
+      <div className="px-4 pt-4 space-y-5">
+        {/* Flights Boarding Pass Cards */}
+        {showFlights && flights.length > 0 && (
+          <section aria-label="航班登机牌" className="space-y-3">
+            <div className="flex items-center gap-2">
+              <Plane className="w-4 h-4 text-[var(--accent)]" />
+              <h2 className="text-sm font-bold text-[#14181F] dark:text-[#F3F4F6]">航班信息</h2>
+            </div>
+
+            {flights.map((flt) => (
+              <article key={flt.id} className="surface-card rounded-2xl overflow-hidden">
+                {/* Top Boarding Strip */}
+                <div className="px-4 pt-3.5 pb-3 flex items-center justify-between gap-2 bg-[var(--accent-soft)]">
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[var(--accent)] text-white">
+                      {DIRECTION_LABEL[flt.direction]}
+                    </span>
+                    <span className="text-xs font-semibold text-[#14181F] dark:text-[#F3F4F6]">
+                      {flt.airline || '航班'} · <span className="font-mono">{flt.flightNumber}</span>
+                    </span>
+                  </div>
+                  <span className="text-xs font-semibold tabular-nums text-[#5B6472] dark:text-[#D1D5DB]">
+                    {flt.date}
+                  </span>
+                </div>
+
+                {/* Route & Times */}
+                <div className="px-4 py-4">
+                  <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2">
+                    <div>
+                      <p className="text-2xl font-extrabold tracking-tight tabular-nums text-[#14181F] dark:text-[#F3F4F6]">
+                        {flt.fromAirport}
+                      </p>
+                      <p className="text-sm font-semibold tabular-nums text-[var(--accent)] mt-0.5">
+                        {flt.departTime}
+                      </p>
+                    </div>
+                    <div className="flex flex-col items-center px-2">
+                      <Plane className="w-5 h-5 text-[var(--accent)]" />
+                      <div className="w-12 h-px bg-black/15 dark:bg-white/20 mt-1" />
+                    </div>
+                    <div className="text-right">
+                      <p className="text-2xl font-extrabold tracking-tight tabular-nums text-[#14181F] dark:text-[#F3F4F6]">
+                        {flt.toAirport}
+                      </p>
+                      <p className="text-sm font-semibold tabular-nums text-[var(--accent)] mt-0.5">
+                        {flt.arriveTime}
+                      </p>
+                    </div>
+                  </div>
+
+                  {(flt.terminal || flt.timeDiffNote) && (
+                    <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#5B6472] dark:text-[#9CA3AF]">
+                      {flt.terminal && <span>航站楼：{flt.terminal}</span>}
+                      {flt.timeDiffNote && <span>{flt.timeDiffNote}</span>}
+                    </div>
+                  )}
+                </div>
+
+                {/* Tear-off dashed divider + Confirmation Code */}
+                <div className="px-4 py-3 border-t border-dashed border-black/15 dark:border-white/15 flex items-center justify-between gap-2 bg-black/[0.015] dark:bg-white/[0.02]">
+                  <div>
+                    <p className="text-[10px] uppercase tracking-wider text-[#5B6472] dark:text-[#9CA3AF]">
+                      预订确认码 PNR
+                    </p>
+                    <p className="text-base font-mono font-bold tracking-wider text-[#14181F] dark:text-[#F3F4F6]">
+                      {flt.confirmationCode}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => copyText(flt.confirmationCode, '航班确认码')}
+                    className="min-h-[44px] px-3.5 rounded-xl bg-[var(--accent)] text-white text-xs font-semibold flex items-center gap-1.5"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    复制 PNR
+                  </button>
+                </div>
+
+                {flt.notes && flt.notes.length > 0 && (
+                  <ul className="px-4 py-2.5 border-t border-black/[0.05] dark:border-white/[0.06] text-xs text-[#5B6472] dark:text-[#9CA3AF] space-y-1 list-disc pl-8">
+                    {flt.notes.map((n, i) => (
+                      <li key={i}>{n}</li>
+                    ))}
+                  </ul>
+                )}
+              </article>
+            ))}
+          </section>
+        )}
+
+        {/* Hotels Section */}
+        {showHotels && hotels.length > 0 && (
+          <section aria-label="酒店详情" className="space-y-3">
+            <div className="flex items-center gap-2">
+              <Building2 className="w-4 h-4 text-[var(--accent)]" />
+              <h2 className="text-sm font-bold text-[#14181F] dark:text-[#F3F4F6]">酒店住宿</h2>
+            </div>
+
+            {hotels.map((hotel) => {
+              const isFocused = focusedHotelId === hotel.id;
+              return (
+                <article
+                  key={hotel.id}
+                  id={`vault-hotel-${hotel.id}`}
+                  className={`surface-card rounded-2xl p-4 space-y-3 transition-all ${
+                    isFocused ? 'ring-2 ring-[var(--accent)]' : ''
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      {hotel.brandProgram && (
+                        <p className="text-[11px] font-semibold text-[var(--accent)]">
+                          {hotel.brandProgram}
+                        </p>
+                      )}
+                      <h3 className="text-[16px] font-bold text-[#14181F] dark:text-[#F3F4F6]">
+                        {hotel.name}
+                      </h3>
+                      <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF] tabular-nums mt-0.5">
+                        {hotel.checkIn} 入住 → {hotel.checkOut} 退房（共 {hotel.nights} 晚）
+                      </p>
+                    </div>
+                    <span
+                      className={`shrink-0 text-[11px] font-semibold px-2.5 py-0.5 rounded-full ${
+                        hotel.status === 'confirmed'
+                          ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                          : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                      }`}
+                    >
+                      {hotel.status === 'confirmed' ? '已确认' : '待确认'}
+                    </span>
+                  </div>
+
+                  <div className="text-xs space-y-1 text-[#5B6472] dark:text-[#D1D5DB]">
+                    {hotel.roomType && <p>房型：{hotel.roomType}</p>}
+                    <p>地址：{hotel.address}</p>
+                    {hotel.loyaltyNumber && (
+                      <p className="font-mono">会员号：{hotel.loyaltyNumber}</p>
+                    )}
+                  </div>
+
+                  {/* Quick Copy & Direct Contact */}
+                  <div className="flex flex-wrap gap-2">
+                    {hotel.confirmationCode && (
+                      <button
+                        type="button"
+                        onClick={() => copyText(hotel.confirmationCode!, '酒店确认号')}
+                        className="min-h-[40px] px-3 rounded-xl bg-[var(--accent-soft)] text-[var(--accent)] text-xs font-mono font-semibold flex items-center gap-1.5"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                        {hotel.confirmationCode}
+                      </button>
+                    )}
+                    <a
+                      href={buildMapUrl(hotel.mapQuery || hotel.address, preferences.mapApp)}
+                      target={preferences.mapApp === 'google' ? '_blank' : undefined}
+                      rel="noopener noreferrer"
+                      className="min-h-[40px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.08] text-xs font-medium text-[#14181F] dark:text-[#F3F4F6] flex items-center gap-1"
+                    >
+                      <MapPin className="w-3.5 h-3.5 text-[var(--accent)]" />
+                      导航
+                    </a>
+                    {hotel.contactPhone && (
+                      <a
+                        href={buildTelUrl(hotel.contactPhone)}
+                        className="min-h-[40px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.08] text-xs font-medium text-[#14181F] dark:text-[#F3F4F6] flex items-center gap-1"
+                      >
+                        <Phone className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                        致电
+                      </a>
+                    )}
+                    {hotel.contactEmail && (
+                      <a
+                        href={`mailto:${hotel.contactEmail}`}
+                        className="min-h-[40px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.08] text-xs font-medium text-[#14181F] dark:text-[#F3F4F6] flex items-center gap-1"
+                      >
+                        <Mail className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
+                        邮件
+                      </a>
+                    )}
+                  </div>
+
+                  {/* Perks & Warnings */}
+                  {hotel.perks && hotel.perks.length > 0 && (
+                    <div className="p-3 rounded-xl bg-emerald-500/8 space-y-1">
+                      <p className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 flex items-center gap-1">
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        包含礼遇
+                      </p>
+                      <ul className="text-xs text-[#14181F]/90 dark:text-[#E5E7EB] space-y-0.5 list-disc pl-4">
+                        {hotel.perks.map((p, idx) => (
+                          <li key={idx}>{p}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                  {hotel.warnings && hotel.warnings.length > 0 && (
+                    <div className="p-3 rounded-xl bg-amber-500/10 space-y-1">
+                      <p className="text-[11px] font-semibold text-amber-800 dark:text-amber-300 flex items-center gap-1">
+                        <AlertCircle className="w-3.5 h-3.5" />
+                        入住提醒
+                      </p>
+                      <ul className="text-xs text-amber-950 dark:text-amber-100 space-y-0.5 list-disc pl-4">
+                        {hotel.warnings.map((w, idx) => (
+                          <li key={idx}>{w}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                  {/* Bilingual Communication Copy Templates */}
+                  {hotel.copyTemplates && hotel.copyTemplates.length > 0 && (
+                    <div className="space-y-2 pt-1">
+                      <p className="text-xs font-semibold text-[#14181F] dark:text-[#F3F4F6]">
+                        一键复制沟通模板
+                      </p>
+                      {hotel.copyTemplates.map((tpl, idx) => {
+                        const key = `${hotel.id}-tpl-${idx}`;
+                        const isOpen = expandedTemplateKey === key;
+                        return (
+                          <div
+                            key={key}
+                            className="rounded-xl border border-black/[0.08] dark:border-white/[0.09] p-3 space-y-2"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setExpandedTemplateKey(isOpen ? null : key)}
+                                className="text-left text-xs font-semibold text-[#14181F] dark:text-[#F3F4F6] flex-1"
+                              >
+                                {tpl.label}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => copyText(tpl.text, '沟通模板')}
+                                className="shrink-0 min-h-[36px] px-3 rounded-lg bg-[var(--accent)] text-white text-xs font-semibold flex items-center gap-1"
+                              >
+                                <Copy className="w-3.5 h-3.5" />
+                                复制
+                              </button>
+                            </div>
+                            {isOpen && (
+                              <pre className="text-[11px] whitespace-pre-wrap font-sans leading-relaxed text-[#5B6472] dark:text-[#D1D5DB] pt-1 border-t border-black/[0.05] dark:border-white/[0.06]">
+                                {tpl.text}
+                              </pre>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </article>
+              );
+            })}
+          </section>
+        )}
+
+        {/* Transfers, Tours & Tickets */}
+        {showBookings && bookings.length > 0 && (
+          <section aria-label="交通与活动预订" className="space-y-3">
+            <div className="flex items-center gap-2">
+              <Ticket className="w-4 h-4 text-[var(--accent)]" />
+              <h2 className="text-sm font-bold text-[#14181F] dark:text-[#F3F4F6]">交通与活动</h2>
+            </div>
+
+            {bookings.map((bk) => (
+              <article key={bk.id} className="surface-card rounded-2xl p-4 space-y-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-black/[0.05] dark:bg-white/[0.08] text-[#14181F] dark:text-[#E5E7EB]">
+                        {BOOKING_TYPE_LABEL[bk.type]}
+                      </span>
+                      <span className="text-xs font-semibold tabular-nums text-[#5B6472] dark:text-[#9CA3AF]">
+                        {bk.date} {bk.time ?? ''}
+                      </span>
+                    </div>
+                    <h3 className="text-[15px] font-bold text-[#14181F] dark:text-[#F3F4F6] mt-1">
+                      {bk.title}
+                    </h3>
+                  </div>
+                  {bk.paidAmount && (
+                    <span className="shrink-0 text-xs font-semibold text-emerald-700 dark:text-emerald-300 tabular-nums">
+                      {bk.paidAmount}
+                    </span>
+                  )}
+                </div>
+
+                {bk.pickupPoint && (
+                  <p className="text-xs text-[#5B6472] dark:text-[#D1D5DB]">
+                    集合 / 核销点：<span className="font-medium text-[#14181F] dark:text-[#F3F4F6]">{bk.pickupPoint}</span>
+                  </p>
+                )}
+
+                {bk.confirmationCode && (
+                  <button
+                    type="button"
+                    onClick={() => copyText(bk.confirmationCode!, '预订确认码')}
+                    className="min-h-[40px] px-3 rounded-xl bg-[var(--accent-soft)] text-[var(--accent)] text-xs font-mono font-semibold inline-flex items-center gap-1.5"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    确认码：{bk.confirmationCode}
+                  </button>
+                )}
+
+                {/* Highlighted Required Items for Redemption */}
+                {bk.requiredItems && bk.requiredItems.length > 0 && (
+                  <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 space-y-1.5">
+                    <p className="text-xs font-bold text-rose-700 dark:text-rose-300 flex items-center gap-1.5">
+                      <ShieldCheck className="w-4 h-4" />
+                      核销必带物品
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {bk.requiredItems.map((item, idx) => (
+                        <span
+                          key={idx}
+                          className="text-xs font-medium px-2.5 py-1 rounded-lg bg-white/80 dark:bg-black/30 text-rose-900 dark:text-rose-100"
+                        >
+                          {item}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {bk.instructions && bk.instructions.length > 0 && (
+                  <ul className="text-xs text-[#5B6472] dark:text-[#D1D5DB] space-y-1 list-disc pl-4 leading-relaxed">
+                    {bk.instructions.map((ins, idx) => (
+                      <li key={idx}>{ins}</li>
+                    ))}
+                  </ul>
+                )}
+
+                {bk.contacts && bk.contacts.length > 0 && (
+                  <div className="space-y-2 pt-1">
+                    {bk.contacts.map((c, idx) => (
+                      <div key={idx} className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs font-medium text-[#5B6472] dark:text-[#9CA3AF]">
+                          {c.label}：
+                        </span>
+                        {c.phone && (
+                          <a
+                            href={buildTelUrl(c.phone)}
+                            className="min-h-[38px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.08] text-xs font-medium inline-flex items-center gap-1"
+                          >
+                            <Phone className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                            拨打
+                          </a>
+                        )}
+                        {c.whatsapp && (
+                          <a
+                            href={buildWhatsAppUrl(c.whatsapp)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="min-h-[38px] px-3 rounded-xl bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 text-xs font-semibold inline-flex items-center gap-1"
+                          >
+                            <MessageCircle className="w-3.5 h-3.5" />
+                            WhatsApp
+                          </a>
+                        )}
+                        {c.email && (
+                          <a
+                            href={`mailto:${c.email}`}
+                            className="min-h-[38px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.08] text-xs font-medium inline-flex items-center gap-1"
+                          >
+                            <Mail className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
+                            邮件
+                          </a>
+                        )}
+                        {c.url && (
+                          <a
+                            href={c.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="min-h-[38px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.08] text-xs font-medium inline-flex items-center gap-1"
+                          >
+                            官网
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </article>
+            ))}
+          </section>
+        )}
+
+        {/* Offline Document & QR Image Vault (IndexedDB blobs) */}
+        {showDocuments && (
+          <section aria-label="离线凭证图片库" className="space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <FileImage className="w-4 h-4 text-[var(--accent)]" />
+                <h2 className="text-sm font-bold text-[#14181F] dark:text-[#F3F4F6]">
+                  离线凭证与二维码库
+                </h2>
+              </div>
+              <span className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF]">纯存本机 · 无网可亮码</span>
+            </div>
+
+            {documents.length === 0 ? (
+              <div className="surface-card rounded-2xl p-6 text-center space-y-2">
+                <p className="text-sm font-medium">还没有离线凭证图片</p>
+                <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF]">
+                  上传入境二维码、离境税凭证或电子保单截图，飞机上/入关无信号秒开。
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {documents.map((doc) => {
+                  const previewUrl = doc.blobKey ? blobUrls[doc.blobKey] : undefined;
+                  return (
+                    <article key={doc.id} className="surface-card rounded-2xl p-4 space-y-3">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-black/[0.05] dark:bg-white/[0.08] text-[#5B6472] dark:text-[#D1D5DB]">
+                            {DOC_CATEGORY_LABEL[doc.category]}
+                          </span>
+                          <h3 className="text-sm font-bold text-[#14181F] dark:text-[#F3F4F6] mt-1">
+                            {doc.title}
+                          </h3>
+                          {doc.note && (
+                            <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF] mt-0.5 leading-relaxed">
+                              {doc.note}
+                            </p>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteDoc(doc)}
+                          aria-label={`删除 ${doc.title}`}
+                          className="min-w-[40px] min-h-[40px] flex items-center justify-center text-[#5B6472] hover:text-rose-600 shrink-0"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+
+                      {previewUrl ? (
+                        <div className="space-y-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setViewerDoc({ title: doc.title, note: doc.note, url: previewUrl })
+                            }
+                            className="w-full relative rounded-xl overflow-hidden bg-white border border-black/10 p-2 flex items-center justify-center max-h-52 group"
+                          >
+                            <img
+                              src={previewUrl}
+                              alt={doc.title}
+                              className="max-h-48 w-auto object-contain rounded-lg"
+                            />
+                            <span className="absolute bottom-2 right-2 px-2.5 py-1 rounded-full bg-black/75 text-white text-[11px] font-semibold flex items-center gap-1">
+                              <Maximize2 className="w-3 h-3" />
+                              全屏高亮亮码
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => triggerUploadForDoc(doc.id)}
+                            className="min-h-[40px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.08] text-xs font-medium text-[#5B6472] dark:text-[#D1D5DB] inline-flex items-center gap-1.5"
+                          >
+                            <Upload className="w-3.5 h-3.5" />
+                            更换图片
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => triggerUploadForDoc(doc.id)}
+                          className="w-full min-h-[48px] px-4 rounded-xl border border-dashed border-black/20 dark:border-white/20 bg-black/[0.02] dark:bg-white/[0.03] text-xs font-semibold text-[var(--accent)] flex items-center justify-center gap-2"
+                        >
+                          <Upload className="w-4 h-4" />
+                          从相册选择 / 上传离线凭证图
+                        </button>
+                      )}
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        )}
+      </div>
+
+      {/* Add New Document BottomSheet */}
+      <BottomSheet
+        open={newDocOpen}
+        onClose={() => setNewDocOpen(false)}
+        title="添加离线凭证图"
+        subtitle="图片仅保存在本机 IndexedDB，不随 JSON 导出"
+      >
+        <form onSubmit={handleCreateDoc} className="space-y-3.5">
+          <div>
+            <label className="block text-xs font-semibold text-[#5B6472] dark:text-[#9CA3AF] mb-1">
+              凭证名称 *
+            </label>
+            <input
+              type="text"
+              required
+              value={newDocTitle}
+              onChange={(e) => setNewDocTitle(e.target.value)}
+              placeholder="例如：离境税二维码 / 登机牌截图"
+              className="w-full min-h-[44px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-sm outline-none focus:border-[var(--accent)]"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-[#5B6472] dark:text-[#9CA3AF] mb-1">
+              类型
+            </label>
+            <div className="flex flex-wrap gap-1.5">
+              {(Object.keys(DOC_CATEGORY_LABEL) as Array<VaultDocument['category']>).map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setNewDocCategory(cat)}
+                  className={`min-h-[38px] px-3 rounded-xl text-xs font-semibold ${
+                    newDocCategory === cat
+                      ? 'bg-[var(--accent)] text-white'
+                      : 'bg-black/[0.04] dark:bg-white/[0.08] text-[#5B6472] dark:text-[#D1D5DB]'
+                  }`}
+                >
+                  {DOC_CATEGORY_LABEL[cat]}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-[#5B6472] dark:text-[#9CA3AF] mb-1">
+              备注（可选）
+            </label>
+            <input
+              type="text"
+              value={newDocNote}
+              onChange={(e) => setNewDocNote(e.target.value)}
+              placeholder="例如：过海关时向工作人员出示"
+              className="w-full min-h-[44px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-sm outline-none focus:border-[var(--accent)]"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-[#5B6472] dark:text-[#9CA3AF] mb-1">
+              选择图片（可选，也可稍后上传）
+            </label>
+            <input
+              type="file"
+              accept="image/*"
+              onChange={(e) => setNewDocFile(e.target.files?.[0] ?? null)}
+              className="w-full text-xs file:mr-3 file:min-h-[40px] file:px-3.5 file:rounded-xl file:border-0 file:bg-[var(--accent-soft)] file:text-[var(--accent)] file:font-semibold"
+            />
+          </div>
+
+          <button
+            type="submit"
+            className="w-full min-h-[48px] rounded-2xl bg-[var(--accent)] text-white text-sm font-semibold"
+          >
+            保存到离线票夹
+          </button>
+        </form>
+      </BottomSheet>
+
+      {/* Fullscreen High-Contrast Bright QR / Voucher Viewer */}
+      {viewerDoc && (
+        <div
+          className="fixed inset-0 z-[80] bg-white text-[#14181F] flex flex-col safe-top safe-bottom"
+          role="dialog"
+          aria-modal="true"
+          aria-label={viewerDoc.title}
+        >
+          <div className="px-4 py-3 flex items-center justify-between border-b border-black/10">
+            <div className="min-w-0 pr-2">
+              <p className="text-sm font-bold truncate">{viewerDoc.title}</p>
+              <p className="text-[11px] text-amber-700 flex items-center gap-1 mt-0.5">
+                <Sun className="w-3.5 h-3.5" />
+                高对比度纯白底模式 · 建议调高手机屏幕亮度方便扫码
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setViewerDoc(null)}
+              aria-label="关闭全屏凭证"
+              className="min-w-[44px] min-h-[44px] rounded-full bg-black/5 flex items-center justify-center shrink-0"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+          <div className="flex-1 p-4 flex flex-col items-center justify-center overflow-auto bg-white">
+            <img
+              src={viewerDoc.url}
+              alt={viewerDoc.title}
+              className="max-w-full max-h-[75dvh] object-contain"
+            />
+            {viewerDoc.note && (
+              <p className="mt-4 text-xs text-center text-[#5B6472] max-w-sm">{viewerDoc.note}</p>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

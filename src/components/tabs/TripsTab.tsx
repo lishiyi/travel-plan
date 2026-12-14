@@ -1,0 +1,1045 @@
+import React, { useMemo, useRef, useState } from 'react';
+import {
+  Archive,
+  Check,
+  CloudDownload,
+  CloudUpload,
+  Copy,
+  Download,
+  Eye,
+  EyeOff,
+  FileJson,
+  FolderCheck,
+  Github,
+  KeyRound,
+  Lock,
+  Map,
+  Moon,
+  NotebookPen,
+  RefreshCw,
+  Share,
+  ShieldCheck,
+  Smartphone,
+  Sun,
+  Trash2,
+  Upload,
+} from 'lucide-react';
+import { useApp } from '../../context/AppContext';
+import type {
+  EncryptedTripEnvelope,
+  GitHubSyncConfig,
+  MapAppPreference,
+  ThemeMode,
+  Trip,
+} from '../../types/trip';
+import { decryptTrip, encryptTrip, isEncryptedEnvelope } from '../../lib/crypto';
+import { validateTripObject } from '../../lib/db';
+import {
+  loadGitHubSyncConfig,
+  pullFromGitHub,
+  pushToGitHub,
+  saveGitHubSyncConfig,
+  testGitHubConnection,
+} from '../../lib/githubSync';
+import { exportJsonFile, isIosStandalone } from '../../lib/ios';
+import { BottomSheet } from '../ui/BottomSheet';
+
+export const TripsTab: React.FC = () => {
+  const {
+    trips,
+    activeTrip,
+    selectTrip,
+    importTripData,
+    deleteTripById,
+    toggleArchiveTrip,
+    resetDemoTrip,
+    updateActiveTrip,
+    preferences,
+    updatePreferences,
+    copyText,
+    showToast,
+  } = useApp();
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Import / Paste / Decrypt modals
+  const [pasteOpen, setPasteOpen] = useState(false);
+  const [pasteText, setPasteText] = useState('');
+
+  const [pendingEnvelope, setPendingEnvelope] = useState<EncryptedTripEnvelope | null>(null);
+  const [decryptPassphrase, setDecryptPassphrase] = useState('');
+  const [decryptError, setDecryptError] = useState('');
+  const [decryptBusy, setDecryptBusy] = useState(false);
+
+  const [pendingImportTrip, setPendingImportTrip] = useState<Trip | null>(null);
+  const [confirmDeleteTrip, setConfirmDeleteTrip] = useState<Trip | null>(null);
+
+  // Encrypted export sheet
+  const [encryptExportOpen, setEncryptExportOpen] = useState(false);
+  const [exportPassphrase, setExportPassphrase] = useState('');
+  const [exportHint, setExportHint] = useState('');
+  const [exportBusy, setExportBusy] = useState(false);
+
+  // GitHub Private Repo Sync
+  const [syncConfig, setSyncConfig] = useState<GitHubSyncConfig>(() => loadGitHubSyncConfig());
+  const [showToken, setShowToken] = useState(false);
+  const [syncOpen, setSyncOpen] = useState(false);
+  const [syncBusy, setSyncBusy] = useState<'test' | 'push' | 'pull' | null>(null);
+  const [syncStatusMsg, setSyncStatusMsg] = useState<string>('');
+  const [pushPassOpen, setPushPassOpen] = useState(false);
+  const [pushPassphrase, setPushPassphrase] = useState('');
+
+  const standaloneMode = useMemo(() => isIosStandalone(), []);
+
+  const activeTrips = trips.filter((t) => t.status !== 'archived');
+  const archivedTrips = trips.filter((t) => t.status === 'archived');
+
+  if (!activeTrip) return null;
+
+  // Unified JSON parser for file upload, paste, or GitHub Pull
+  const processIncomingJsonText = (rawText: string) => {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(rawText);
+    } catch {
+      showToast('JSON 格式无法解析，请检查文件内容', 'error');
+      return;
+    }
+
+    if (isEncryptedEnvelope(parsed)) {
+      setPendingEnvelope(parsed);
+      setDecryptPassphrase('');
+      setDecryptError('');
+      return;
+    }
+
+    const validation = validateTripObject(parsed);
+    if (!validation.valid) {
+      showToast(validation.error, 'error');
+      return;
+    }
+
+    const exists = trips.some((t) => t.id === validation.trip.id);
+    if (exists) {
+      setPendingImportTrip(validation.trip);
+    } else {
+      void importTripData(validation.trip, 'overwrite').then(() => {
+        showToast(`已导入行程「${validation.trip.title}」`, 'success');
+      });
+    }
+  };
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      processIncomingJsonText(text);
+    } catch {
+      showToast('读取文件失败', 'error');
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const handlePasteSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pasteText.trim()) return;
+    setPasteOpen(false);
+    processIncomingJsonText(pasteText.trim());
+    setPasteText('');
+  };
+
+  const handleDecryptSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pendingEnvelope) return;
+    setDecryptBusy(true);
+    setDecryptError('');
+    try {
+      const decrypted = await decryptTrip(pendingEnvelope, decryptPassphrase);
+      const validation = validateTripObject(decrypted);
+      if (!validation.valid) {
+        setDecryptError(validation.error);
+        return;
+      }
+      setPendingEnvelope(null);
+      setDecryptPassphrase('');
+
+      const exists = trips.some((t) => t.id === validation.trip.id);
+      if (exists) {
+        setPendingImportTrip(validation.trip);
+      } else {
+        await importTripData(validation.trip, 'overwrite');
+        showToast(`解密并导入成功：「${validation.trip.title}」`, 'success');
+      }
+    } catch (err) {
+      setDecryptError(err instanceof Error ? err.message : '解密失败');
+    } finally {
+      setDecryptBusy(false);
+    }
+  };
+
+  const handleResolveConflictImport = async (mode: 'overwrite' | 'create-new') => {
+    if (!pendingImportTrip) return;
+    const saved = await importTripData(pendingImportTrip, mode);
+    setPendingImportTrip(null);
+    showToast(
+      mode === 'overwrite' ? `已覆盖更新「${saved.title}」` : `已另存新副本「${saved.title}」`,
+      'success'
+    );
+  };
+
+  const handleExportPlain = async () => {
+    const filename = `${activeTrip.id}.trip.json`;
+    const jsonText = JSON.stringify(activeTrip, null, 2);
+    const res = await exportJsonFile(filename, jsonText, activeTrip.title);
+    showToast(res === 'shared' ? '已调起系统分享菜单' : `已下载 ${filename}`, 'success');
+  };
+
+  const handleExportEncrypted = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (exportPassphrase.length < 4) {
+      showToast('加密口令至少 4 位字符', 'error');
+      return;
+    }
+    setExportBusy(true);
+    try {
+      const envelope = await encryptTrip(activeTrip, exportPassphrase, exportHint);
+      const filename = `${activeTrip.id}.enc.json`;
+      const jsonText = JSON.stringify(envelope, null, 2);
+      const res = await exportJsonFile(filename, jsonText, `${activeTrip.title}（加密）`);
+      setEncryptExportOpen(false);
+      setExportPassphrase('');
+      setExportHint('');
+      showToast(res === 'shared' ? '加密包已调起分享' : `已导出加密包 ${filename}`, 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '加密导出失败', 'error');
+    } finally {
+      setExportBusy(false);
+    }
+  };
+
+  // --- GitHub Sync handlers ---
+  const updateSyncField = <K extends keyof GitHubSyncConfig>(key: K, val: GitHubSyncConfig[K]) => {
+    setSyncConfig((prev) => {
+      const next = { ...prev, [key]: val };
+      saveGitHubSyncConfig(next);
+      return next;
+    });
+  };
+
+  const handleTestSync = async () => {
+    setSyncBusy('test');
+    setSyncStatusMsg('');
+    try {
+      const res = await testGitHubConnection(syncConfig);
+      const msg = `连接成功：${res.repoName}（${res.isPrivate ? '私有仓库 ✓' : '⚠️ 公开仓库，请务必开启加密'}）`;
+      setSyncStatusMsg(msg);
+      showToast('GitHub 连接正常', 'success');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '连接失败';
+      setSyncStatusMsg(msg);
+      showToast(msg, 'error');
+    } finally {
+      setSyncBusy(null);
+    }
+  };
+
+  const executeGitHubPush = async (passphrase?: string) => {
+    setSyncBusy('push');
+    setSyncStatusMsg('');
+    try {
+      let payloadText: string;
+      if (syncConfig.encryptBeforePush) {
+        if (!passphrase || passphrase.length < 4) {
+          throw new Error('加密口令至少需要 4 个字符');
+        }
+        const env = await encryptTrip(activeTrip, passphrase);
+        payloadText = JSON.stringify(env, null, 2);
+      } else {
+        payloadText = JSON.stringify(activeTrip, null, 2);
+      }
+      const res = await pushToGitHub(
+        syncConfig,
+        payloadText,
+        `sync: update ${activeTrip.id} (${new Date().toISOString().slice(0, 16)})`
+      );
+      setSyncStatusMsg(`推送成功（SHA: ${res.sha.slice(0, 7)}）`);
+      showToast('已推送至私有仓库', 'success');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '推送失败';
+      setSyncStatusMsg(msg);
+      showToast(msg, 'error');
+    } finally {
+      setSyncBusy(null);
+      setPushPassOpen(false);
+      setPushPassphrase('');
+    }
+  };
+
+  const handlePushClick = () => {
+    if (syncConfig.encryptBeforePush) {
+      setPushPassphrase('');
+      setPushPassOpen(true);
+    } else {
+      void executeGitHubPush();
+    }
+  };
+
+  const handlePullClick = async () => {
+    setSyncBusy('pull');
+    setSyncStatusMsg('');
+    try {
+      const { text } = await pullFromGitHub(syncConfig);
+      setSyncStatusMsg('已拉取远端文件，正在校验/导入…');
+      processIncomingJsonText(text);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '拉取失败';
+      setSyncStatusMsg(msg);
+      showToast(msg, 'error');
+    } finally {
+      setSyncBusy(null);
+    }
+  };
+
+  const handleCopyAllJournal = async () => {
+    if (activeTrip.journal.length === 0) return;
+    const lines = [
+      `# ${activeTrip.title} · 随手记汇总`,
+      '',
+      ...activeTrip.journal.flatMap((j) => [
+        `## ${j.date}${j.dayNumber ? ` (Day ${j.dayNumber})` : ''} ${j.title ?? ''}`.trim(),
+        j.content,
+        '',
+      ]),
+    ];
+    await copyText(lines.join('\n'), '全部随手记');
+  };
+
+  const handleDeleteJournal = (id: string) => {
+    updateActiveTrip((prev) => ({
+      ...prev,
+      journal: prev.journal.filter((j) => j.id !== id),
+    }));
+    showToast('已删除随手记');
+  };
+
+  const renderTripCard = (trip: Trip) => {
+    const isCurrent = trip.id === activeTrip.id;
+    return (
+      <article
+        key={trip.id}
+        className={`surface-card rounded-2xl p-4 space-y-3 ${
+          isCurrent ? 'ring-1.5 ring-[var(--accent)]' : ''
+        }`}
+      >
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {isCurrent && (
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[var(--accent)] text-white">
+                  当前行程
+                </span>
+              )}
+              {trip.isDemo && (
+                <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-black/[0.06] dark:bg-white/[0.1] text-[#5B6472] dark:text-[#D1D5DB]">
+                  内置示例
+                </span>
+              )}
+              {trip.status === 'archived' && (
+                <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-stone-500/15 text-stone-600 dark:text-stone-300">
+                  已归档
+                </span>
+              )}
+            </div>
+            <h3 className="text-[15px] font-bold text-[#14181F] dark:text-[#F3F4F6] mt-1 truncate">
+              {trip.title}
+            </h3>
+            <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF] tabular-nums mt-0.5">
+              {trip.destination} · {trip.startDate} ~ {trip.endDate}（{trip.days.length} 天）
+            </p>
+          </div>
+          {!isCurrent && (
+            <button
+              type="button"
+              onClick={() => {
+                selectTrip(trip.id);
+                showToast(`已切换至「${trip.title}」`, 'success');
+              }}
+              className="shrink-0 min-h-[40px] px-3.5 rounded-xl bg-[var(--accent)] text-white text-xs font-semibold"
+            >
+              切换
+            </button>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2 pt-0.5">
+          <button
+            type="button"
+            onClick={() =>
+              void toggleArchiveTrip(trip.id).then(() =>
+                showToast(trip.status === 'archived' ? '已取消归档' : '已归档行程')
+              )
+            }
+            className="min-h-[38px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.08] text-xs font-medium text-[#14181F] dark:text-[#E5E7EB] flex items-center gap-1.5"
+          >
+            <Archive className="w-3.5 h-3.5" />
+            {trip.status === 'archived' ? '恢复进行中' : '归档'}
+          </button>
+          <button
+            type="button"
+            onClick={() => setConfirmDeleteTrip(trip)}
+            className="min-h-[38px] px-3 rounded-xl bg-rose-500/10 text-rose-600 dark:text-rose-300 text-xs font-medium flex items-center gap-1.5"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            删除
+          </button>
+        </div>
+      </article>
+    );
+  };
+
+  return (
+    <div className="w-full">
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".json,application/json"
+        onChange={handleFileChange}
+        className="hidden"
+      />
+
+      {/* Sticky Header */}
+      <header className="sticky top-0 z-30 frosted-bar border-b border-black/[0.06] dark:border-white/[0.07] safe-top">
+        <div className="px-4 pb-3">
+          <h1 className="text-[20px] font-bold tracking-tight text-[#14181F] dark:text-[#F3F4F6]">
+            行程库、同步与设置
+          </h1>
+          <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF]">
+            数据纯存本机 IndexedDB · 支持 AES-256 加密包与私有库同步
+          </p>
+        </div>
+      </header>
+
+      <div className="px-4 pt-4 space-y-5">
+        {/* 1. Multi-Trip Library */}
+        <section aria-label="我的行程" className="space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-bold text-[#14181F] dark:text-[#F3F4F6] flex items-center gap-1.5">
+              <FolderCheck className="w-4 h-4 text-[var(--accent)]" />
+              进行中 / 即将出发（{activeTrips.length}）
+            </h2>
+            <button
+              type="button"
+              onClick={() =>
+                void resetDemoTrip().then(() => showToast('已重置京都秋日示例行程', 'success'))
+              }
+              className="min-h-[36px] px-2.5 rounded-xl bg-black/[0.04] dark:bg-white/[0.08] text-xs font-medium text-[#5B6472] dark:text-[#D1D5DB] flex items-center gap-1"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              重置示例
+            </button>
+          </div>
+
+          <div className="space-y-2.5">{activeTrips.map(renderTripCard)}</div>
+
+          {archivedTrips.length > 0 && (
+            <div className="space-y-2.5 pt-2">
+              <h3 className="text-xs font-bold text-[#5B6472] dark:text-[#9CA3AF]">
+                已归档行程（{archivedTrips.length}）
+              </h3>
+              {archivedTrips.map(renderTripCard)}
+            </div>
+          )}
+        </section>
+
+        {/* 2. Import / Export & AES-256 Encrypted Share */}
+        <section aria-label="导入导出与加密分享" className="surface-card rounded-2xl p-4 space-y-3">
+          <div className="flex items-center gap-2">
+            <ShieldCheck className="w-4 h-4 text-[var(--accent)]" />
+            <h2 className="text-sm font-bold text-[#14181F] dark:text-[#F3F4F6]">
+              导入 / 导出与加密分享
+            </h2>
+          </div>
+          <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF] leading-relaxed">
+            支持明文 <code className="font-mono">.trip.json</code> 或 Web Crypto（PBKDF2-SHA256 +
+            AES-256-GCM）口令加密的 <code className="font-mono">.enc.json</code>，导入时自动识别解密。
+          </p>
+
+          <div className="grid grid-cols-2 gap-2.5">
+            <button
+              id="btn-import-file"
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="min-h-[46px] px-3 rounded-xl bg-[var(--accent)] text-white text-xs font-semibold flex items-center justify-center gap-1.5"
+            >
+              <Upload className="w-4 h-4" />
+              选择文件导入
+            </button>
+            <button
+              id="btn-import-paste"
+              type="button"
+              onClick={() => setPasteOpen(true)}
+              className="min-h-[46px] px-3 rounded-xl bg-[var(--accent-soft)] text-[var(--accent)] text-xs font-semibold flex items-center justify-center gap-1.5"
+            >
+              <FileJson className="w-4 h-4" />
+              粘贴 JSON 导入
+            </button>
+            <button
+              id="btn-export-plain"
+              type="button"
+              onClick={handleExportPlain}
+              className="min-h-[46px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.08] text-xs font-semibold text-[#14181F] dark:text-[#F3F4F6] flex items-center justify-center gap-1.5"
+            >
+              <Download className="w-4 h-4" />
+              导出 .trip.json
+            </button>
+            <button
+              id="btn-export-encrypted"
+              type="button"
+              onClick={() => setEncryptExportOpen(true)}
+              className="min-h-[46px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.08] text-xs font-semibold text-[#14181F] dark:text-[#F3F4F6] flex items-center justify-center gap-1.5"
+            >
+              <Lock className="w-4 h-4 text-[var(--accent)]" />
+              加密导出 .enc.json
+            </button>
+          </div>
+        </section>
+
+        {/* 3. Optional GitHub Private Repo Sync */}
+        <section aria-label="GitHub 私有仓库同步" className="surface-card rounded-2xl overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setSyncOpen((v) => !v)}
+            aria-expanded={syncOpen}
+            className="w-full min-h-[56px] px-4 py-3 flex items-center justify-between gap-2 text-left"
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Github className="w-5 h-5 text-[#14181F] dark:text-[#F3F4F6] shrink-0" />
+              <div className="min-w-0">
+                <p className="text-sm font-bold text-[#14181F] dark:text-[#F3F4F6]">
+                  GitHub 私有仓库同步（可选）
+                </p>
+                <p className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF] truncate">
+                  {syncConfig.owner && syncConfig.repo
+                    ? `${syncConfig.owner}/${syncConfig.repo} · ${syncConfig.filePath}`
+                    : '跨设备同步个人私有行程，PAT 仅存本机 localStorage'}
+                </p>
+              </div>
+            </div>
+            <span className="text-xs font-semibold text-[var(--accent)] shrink-0">
+              {syncOpen ? '收起' : '配置'}
+            </span>
+          </button>
+
+          {syncOpen && (
+            <div className="px-4 pb-4 pt-1 border-t border-black/[0.06] dark:border-white/[0.08] space-y-3">
+              <p className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF] leading-relaxed">
+                Fine-grained PAT 仅需赋予你个人私有仓库的 Contents 读写权限，绝不会随行程 JSON 导出。
+              </p>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[11px] font-semibold text-[#5B6472] dark:text-[#9CA3AF] mb-1">
+                    Owner
+                  </label>
+                  <input
+                    type="text"
+                    value={syncConfig.owner}
+                    onChange={(e) => updateSyncField('owner', e.target.value)}
+                    placeholder="your-username"
+                    className="w-full min-h-[42px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-xs outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-[#5B6472] dark:text-[#9CA3AF] mb-1">
+                    Private Repo
+                  </label>
+                  <input
+                    type="text"
+                    value={syncConfig.repo}
+                    onChange={(e) => updateSyncField('repo', e.target.value)}
+                    placeholder="my-private-trips"
+                    className="w-full min-h-[42px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-xs outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-[100px_1fr] gap-2">
+                <div>
+                  <label className="block text-[11px] font-semibold text-[#5B6472] dark:text-[#9CA3AF] mb-1">
+                    Branch
+                  </label>
+                  <input
+                    type="text"
+                    value={syncConfig.branch}
+                    onChange={(e) => updateSyncField('branch', e.target.value)}
+                    placeholder="main"
+                    className="w-full min-h-[42px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-xs outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-[#5B6472] dark:text-[#9CA3AF] mb-1">
+                    File Path
+                  </label>
+                  <input
+                    type="text"
+                    value={syncConfig.filePath}
+                    onChange={(e) => updateSyncField('filePath', e.target.value)}
+                    placeholder="trips/current.enc.json"
+                    className="w-full min-h-[42px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-xs font-mono outline-none"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-[#5B6472] dark:text-[#9CA3AF] mb-1">
+                  Fine-grained PAT（仅存本机）
+                </label>
+                <div className="relative flex items-center">
+                  <input
+                    type={showToken ? 'text' : 'password'}
+                    value={syncConfig.token}
+                    onChange={(e) => updateSyncField('token', e.target.value)}
+                    placeholder="github_pat_..."
+                    className="w-full min-h-[42px] pl-3 pr-11 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-xs font-mono outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowToken((v) => !v)}
+                    aria-label={showToken ? '隐藏 Token' : '显示 Token'}
+                    className="absolute right-0 min-w-[42px] min-h-[42px] flex items-center justify-center text-[#5B6472]"
+                  >
+                    {showToken ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+
+              <label className="flex items-center gap-2 min-h-[38px] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={syncConfig.encryptBeforePush}
+                  onChange={(e) => updateSyncField('encryptBeforePush', e.target.checked)}
+                  className="w-4 h-4 accent-[var(--accent)]"
+                />
+                <span className="text-xs font-medium text-[#14181F] dark:text-[#E5E7EB]">
+                  Push 前使用 AES-256-GCM 加密（双重隐私保护）
+                </span>
+              </label>
+
+              {syncStatusMsg && (
+                <p className="text-xs px-3 py-2 rounded-xl bg-black/[0.04] dark:bg-white/[0.06] text-[#14181F] dark:text-[#E5E7EB]">
+                  {syncStatusMsg}
+                </p>
+              )}
+
+              <div className="grid grid-cols-3 gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={syncBusy !== null}
+                  onClick={handleTestSync}
+                  className="min-h-[44px] rounded-xl bg-black/[0.05] dark:bg-white/[0.08] text-xs font-semibold disabled:opacity-50"
+                >
+                  {syncBusy === 'test' ? '测试中…' : '测试连接'}
+                </button>
+                <button
+                  type="button"
+                  disabled={syncBusy !== null}
+                  onClick={handlePushClick}
+                  className="min-h-[44px] rounded-xl bg-[var(--accent)] text-white text-xs font-semibold flex items-center justify-center gap-1 disabled:opacity-50"
+                >
+                  <CloudUpload className="w-3.5 h-3.5" />
+                  {syncBusy === 'push' ? '推送中…' : 'Push'}
+                </button>
+                <button
+                  type="button"
+                  disabled={syncBusy !== null}
+                  onClick={handlePullClick}
+                  className="min-h-[44px] rounded-xl bg-[#14181F] text-white dark:bg-[#F3F4F6] dark:text-[#14181F] text-xs font-semibold flex items-center justify-center gap-1 disabled:opacity-50"
+                >
+                  <CloudDownload className="w-3.5 h-3.5" />
+                  {syncBusy === 'pull' ? '拉取中…' : 'Pull'}
+                </button>
+              </div>
+            </div>
+          )}
+        </section>
+
+        {/* 4. Trip Journal Summary */}
+        <section aria-label="行程随手记汇总" className="surface-card rounded-2xl p-4 space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-bold text-[#14181F] dark:text-[#F3F4F6] flex items-center gap-1.5">
+              <NotebookPen className="w-4 h-4 text-[var(--accent)]" />
+              随手记汇总（{activeTrip.journal.length}）
+            </h2>
+            {activeTrip.journal.length > 0 && (
+              <button
+                type="button"
+                onClick={handleCopyAllJournal}
+                className="min-h-[34px] px-2.5 rounded-lg bg-[var(--accent-soft)] text-[var(--accent)] text-xs font-semibold flex items-center gap-1"
+              >
+                <Copy className="w-3.5 h-3.5" />
+                复制汇总
+              </button>
+            )}
+          </div>
+
+          {activeTrip.journal.length === 0 ? (
+            <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF]">
+              在「行程」页底部随时记录旅途心得，这里会自动汇总。
+            </p>
+          ) : (
+            <div className="space-y-2.5">
+              {activeTrip.journal.map((entry) => (
+                <div
+                  key={entry.id}
+                  className="p-3 rounded-xl bg-black/[0.025] dark:bg-white/[0.04] space-y-1"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="text-[11px] font-semibold tabular-nums text-[var(--accent)]">
+                        {entry.date}
+                        {entry.dayNumber ? ` · D${entry.dayNumber}` : ''}
+                      </span>
+                      {entry.title && (
+                        <span className="text-xs font-bold text-[#14181F] dark:text-[#F3F4F6] truncate">
+                          {entry.title}
+                        </span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteJournal(entry.id)}
+                      aria-label="删除随手记"
+                      className="min-w-[32px] min-h-[32px] flex items-center justify-center text-[#5B6472] hover:text-rose-600"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <p className="text-xs leading-relaxed text-[#5B6472] dark:text-[#D1D5DB] whitespace-pre-line">
+                    {entry.content}
+                  </p>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
+        {/* 5. Preferences (Theme & Map App) */}
+        <section aria-label="偏好设置" className="surface-card rounded-2xl p-4 space-y-4">
+          <h2 className="text-sm font-bold text-[#14181F] dark:text-[#F3F4F6]">偏好设置</h2>
+
+          {/* Theme Mode */}
+          <div className="space-y-1.5">
+            <p className="text-xs font-semibold text-[#5B6472] dark:text-[#9CA3AF]">外观主题</p>
+            <div className="grid grid-cols-3 gap-2">
+              {[
+                { key: 'system' as ThemeMode, label: '跟随系统', icon: Smartphone },
+                { key: 'light' as ThemeMode, label: '浅色', icon: Sun },
+                { key: 'dark' as ThemeMode, label: '深色', icon: Moon },
+              ].map(({ key, label, icon: Icon }) => {
+                const selected = preferences.theme === key;
+                return (
+                  <button
+                    key={key}
+                    id={`theme-btn-${key}`}
+                    type="button"
+                    onClick={() => updatePreferences({ theme: key })}
+                    className={`min-h-[44px] px-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 border transition-colors ${
+                      selected
+                        ? 'bg-[#14181F] text-white border-[#14181F] dark:bg-[#F3F4F6] dark:text-[#14181F] dark:border-[#F3F4F6]'
+                        : 'border-black/10 dark:border-white/15 text-[#5B6472] dark:text-[#D1D5DB]'
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5" />
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Default Map App */}
+          <div className="space-y-1.5">
+            <p className="text-xs font-semibold text-[#5B6472] dark:text-[#9CA3AF]">默认导航地图</p>
+            <div className="grid grid-cols-2 gap-2">
+              {[
+                { key: 'apple' as MapAppPreference, label: 'Apple 地图 (maps://)' },
+                { key: 'google' as MapAppPreference, label: 'Google Maps' },
+              ].map(({ key, label }) => {
+                const selected = preferences.mapApp === key;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => {
+                      updatePreferences({ mapApp: key });
+                      showToast(`已切换默认地图为 ${label}`);
+                    }}
+                    className={`min-h-[44px] px-3 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 border transition-colors ${
+                      selected
+                        ? 'bg-[var(--accent)] text-white border-[var(--accent)]'
+                        : 'border-black/10 dark:border-white/15 text-[#5B6472] dark:text-[#D1D5DB]'
+                    }`}
+                  >
+                    <Map className="w-3.5 h-3.5" />
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </section>
+
+        {/* 6. iPhone Add to Home Screen Guide */}
+        <section aria-label="iPhone 添加到主屏幕提示" className="surface-card rounded-2xl p-4 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-bold text-[#14181F] dark:text-[#F3F4F6] flex items-center gap-1.5">
+              <Smartphone className="w-4 h-4 text-[var(--accent)]" />
+              iPhone 添加到主屏幕（100% 离线）
+            </h2>
+            {standaloneMode && (
+              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 flex items-center gap-1">
+                <Check className="w-3 h-3" />
+                独立模式
+              </span>
+            )}
+          </div>
+          <ol className="text-xs text-[#5B6472] dark:text-[#D1D5DB] space-y-1.5 list-decimal pl-4 leading-relaxed">
+            <li>
+              在 iPhone 上用 <strong>Safari</strong> 打开本页面。
+            </li>
+            <li>
+              点击底部工具栏的 <strong>共享图标</strong>{' '}
+              <Share className="inline w-3.5 h-3.5 text-[var(--accent)] -mt-0.5" />。
+            </li>
+            <li>
+              向下滑动选择 <strong>「添加到主屏幕」</strong>，名称保留 <strong>Travel Plan</strong> 并点击添加。
+            </li>
+            <li>
+              从桌面图标启动后，所有页面、图标、行程与离线二维码均会在飞行模式下秒开。
+            </li>
+          </ol>
+        </section>
+      </div>
+
+      {/* Paste JSON Import Sheet */}
+      <BottomSheet
+        open={pasteOpen}
+        onClose={() => setPasteOpen(false)}
+        title="粘贴 JSON 导入行程"
+        subtitle="支持明文 .trip.json 或加密包 .enc.json"
+      >
+        <form onSubmit={handlePasteSubmit} className="space-y-3">
+          <textarea
+            id="paste-json-textarea"
+            rows={8}
+            required
+            value={pasteText}
+            onChange={(e) => setPasteText(e.target.value)}
+            placeholder='粘贴完整的 JSON 文本（{"id": "...", "schemaVersion": "1.0.0", ...} 或加密包）'
+            className="w-full p-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-xs font-mono outline-none focus:border-[var(--accent)]"
+          />
+          <button
+            id="paste-json-submit"
+            type="submit"
+            className="w-full min-h-[48px] rounded-2xl bg-[var(--accent)] text-white text-sm font-semibold"
+          >
+            解析并导入
+          </button>
+        </form>
+      </BottomSheet>
+
+      {/* Decrypt Passphrase Sheet */}
+      <BottomSheet
+        open={Boolean(pendingEnvelope)}
+        onClose={() => setPendingEnvelope(null)}
+        title="检测到加密行程包（AES-256-GCM）"
+        subtitle={pendingEnvelope?.hint ? `口令提示：${pendingEnvelope.hint}` : '请输入导出时设置的解密口令'}
+      >
+        <form onSubmit={handleDecryptSubmit} className="space-y-3.5">
+          <div>
+            <label className="block text-xs font-semibold text-[#5B6472] dark:text-[#9CA3AF] mb-1">
+              解密口令
+            </label>
+            <input
+              id="decrypt-passphrase-input"
+              type="password"
+              required
+              autoFocus
+              value={decryptPassphrase}
+              onChange={(e) => setDecryptPassphrase(e.target.value)}
+              placeholder="输入解密口令…"
+              className="w-full min-h-[46px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-sm outline-none focus:border-[var(--accent)]"
+            />
+          </div>
+          {decryptError && (
+            <p className="text-xs font-medium text-rose-600 dark:text-rose-400">{decryptError}</p>
+          )}
+          <button
+            id="decrypt-submit-btn"
+            type="submit"
+            disabled={decryptBusy}
+            className="w-full min-h-[48px] rounded-2xl bg-[var(--accent)] text-white text-sm font-semibold flex items-center justify-center gap-2 disabled:opacity-60"
+          >
+            <KeyRound className="w-4 h-4" />
+            {decryptBusy ? 'PBKDF2 解密中…' : '解密并导入'}
+          </button>
+        </form>
+      </BottomSheet>
+
+      {/* Encrypt Export Sheet */}
+      <BottomSheet
+        open={encryptExportOpen}
+        onClose={() => setEncryptExportOpen(false)}
+        title="口令加密导出（.enc.json）"
+        subtitle="使用浏览器原生 Web Crypto PBKDF2-SHA256 + AES-256-GCM 加密"
+      >
+        <form onSubmit={handleExportEncrypted} className="space-y-3.5">
+          <div>
+            <label className="block text-xs font-semibold text-[#5B6472] dark:text-[#9CA3AF] mb-1">
+              加密口令（至少 4 位）*
+            </label>
+            <input
+              id="encrypt-passphrase-input"
+              type="password"
+              required
+              minLength={4}
+              value={exportPassphrase}
+              onChange={(e) => setExportPassphrase(e.target.value)}
+              placeholder="请输入强口令"
+              className="w-full min-h-[46px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-sm outline-none focus:border-[var(--accent)]"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-[#5B6472] dark:text-[#9CA3AF] mb-1">
+              口令提示（可选，明文存于文件头）
+            </label>
+            <input
+              type="text"
+              value={exportHint}
+              onChange={(e) => setExportHint(e.target.value)}
+              placeholder="例如：我们的纪念日 + 城市名"
+              className="w-full min-h-[44px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-sm outline-none"
+            />
+          </div>
+          <button
+            id="encrypt-export-submit"
+            type="submit"
+            disabled={exportBusy}
+            className="w-full min-h-[48px] rounded-2xl bg-[var(--accent)] text-white text-sm font-semibold disabled:opacity-60"
+          >
+            {exportBusy ? '加密打包中…' : '生成并导出 .enc.json'}
+          </button>
+        </form>
+      </BottomSheet>
+
+      {/* GitHub Push Passphrase Sheet */}
+      <BottomSheet
+        open={pushPassOpen}
+        onClose={() => setPushPassOpen(false)}
+        title="加密后推送到私有仓库"
+        subtitle={`目标：${syncConfig.owner}/${syncConfig.repo}/${syncConfig.filePath}`}
+      >
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void executeGitHubPush(pushPassphrase);
+          }}
+          className="space-y-3.5"
+        >
+          <div>
+            <label className="block text-xs font-semibold text-[#5B6472] dark:text-[#9CA3AF] mb-1">
+              加密口令（至少 4 位）*
+            </label>
+            <input
+              type="password"
+              required
+              minLength={4}
+              value={pushPassphrase}
+              onChange={(e) => setPushPassphrase(e.target.value)}
+              placeholder="输入本次推送加密口令"
+              className="w-full min-h-[46px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-sm outline-none"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={syncBusy === 'push'}
+            className="w-full min-h-[48px] rounded-2xl bg-[var(--accent)] text-white text-sm font-semibold"
+          >
+            {syncBusy === 'push' ? '加密推送中…' : '确认加密并 Push'}
+          </button>
+        </form>
+      </BottomSheet>
+
+      {/* Conflict Resolution Sheet (Overwrite vs New Copy) */}
+      <BottomSheet
+        open={Boolean(pendingImportTrip)}
+        onClose={() => setPendingImportTrip(null)}
+        title="检测到同 ID 行程"
+        subtitle={pendingImportTrip ? `行程：${pendingImportTrip.title}` : ''}
+      >
+        <div className="space-y-3">
+          <p className="text-xs text-[#5B6472] dark:text-[#D1D5DB] leading-relaxed">
+            本机已存在相同 ID 的行程，请选择直接覆盖更新原行程，还是保留原行程并另存为新副本：
+          </p>
+          <div className="grid grid-cols-2 gap-2.5">
+            <button
+              id="import-conflict-overwrite"
+              type="button"
+              onClick={() => void handleResolveConflictImport('overwrite')}
+              className="min-h-[46px] rounded-xl bg-[var(--accent)] text-white text-xs font-semibold"
+            >
+              覆盖更新原行程
+            </button>
+            <button
+              id="import-conflict-new"
+              type="button"
+              onClick={() => void handleResolveConflictImport('create-new')}
+              className="min-h-[46px] rounded-xl bg-black/[0.06] dark:bg-white/[0.1] text-xs font-semibold"
+            >
+              另存为新副本
+            </button>
+          </div>
+        </div>
+      </BottomSheet>
+
+      {/* Confirm Delete Trip Sheet */}
+      <BottomSheet
+        open={Boolean(confirmDeleteTrip)}
+        onClose={() => setConfirmDeleteTrip(null)}
+        title="确认删除行程？"
+        subtitle={confirmDeleteTrip?.title}
+      >
+        <div className="space-y-3">
+          <p className="text-xs text-[#5B6472] dark:text-[#D1D5DB] leading-relaxed">
+            删除后将从本机 IndexedDB 移除此行程数据（若这是最后一个行程，系统会自动恢复内置京都示例行程）。建议先导出备份。
+          </p>
+          <div className="grid grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              onClick={() => setConfirmDeleteTrip(null)}
+              className="min-h-[46px] rounded-xl bg-black/[0.06] dark:bg-white/[0.1] text-xs font-semibold"
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (!confirmDeleteTrip) return;
+                const title = confirmDeleteTrip.title;
+                void deleteTripById(confirmDeleteTrip.id).then(() => {
+                  setConfirmDeleteTrip(null);
+                  showToast(`已删除「${title}」`);
+                });
+              }}
+              className="min-h-[46px] rounded-xl bg-rose-600 text-white text-xs font-semibold"
+            >
+              确认删除
+            </button>
+          </div>
+        </div>
+      </BottomSheet>
+    </div>
+  );
+};

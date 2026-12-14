@@ -1,0 +1,622 @@
+import React, { useMemo, useState } from 'react';
+import {
+  Check,
+  Copy,
+  Edit3,
+  EyeOff,
+  FolderPlus,
+  Plus,
+  RotateCcw,
+  Trash2,
+} from 'lucide-react';
+import { useApp } from '../../context/AppContext';
+import type { ChecklistItem } from '../../types/trip';
+import { generateId } from '../../lib/ios';
+import { BottomSheet } from '../ui/BottomSheet';
+
+export const ChecklistsTab: React.FC = () => {
+  const { activeTrip, updateActiveTrip, checklistMode, setChecklistMode, copyText, showToast } =
+    useApp();
+
+  const [onlyUnchecked, setOnlyUnchecked] = useState(false);
+
+  // Add / Edit item modal state
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [targetSectionId, setTargetSectionId] = useState<string>('');
+  const [editingItemId, setEditingItemId] = useState<string | null>(null);
+  const [itemText, setItemText] = useState('');
+  const [itemNote, setItemNote] = useState('');
+  const [itemTag, setItemTag] = useState('');
+  const [itemPriority, setItemPriority] = useState<'critical' | 'normal'>('normal');
+
+  // Add new section state
+  const [sectionSheetOpen, setSectionSheetOpen] = useState(false);
+  const [newSectionTitle, setNewSectionTitle] = useState('');
+  const [newSectionSubtitle, setNewSectionSubtitle] = useState('');
+
+  if (!activeTrip) return null;
+
+  const sections = activeTrip.checklists[checklistMode];
+
+  const { totalCount, checkedCount } = useMemo(() => {
+    let total = 0;
+    let checked = 0;
+    for (const sec of sections) {
+      for (const item of sec.items) {
+        total += 1;
+        if (item.checked) checked += 1;
+      }
+    }
+    return { totalCount: total, checkedCount: checked };
+  }, [sections]);
+
+  const progressPct = totalCount === 0 ? 0 : Math.round((checkedCount / totalCount) * 100);
+
+  const toggleItem = (sectionId: string, itemId: string) => {
+    updateActiveTrip((prev) => ({
+      ...prev,
+      checklists: {
+        ...prev.checklists,
+        [checklistMode]: prev.checklists[checklistMode].map((sec) =>
+          sec.id !== sectionId
+            ? sec
+            : {
+                ...sec,
+                items: sec.items.map((it) =>
+                  it.id === itemId ? { ...it, checked: !it.checked } : it
+                ),
+              }
+        ),
+      },
+    }));
+  };
+
+  const openAddItem = (sectionId?: string) => {
+    const resolvedSectionId = sectionId || sections[0]?.id || '';
+    setTargetSectionId(resolvedSectionId);
+    setEditingItemId(null);
+    setItemText('');
+    setItemNote('');
+    setItemTag('');
+    setItemPriority('normal');
+    setSheetOpen(true);
+  };
+
+  const openEditItem = (sectionId: string, item: ChecklistItem) => {
+    setTargetSectionId(sectionId);
+    setEditingItemId(item.id);
+    setItemText(item.text);
+    setItemNote(item.note ?? '');
+    setItemTag(item.tag ?? '');
+    setItemPriority(item.priority ?? 'normal');
+    setSheetOpen(true);
+  };
+
+  const handleSaveItem = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = itemText.trim();
+    if (!trimmed) return;
+
+    updateActiveTrip((prev) => {
+      const list = prev.checklists[checklistMode];
+      let nextList = list;
+
+      // Ensure at least one section exists
+      let secId = targetSectionId;
+      if (!secId || !list.some((s) => s.id === secId)) {
+        const defaultSec = {
+          id: generateId('sec'),
+          title: checklistMode === 'preTrip' ? '自定义行前待办' : '自定义行李分组',
+          items: [],
+        };
+        nextList = [...list, defaultSec];
+        secId = defaultSec.id;
+      }
+
+      nextList = nextList.map((sec) => {
+        if (sec.id !== secId) return sec;
+        if (editingItemId) {
+          return {
+            ...sec,
+            items: sec.items.map((it) =>
+              it.id === editingItemId
+                ? {
+                    ...it,
+                    text: trimmed,
+                    note: itemNote.trim() || undefined,
+                    tag: itemTag.trim() || undefined,
+                    priority: itemPriority,
+                  }
+                : it
+            ),
+          };
+        }
+        return {
+          ...sec,
+          items: [
+            ...sec.items,
+            {
+              id: generateId('chk'),
+              text: trimmed,
+              note: itemNote.trim() || undefined,
+              tag: itemTag.trim() || undefined,
+              priority: itemPriority,
+              checked: false,
+            },
+          ],
+        };
+      });
+
+      return {
+        ...prev,
+        checklists: {
+          ...prev.checklists,
+          [checklistMode]: nextList,
+        },
+      };
+    });
+
+    setSheetOpen(false);
+    showToast(editingItemId ? '已更新清单条目' : '已新增清单条目', 'success');
+  };
+
+  const handleDeleteItem = (sectionId: string, itemId: string) => {
+    updateActiveTrip((prev) => ({
+      ...prev,
+      checklists: {
+        ...prev.checklists,
+        [checklistMode]: prev.checklists[checklistMode].map((sec) =>
+          sec.id !== sectionId
+            ? sec
+            : { ...sec, items: sec.items.filter((it) => it.id !== itemId) }
+        ),
+      },
+    }));
+    showToast('已删除条目');
+  };
+
+  const handleCreateSection = (e: React.FormEvent) => {
+    e.preventDefault();
+    const title = newSectionTitle.trim();
+    if (!title) return;
+    updateActiveTrip((prev) => ({
+      ...prev,
+      checklists: {
+        ...prev.checklists,
+        [checklistMode]: [
+          ...prev.checklists[checklistMode],
+          {
+            id: generateId('sec'),
+            title,
+            subtitle: newSectionSubtitle.trim() || undefined,
+            items: [],
+          },
+        ],
+      },
+    }));
+    setNewSectionTitle('');
+    setNewSectionSubtitle('');
+    setSectionSheetOpen(false);
+    showToast('已新建分组', 'success');
+  };
+
+  const handleCopyPackingTemplate = async () => {
+    const lines: string[] = [`# ${activeTrip.title} · 行李清单模板`, ''];
+    for (const sec of activeTrip.checklists.packing) {
+      lines.push(`## ${sec.title}`);
+      for (const item of sec.items) {
+        const prefix = item.priority === 'critical' ? '[重要] ' : '';
+        const note = item.note ? `（${item.note}）` : '';
+        lines.push(`- [ ] ${prefix}${item.text}${note}`);
+      }
+      lines.push('');
+    }
+    await copyText(lines.join('\n'), '行李清单模板');
+  };
+
+  const handleResetChecks = () => {
+    updateActiveTrip((prev) => ({
+      ...prev,
+      checklists: {
+        ...prev.checklists,
+        [checklistMode]: prev.checklists[checklistMode].map((sec) => ({
+          ...sec,
+          items: sec.items.map((it) => ({ ...it, checked: false })),
+        })),
+      },
+    }));
+    showToast('已清空本页勾选状态');
+  };
+
+  return (
+    <div className="w-full">
+      {/* Sticky Header + Segmented Control */}
+      <header className="sticky top-0 z-30 frosted-bar border-b border-black/[0.06] dark:border-white/[0.07] safe-top">
+        <div className="px-4 pb-3 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h1 className="text-[20px] font-bold tracking-tight text-[#14181F] dark:text-[#F3F4F6]">
+                行前与行李清单
+              </h1>
+              <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF] truncate">{activeTrip.title}</p>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setSectionSheetOpen(true)}
+                aria-label="新建分组"
+                className="min-w-[44px] min-h-[44px] rounded-xl bg-black/[0.04] dark:bg-white/[0.08] flex items-center justify-center text-[#14181F] dark:text-[#F3F4F6]"
+              >
+                <FolderPlus className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => openAddItem()}
+                className="min-h-[44px] px-3.5 rounded-xl bg-[var(--accent)] text-white text-xs font-semibold flex items-center gap-1"
+              >
+                <Plus className="w-4 h-4" />
+                新增
+              </button>
+            </div>
+          </div>
+
+          {/* iOS Segmented Control */}
+          <div className="grid grid-cols-2 p-1 rounded-2xl bg-black/[0.05] dark:bg-white/[0.07]">
+            <button
+              type="button"
+              onClick={() => setChecklistMode('preTrip')}
+              className={`min-h-[38px] rounded-xl text-xs font-semibold transition-all ${
+                checklistMode === 'preTrip'
+                  ? 'bg-white dark:bg-[#1E2430] text-[#14181F] dark:text-[#F3F4F6] shadow-sm'
+                  : 'text-[#5B6472] dark:text-[#9CA3AF]'
+              }`}
+            >
+              行前待办
+            </button>
+            <button
+              type="button"
+              onClick={() => setChecklistMode('packing')}
+              className={`min-h-[38px] rounded-xl text-xs font-semibold transition-all ${
+                checklistMode === 'packing'
+                  ? 'bg-white dark:bg-[#1E2430] text-[#14181F] dark:text-[#F3F4F6] shadow-sm'
+                  : 'text-[#5B6472] dark:text-[#9CA3AF]'
+              }`}
+            >
+              总行李清单
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <div className="px-4 pt-4 space-y-4">
+        {/* Progress & Filter Card */}
+        <section className="surface-card rounded-2xl p-4 space-y-3">
+          <div className="flex items-center justify-between">
+            <div>
+              <p className="text-xs font-medium text-[#5B6472] dark:text-[#9CA3AF]">
+                {checklistMode === 'preTrip' ? '行前待办完成度' : '行李打包进度'}
+              </p>
+              <p className="text-lg font-bold tabular-nums text-[#14181F] dark:text-[#F3F4F6]">
+                {checkedCount} / {totalCount}
+                <span className="text-xs font-semibold text-[var(--accent)] ml-2">{progressPct}%</span>
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setOnlyUnchecked((v) => !v)}
+              aria-pressed={onlyUnchecked}
+              className={`min-h-[40px] px-3 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition-colors ${
+                onlyUnchecked
+                  ? 'bg-[var(--accent)] text-white border-[var(--accent)]'
+                  : 'bg-transparent border-black/10 dark:border-white/15 text-[#14181F] dark:text-[#E5E7EB]'
+              }`}
+            >
+              <EyeOff className="w-3.5 h-3.5" />
+              只看未完成
+            </button>
+          </div>
+
+          <div className="w-full h-2 rounded-full bg-black/[0.06] dark:bg-white/[0.08] overflow-hidden">
+            <div
+              className="h-full rounded-full bg-[var(--accent)] transition-all duration-300"
+              style={{ width: `${progressPct}%` }}
+            />
+          </div>
+
+          <div className="flex flex-wrap gap-2 pt-0.5">
+            {checklistMode === 'packing' && (
+              <button
+                type="button"
+                onClick={handleCopyPackingTemplate}
+                className="min-h-[38px] px-3 rounded-xl bg-[var(--accent-soft)] text-[var(--accent)] text-xs font-semibold flex items-center gap-1.5"
+              >
+                <Copy className="w-3.5 h-3.5" />
+                复制行李清单作为模板
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleResetChecks}
+              className="min-h-[38px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] text-xs font-medium text-[#5B6472] dark:text-[#D1D5DB] flex items-center gap-1.5"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              全部重置未勾
+            </button>
+          </div>
+        </section>
+
+        {/* Checklist Sections */}
+        {sections.length === 0 ? (
+          <div className="surface-card rounded-2xl p-8 text-center space-y-2">
+            <p className="text-sm font-medium text-[#14181F] dark:text-[#F3F4F6]">当前清单为空</p>
+            <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF]">点击右上角「新增」添加你的第一条事项</p>
+          </div>
+        ) : (
+          sections.map((section) => {
+            const visibleItems = onlyUnchecked
+              ? section.items.filter((i) => !i.checked)
+              : section.items;
+            const secDone = section.items.filter((i) => i.checked).length;
+
+            return (
+              <section key={section.id} className="surface-card rounded-2xl overflow-hidden">
+                <div className="px-4 py-3 border-b border-black/[0.05] dark:border-white/[0.07] flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <h2 className="text-sm font-bold text-[#14181F] dark:text-[#F3F4F6] truncate">
+                      {section.title}
+                    </h2>
+                    {section.subtitle && (
+                      <p className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF] mt-0.5">
+                        {section.subtitle}
+                      </p>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="text-xs text-[#5B6472] dark:text-[#9CA3AF] tabular-nums">
+                      {secDone}/{section.items.length}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => openAddItem(section.id)}
+                      aria-label={`在 ${section.title} 中新增条目`}
+                      className="min-w-[36px] min-h-[36px] rounded-lg bg-black/[0.04] dark:bg-white/[0.08] flex items-center justify-center text-[var(--accent)]"
+                    >
+                      <Plus className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+
+                {visibleItems.length === 0 ? (
+                  <p className="px-4 py-4 text-xs text-[#5B6472] dark:text-[#9CA3AF]">
+                    {onlyUnchecked && section.items.length > 0 ? '本组已全部完成 🎉' : '暂无条目'}
+                  </p>
+                ) : (
+                  <div className="divide-y divide-black/[0.05] dark:divide-white/[0.06]">
+                    {visibleItems.map((item) => (
+                      <div key={item.id} className="px-3 py-2 flex items-start gap-2">
+                        <button
+                          type="button"
+                          onClick={() => toggleItem(section.id, item.id)}
+                          aria-label={item.checked ? `取消勾选 ${item.text}` : `勾选 ${item.text}`}
+                          className="min-w-[44px] min-h-[44px] -ml-1 flex items-center justify-center shrink-0"
+                        >
+                          <span
+                            className={`w-5 h-5 rounded-md border flex items-center justify-center transition-colors ${
+                              item.checked
+                                ? 'bg-[var(--accent)] border-[var(--accent)] text-white'
+                                : 'border-black/20 dark:border-white/25'
+                            }`}
+                          >
+                            {item.checked && <Check className="w-3.5 h-3.5 stroke-[3]" />}
+                          </span>
+                        </button>
+
+                        <div
+                          className="min-w-0 flex-1 py-2 cursor-pointer"
+                          onClick={() => toggleItem(section.id, item.id)}
+                        >
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            {item.priority === 'critical' && (
+                              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-600 dark:text-rose-300">
+                                重要
+                              </span>
+                            )}
+                            {item.tag && (
+                              <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-black/[0.05] dark:bg-white/[0.08] text-[#5B6472] dark:text-[#D1D5DB]">
+                                {item.tag}
+                              </span>
+                            )}
+                          </div>
+                          <p
+                            className={`text-[14px] leading-snug mt-0.5 ${
+                              item.checked
+                                ? 'line-through text-[#5B6472] dark:text-[#9CA3AF]'
+                                : 'text-[#14181F] dark:text-[#F3F4F6]'
+                            }`}
+                          >
+                            {item.text}
+                          </p>
+                          {item.note && (
+                            <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF] mt-0.5 leading-relaxed">
+                              {item.note}
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="flex items-center shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => openEditItem(section.id, item)}
+                            aria-label={`编辑 ${item.text}`}
+                            className="min-w-[40px] min-h-[44px] flex items-center justify-center text-[#5B6472] dark:text-[#9CA3AF]"
+                          >
+                            <Edit3 className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteItem(section.id, item.id)}
+                            aria-label={`删除 ${item.text}`}
+                            className="min-w-[40px] min-h-[44px] flex items-center justify-center text-[#5B6472] hover:text-rose-600 dark:text-[#9CA3AF]"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+            );
+          })
+        )}
+      </div>
+
+      {/* Add/Edit Item Sheet */}
+      <BottomSheet
+        open={sheetOpen}
+        onClose={() => setSheetOpen(false)}
+        title={editingItemId ? '编辑清单条目' : '新增清单条目'}
+      >
+        <form onSubmit={handleSaveItem} className="space-y-3.5">
+          {sections.length > 0 && !editingItemId && (
+            <div>
+              <label className="block text-xs font-semibold text-[#5B6472] dark:text-[#9CA3AF] mb-1">
+                所属分组
+              </label>
+              <select
+                value={targetSectionId}
+                onChange={(e) => setTargetSectionId(e.target.value)}
+                className="w-full min-h-[44px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-sm outline-none"
+              >
+                {sections.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.title}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          <div>
+            <label className="block text-xs font-semibold text-[#5B6472] dark:text-[#9CA3AF] mb-1">
+              事项内容 *
+            </label>
+            <input
+              type="text"
+              required
+              value={itemText}
+              onChange={(e) => setItemText(e.target.value)}
+              placeholder="例如：打印酒店确认单、带转换插头"
+              className="w-full min-h-[44px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-sm outline-none focus:border-[var(--accent)]"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-[#5B6472] dark:text-[#9CA3AF] mb-1">
+              备注（可选）
+            </label>
+            <input
+              type="text"
+              value={itemNote}
+              onChange={(e) => setItemNote(e.target.value)}
+              placeholder="补充说明、数量或注意事项"
+              className="w-full min-h-[44px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-sm outline-none focus:border-[var(--accent)]"
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-[#5B6472] dark:text-[#9CA3AF] mb-1">
+                标签（可选）
+              </label>
+              <input
+                type="text"
+                value={itemTag}
+                onChange={(e) => setItemTag(e.target.value)}
+                placeholder="如：证件 / 数码"
+                className="w-full min-h-[44px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-sm outline-none focus:border-[var(--accent)]"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-[#5B6472] dark:text-[#9CA3AF] mb-1">
+                优先级
+              </label>
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setItemPriority('normal')}
+                  className={`min-h-[44px] rounded-xl text-xs font-semibold border ${
+                    itemPriority === 'normal'
+                      ? 'bg-[#14181F] text-white border-[#14181F] dark:bg-white dark:text-[#14181F]'
+                      : 'border-black/10 dark:border-white/15 text-[#5B6472]'
+                  }`}
+                >
+                  普通
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setItemPriority('critical')}
+                  className={`min-h-[44px] rounded-xl text-xs font-semibold border ${
+                    itemPriority === 'critical'
+                      ? 'bg-rose-600 text-white border-rose-600'
+                      : 'border-black/10 dark:border-white/15 text-[#5B6472]'
+                  }`}
+                >
+                  重要
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <button
+            type="submit"
+            className="w-full min-h-[48px] rounded-2xl bg-[var(--accent)] text-white text-sm font-semibold mt-2"
+          >
+            {editingItemId ? '保存修改' : '确认添加'}
+          </button>
+        </form>
+      </BottomSheet>
+
+      {/* New Section Sheet */}
+      <BottomSheet
+        open={sectionSheetOpen}
+        onClose={() => setSectionSheetOpen(false)}
+        title="新建清单分组"
+      >
+        <form onSubmit={handleCreateSection} className="space-y-3.5">
+          <div>
+            <label className="block text-xs font-semibold text-[#5B6472] dark:text-[#9CA3AF] mb-1">
+              分组名称 *
+            </label>
+            <input
+              type="text"
+              required
+              value={newSectionTitle}
+              onChange={(e) => setNewSectionTitle(e.target.value)}
+              placeholder="例如：相机与摄影器材"
+              className="w-full min-h-[44px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-sm outline-none focus:border-[var(--accent)]"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-[#5B6472] dark:text-[#9CA3AF] mb-1">
+              分组说明（可选）
+            </label>
+            <input
+              type="text"
+              value={newSectionSubtitle}
+              onChange={(e) => setNewSectionSubtitle(e.target.value)}
+              placeholder="例如：登机箱随身携带"
+              className="w-full min-h-[44px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-sm outline-none focus:border-[var(--accent)]"
+            />
+          </div>
+          <button
+            type="submit"
+            className="w-full min-h-[48px] rounded-2xl bg-[var(--accent)] text-white text-sm font-semibold"
+          >
+            创建分组
+          </button>
+        </form>
+      </BottomSheet>
+    </div>
+  );
+};

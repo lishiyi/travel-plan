@@ -1,0 +1,306 @@
+export type TripStatus = 'upcoming' | 'active' | 'archived';
+export type DayPace = 'early' | 'relaxed' | 'transit';
+export type AlertLevel = 'info' | 'warning' | 'critical';
+export type ActivityCategory =
+  | 'transport'
+  | 'sightseeing'
+  | 'activity'
+  | 'hotel'
+  | 'meal'
+  | 'shopping'
+  | 'free'
+  | 'tip';
+export type BookingStatus = 'confirmed' | 'pending' | 'planned' | 'optional' | 'info';
+export type DailyCarryGroup = 'verify' | 'wear' | 'bag' | 'optional';
+export type MealType = 'breakfast' | 'lunch' | 'dinner' | 'snack';
+export type MealStatus = 'confirmed' | 'pending' | 'recommended' | 'alternative';
+export type ExpenseCategory =
+  | 'flight'
+  | 'hotel'
+  | 'transport'
+  | 'food'
+  | 'activity'
+  | 'shopping'
+  | 'tips'
+  | 'gear'
+  | 'other';
+export type PaymentMethod = 'card' | 'cash' | 'prepaid' | 'points';
+export type ExpenseStatus = 'prepaid' | 'spent' | 'planned';
+
+export interface Trip {
+  id: string;
+  schemaVersion: '1.0.0';
+  title: string;
+  subtitle?: string;
+  destination: string;
+  accentColor?: string;
+  startDate: string; // YYYY-MM-DD
+  endDate: string;   // YYYY-MM-DD
+  timezone: string;
+  homeTimezone?: string;
+  status: TripStatus;
+  isDemo?: boolean;
+  createdAt: string;
+  updatedAt: string;
+  overview?: {
+    strategy?: string;
+    pacingNote?: string;
+    highlights?: string[];
+    travelersCount?: number;
+  };
+  currency: {
+    baseCurrency: string;
+    localCurrency: string;
+    secondaryCurrency?: string;
+    ratesFromBase: Record<string, number>; // e.g., base=USD: { USD: 1, MXN: 20, CNY: 7.25 }
+    budgetTotal?: number;
+    budgetByCategory?: Partial<Record<ExpenseCategory, number>>;
+  };
+  days: Array<{
+    dayNumber: number;
+    date: string;
+    weekday: string;
+    title: string;
+    subtitle?: string;
+    pace: DayPace;
+    departTimeLabel?: string;
+    alerts?: Array<{ id: string; level: AlertLevel; title: string; body: string }>;
+    activities: Array<{
+      id: string;
+      time: string;
+      endTime?: string;
+      title: string;
+      location?: string;
+      mapQuery?: string;
+      category: ActivityCategory;
+      bookingStatus?: BookingStatus;
+      confirmationCode?: string;
+      costNote?: string;
+      summary: string;
+      details?: string[];
+      links?: Array<{ label: string; url: string }>;
+      completed?: boolean;
+    }>;
+    dailyCarry: Array<{
+      id: string;
+      group: DailyCarryGroup;
+      text: string;
+      note?: string;
+      checked: boolean;
+    }>;
+    meals: Array<{
+      id: string;
+      type: MealType;
+      title: string;
+      status: MealStatus;
+      time?: string;
+      partySize?: number;
+      confirmationCode?: string;
+      bookedUnder?: string;
+      address?: string;
+      mapQuery?: string;
+      phone?: string;
+      dressCode?: string;
+      priceRange?: string;
+      notes?: string;
+      options?: Array<{
+        name: string;
+        description: string;
+        mapQuery?: string;
+        priceRange?: string;
+      }>;
+    }>;
+    hotelId?: string;
+    dayNotes?: string;
+  }>;
+  checklists: {
+    preTrip: Array<{
+      id: string;
+      title: string;
+      subtitle?: string;
+      items: Array<{
+        id: string;
+        text: string;
+        note?: string;
+        tag?: string;
+        priority?: 'critical' | 'normal';
+        checked: boolean;
+      }>;
+    }>;
+    packing: Array<{
+      id: string;
+      title: string;
+      subtitle?: string;
+      items: Array<{
+        id: string;
+        text: string;
+        note?: string;
+        tag?: string;
+        priority?: 'critical' | 'normal';
+        checked: boolean;
+      }>;
+    }>;
+  };
+  vault: {
+    flights: Array<{
+      id: string;
+      direction: 'outbound' | 'inbound' | 'connecting';
+      date: string;
+      airline?: string;
+      flightNumber: string;
+      confirmationCode: string;
+      fromAirport: string;
+      toAirport: string;
+      departTime: string;
+      arriveTime: string;
+      terminal?: string;
+      timeDiffNote?: string;
+      notes?: string[];
+    }>;
+    hotels: Array<{
+      id: string;
+      name: string;
+      brandProgram?: string;
+      checkIn: string;
+      checkOut: string;
+      nights: number;
+      address: string;
+      mapQuery?: string;
+      confirmationCode?: string;
+      roomType?: string;
+      loyaltyNumber?: string;
+      status: 'confirmed' | 'pending';
+      perks?: string[];
+      warnings?: string[];
+      copyTemplates?: Array<{ label: string; text: string }>;
+      contactEmail?: string;
+      contactPhone?: string;
+    }>;
+    bookings: Array<{
+      id: string;
+      type: 'transfer' | 'tour' | 'ticket' | 'car' | 'other';
+      title: string;
+      date: string;
+      time?: string;
+      status: BookingStatus;
+      confirmationCode?: string;
+      paidAmount?: string;
+      pickupPoint?: string;
+      instructions?: string[];
+      requiredItems?: string[];
+      contacts?: Array<{
+        label: string;
+        phone?: string;
+        whatsapp?: string;
+        email?: string;
+        url?: string;
+      }>;
+    }>;
+    documents: Array<{
+      id: string;
+      title: string;
+      category: 'qr' | 'boarding' | 'voucher' | 'insurance' | 'other';
+      note?: string;
+      mimeType?: string;
+      blobKey?: string;
+      createdAt?: string;
+    }>;
+  };
+  guide: {
+    tips: Array<{
+      id: string;
+      title: string;
+      priority?: 'critical' | 'normal';
+      points: string[];
+    }>;
+    phraseCards: Array<{
+      id: string;
+      label: string;
+      localText: string;
+      phonetic?: string;
+      translation: string;
+      context?: string;
+      urgent?: boolean;
+    }>;
+    emergency: {
+      insurance?: {
+        provider: string;
+        policyInfo?: string;
+        coveragePeriod?: string;
+        coverageSummary?: string;
+        hotline?: string;
+      };
+      contacts: Array<{ label: string; number: string; note?: string }>;
+    };
+  };
+  expenses: Array<{
+    id: string;
+    date: string;
+    dayNumber?: number;
+    title: string;
+    category: ExpenseCategory;
+    amount: number;
+    currency: string;
+    amountInBase: number;
+    paidBy?: string;
+    paymentMethod?: PaymentMethod;
+    status: ExpenseStatus;
+    note?: string;
+    createdAt?: string;
+  }>;
+  journal: Array<{
+    id: string;
+    date: string;
+    dayNumber?: number;
+    title?: string;
+    content: string;
+    rating?: number;
+    tags?: string[];
+    createdAt: string;
+  }>;
+}
+
+export type TripDay = Trip['days'][number];
+export type TripActivity = TripDay['activities'][number];
+export type DailyCarryItem = TripDay['dailyCarry'][number];
+export type TripMeal = TripDay['meals'][number];
+export type ChecklistSection = Trip['checklists']['preTrip'][number];
+export type ChecklistItem = ChecklistSection['items'][number];
+export type VaultFlight = Trip['vault']['flights'][number];
+export type VaultHotel = Trip['vault']['hotels'][number];
+export type VaultBooking = Trip['vault']['bookings'][number];
+export type VaultDocument = Trip['vault']['documents'][number];
+export type GuideTip = Trip['guide']['tips'][number];
+export type PhraseCard = Trip['guide']['phraseCards'][number];
+export type TripExpense = Trip['expenses'][number];
+export type JournalEntry = Trip['journal'][number];
+
+export interface EncryptedTripEnvelope {
+  format: 'travel-plan-encrypted';
+  version: 1;
+  kdf: 'PBKDF2-SHA256';
+  iterations: number;
+  cipher: 'AES-256-GCM';
+  salt: string; // base64
+  iv: string;   // base64
+  ciphertext: string; // base64
+  hint?: string;
+  exportedAt: string;
+}
+
+export type ThemeMode = 'system' | 'light' | 'dark';
+export type MapAppPreference = 'apple' | 'google';
+
+export interface AppPreferences {
+  theme: ThemeMode;
+  mapApp: MapAppPreference;
+}
+
+export interface GitHubSyncConfig {
+  owner: string;
+  repo: string;
+  branch: string;
+  filePath: string;
+  token: string;
+  encryptBeforePush: boolean;
+}
