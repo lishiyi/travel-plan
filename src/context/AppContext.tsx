@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { AppPreferences, Trip } from '../types/trip';
 import { createDemoTrip } from '../data/demoTrip';
+import { deriveAccentPalette } from '../lib/color';
 import { deleteTrip, getAllTrips, saveTrip } from '../lib/db';
 import {
   checkForDeltaUpdate,
@@ -20,10 +21,21 @@ export type TabKey = 'itinerary' | 'checklists' | 'vault' | 'tools' | 'trips';
 export type ChecklistTabMode = 'preTrip' | 'packing';
 export type VaultFilterMode = 'all' | 'flights' | 'hotels' | 'bookings' | 'documents';
 
+export interface ToastAction {
+  label: string;
+  onClick: () => void;
+}
+
+export interface ToastOptions {
+  action?: ToastAction;
+  durationMs?: number;
+}
+
 export interface ToastState {
   id: number;
   message: string;
   tone: 'default' | 'success' | 'error';
+  action?: ToastAction;
 }
 
 export type UpdateCheckOutcome = 'updated' | 'pending' | 'up-to-date' | 'offline';
@@ -51,8 +63,13 @@ interface AppContextValue {
   toggleArchiveTrip: (tripId: string) => Promise<void>;
   resetDemoTrip: () => Promise<void>;
   toast: ToastState | null;
-  showToast: (message: string, tone?: 'default' | 'success' | 'error') => void;
-  copyText: (text: string, label?: string) => Promise<void>;
+  showToast: (
+    message: string,
+    tone?: 'default' | 'success' | 'error',
+    options?: ToastOptions
+  ) => void;
+  dismissToast: () => void;
+  copyText: (text: string, label?: string) => Promise<boolean>;
   pendingUpdate: VersionManifest | null;
   applyPendingUpdate: () => Promise<void>;
   checkingUpdate: boolean;
@@ -60,15 +77,6 @@ interface AppContextValue {
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
-
-function hexToSoftRgba(hex: string, alpha = 0.12): string {
-  const clean = hex.replace('#', '');
-  if (!/^[0-9a-fA-F]{6}$/.test(clean)) return `rgba(200, 75, 49, ${alpha})`;
-  const r = parseInt(clean.slice(0, 2), 16);
-  const g = parseInt(clean.slice(2, 4), 16);
-  const b = parseInt(clean.slice(4, 6), 16);
-  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
-}
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [trips, setTrips] = useState<Trip[]>([]);
@@ -90,6 +98,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [vaultFilter, setVaultFilter] = useState<VaultFilterMode>('all');
   const [focusedHotelId, setFocusedHotelId] = useState<string | null>(null);
   const [preferences, setPreferences] = useState<AppPreferences>(() => loadPreferences());
+  const [resolvedDark, setResolvedDark] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const pref = loadPreferences().theme;
+    return pref === 'dark' || (pref === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  });
   const [toast, setToast] = useState<ToastState | null>(null);
   const [pendingUpdate, setPendingUpdate] = useState<VersionManifest | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
@@ -102,13 +115,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     activeTabRef.current = activeTab;
   }, [activeTab]);
 
-  const showToast = useCallback((message: string, tone: 'default' | 'success' | 'error' = 'default') => {
-    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-    setToast({ id: Date.now(), message, tone });
-    toastTimerRef.current = window.setTimeout(() => {
-      setToast(null);
-    }, 2400);
+  const dismissToast = useCallback(() => {
+    if (toastTimerRef.current) {
+      window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+    setToast(null);
   }, []);
+
+  const showToast = useCallback(
+    (
+      message: string,
+      tone: 'default' | 'success' | 'error' = 'default',
+      options?: ToastOptions
+    ) => {
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+      const durationMs = options?.durationMs ?? (options?.action ? 4500 : 2400);
+      setToast({ id: Date.now(), message, tone, action: options?.action });
+      toastTimerRef.current = window.setTimeout(() => {
+        setToast(null);
+        toastTimerRef.current = null;
+      }, durationMs);
+    },
+    []
+  );
 
   // Show confirmation toast right after an automatic or manual PWA update reload
   useEffect(() => {
@@ -124,13 +154,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [showToast]);
 
   const copyText = useCallback(
-    async (text: string, label?: string) => {
+    async (text: string, label?: string): Promise<boolean> => {
       const ok = await copyToClipboard(text);
       if (ok) {
         showToast(label ? `已复制${label}` : '已复制', 'success');
       } else {
         showToast('复制失败，请手动长按选择', 'error');
       }
+      return ok;
     },
     [showToast]
   );
@@ -176,6 +207,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const apply = () => {
       const isDark =
         preferences.theme === 'dark' || (preferences.theme === 'system' && media.matches);
+      setResolvedDark(isDark);
       document.documentElement.classList.toggle('dark', isDark);
       const metaTheme = document.querySelector('meta[name="theme-color"]:not([media])') as HTMLMetaElement | null;
       if (metaTheme) {
@@ -308,12 +340,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [trips, activeTripId]
   );
 
-  // Sync dynamic accent color CSS variables
+  // Sync dynamic WCAG-compliant accent color CSS variables
   useEffect(() => {
-    const accent = activeTrip?.accentColor || '#C84B31';
-    document.documentElement.style.setProperty('--accent', accent);
-    document.documentElement.style.setProperty('--accent-soft', hexToSoftRgba(accent, 0.13));
-  }, [activeTrip?.accentColor]);
+    const palette = deriveAccentPalette(activeTrip?.accentColor, resolvedDark);
+    const rootStyle = document.documentElement.style;
+    rootStyle.setProperty('--accent', palette.accent);
+    rootStyle.setProperty('--accent-btn', palette.accentBtn);
+    rootStyle.setProperty('--accent-text', palette.accentText);
+    rootStyle.setProperty('--accent-soft', palette.accentSoft);
+  }, [activeTrip?.accentColor, resolvedDark]);
 
   const updatePreferences = useCallback((patch: Partial<AppPreferences>) => {
     setPreferences((prev) => {
@@ -445,6 +480,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     resetDemoTrip,
     toast,
     showToast,
+    dismissToast,
     copyText,
     pendingUpdate,
     applyPendingUpdate,

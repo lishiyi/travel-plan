@@ -1,8 +1,9 @@
-import React, { Suspense, lazy, useEffect, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { CalendarDays, CheckSquare, Ticket, Wallet, FolderKanban, RefreshCw } from 'lucide-react';
 import { AppProvider, useApp, type TabKey } from './context/AppContext';
 import { Toast } from './components/ui/Toast';
 import { ItineraryTab } from './components/tabs/ItineraryTab';
+import { computeTripPhase } from './lib/ios';
 
 const ChecklistsTab = lazy(() =>
   import('./components/tabs/ChecklistsTab').then((m) => ({ default: m.ChecklistsTab }))
@@ -33,14 +34,45 @@ const TabFallback: React.FC = () => (
 );
 
 const AppShell: React.FC = () => {
-  const { activeTab, setActiveTab, activeTrip, loading, pendingUpdate, applyPendingUpdate } = useApp();
+  const {
+    activeTab,
+    setActiveTab,
+    activeTrip,
+    focusedHotelId,
+    loading,
+    pendingUpdate,
+    applyPendingUpdate,
+  } = useApp();
   const [shieldSettled, setShieldSettled] = useState(false);
+  const prevTabRef = useRef<TabKey>(activeTab);
 
   // Trigger a 1-frame top: 5px -> 0px settle so iOS 26/27 WebKit registers the solid top edge on launch
   useEffect(() => {
     const id = requestAnimationFrame(() => setShieldSettled(true));
     return () => cancelAnimationFrame(id);
   }, []);
+
+  // Reset scroll position to top when switching tabs, preserving jumpToHotelInVault scroll targeting
+  useEffect(() => {
+    if (prevTabRef.current === activeTab) return;
+    prevTabRef.current = activeTab;
+    if (activeTab === 'vault' && focusedHotelId) return;
+    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+  }, [activeTab, focusedHotelId]);
+
+  const criticalPreTripRemaining = useMemo(() => {
+    if (!activeTrip) return 0;
+    if (computeTripPhase(activeTrip).kind !== 'before') return 0;
+    let count = 0;
+    for (const section of activeTrip.checklists.preTrip) {
+      for (const item of section.items) {
+        if (item.priority === 'critical' && !item.checked) {
+          count += 1;
+        }
+      }
+    }
+    return count;
+  }, [activeTrip]);
 
   if (loading || !activeTrip) {
     return (
@@ -68,7 +100,7 @@ const AppShell: React.FC = () => {
             <button
               type="button"
               onClick={applyPendingUpdate}
-              className="shrink-0 min-h-[34px] px-3 rounded-xl font-semibold bg-[var(--accent)] text-white flex items-center gap-1"
+              className="shrink-0 min-h-[34px] px-3 rounded-xl font-semibold bg-[var(--accent-btn)] text-white flex items-center gap-1"
             >
               <RefreshCw className="w-3.5 h-3.5" />
               立即刷新
@@ -96,6 +128,8 @@ const AppShell: React.FC = () => {
         <div className="max-w-lg mx-auto grid grid-cols-5 px-1 pt-1">
           {TABS.map(({ key, label, icon: Icon }) => {
             const selected = activeTab === key;
+            const badgeCount = key === 'checklists' ? criticalPreTripRemaining : 0;
+            const badgeText = badgeCount > 9 ? '9+' : String(badgeCount);
             return (
               <button
                 key={key}
@@ -105,11 +139,21 @@ const AppShell: React.FC = () => {
                 aria-current={selected ? 'page' : undefined}
                 className={`min-h-[50px] flex flex-col items-center justify-center gap-0.5 rounded-xl transition-colors ${
                   selected
-                    ? 'text-[var(--accent)] font-semibold'
+                    ? 'text-[var(--accent-text)] font-semibold'
                     : 'text-[#5B6472] dark:text-[#9CA3AF] font-medium'
                 }`}
               >
-                <Icon className={`w-[22px] h-[22px] transition-transform ${selected ? 'scale-105' : ''}`} />
+                <span className="relative inline-flex items-center justify-center">
+                  <Icon className={`w-[22px] h-[22px] transition-transform ${selected ? 'scale-105' : ''}`} />
+                  {badgeCount > 0 && (
+                    <span
+                      aria-label={`${badgeCount} 项重要行前待办未完成`}
+                      className="absolute -top-1.5 -right-2.5 min-w-[16px] h-[16px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold leading-none flex items-center justify-center tabular-nums ring-2 ring-[var(--surface-canvas)]"
+                    >
+                      {badgeText}
+                    </span>
+                  )}
+                </span>
                 <span className="text-[11px] leading-tight tracking-tight">{label}</span>
               </button>
             );

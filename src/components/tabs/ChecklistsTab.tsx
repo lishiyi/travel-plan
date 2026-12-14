@@ -12,11 +12,12 @@ import {
 import { useApp } from '../../context/AppContext';
 import type { ChecklistItem } from '../../types/trip';
 import { generateId } from '../../lib/ios';
+import { useCopyFeedback } from '../../lib/useCopyFeedback';
 import { BottomSheet } from '../ui/BottomSheet';
 
 export const ChecklistsTab: React.FC = () => {
-  const { activeTrip, updateActiveTrip, checklistMode, setChecklistMode, copyText, showToast } =
-    useApp();
+  const { activeTrip, updateActiveTrip, checklistMode, setChecklistMode, showToast } = useApp();
+  const { isCopied, copyWithFeedback } = useCopyFeedback();
 
   const [onlyUnchecked, setOnlyUnchecked] = useState(false);
 
@@ -161,18 +162,47 @@ export const ChecklistsTab: React.FC = () => {
   };
 
   const handleDeleteItem = (sectionId: string, itemId: string) => {
+    const mode = checklistMode;
+    const section = activeTrip.checklists[mode].find((s) => s.id === sectionId);
+    const removedIndex = section ? section.items.findIndex((it) => it.id === itemId) : -1;
+    const removedItem = removedIndex >= 0 && section ? section.items[removedIndex] : null;
+    if (!removedItem) return;
+
     updateActiveTrip((prev) => ({
       ...prev,
       checklists: {
         ...prev.checklists,
-        [checklistMode]: prev.checklists[checklistMode].map((sec) =>
+        [mode]: prev.checklists[mode].map((sec) =>
           sec.id !== sectionId
             ? sec
             : { ...sec, items: sec.items.filter((it) => it.id !== itemId) }
         ),
       },
     }));
-    showToast('已删除条目');
+
+    showToast(`已删除「${removedItem.text}」`, 'default', {
+      durationMs: 4500,
+      action: {
+        label: '撤销',
+        onClick: () => {
+          updateActiveTrip((prev) => ({
+            ...prev,
+            checklists: {
+              ...prev.checklists,
+              [mode]: prev.checklists[mode].map((sec) => {
+                if (sec.id !== sectionId) return sec;
+                if (sec.items.some((it) => it.id === removedItem.id)) return sec;
+                const nextItems = [...sec.items];
+                const insertAt = Math.min(Math.max(0, removedIndex), nextItems.length);
+                nextItems.splice(insertAt, 0, removedItem);
+                return { ...sec, items: nextItems };
+              }),
+            },
+          }));
+          showToast('已恢复清单条目', 'success');
+        },
+      },
+    });
   };
 
   const handleCreateSection = (e: React.FormEvent) => {
@@ -211,7 +241,7 @@ export const ChecklistsTab: React.FC = () => {
       }
       lines.push('');
     }
-    await copyText(lines.join('\n'), '行李清单模板');
+    await copyWithFeedback('packing-template', lines.join('\n'), '行李清单模板');
   };
 
   const handleResetChecks = () => {
@@ -252,7 +282,7 @@ export const ChecklistsTab: React.FC = () => {
               <button
                 type="button"
                 onClick={() => openAddItem()}
-                className="min-h-[44px] px-3.5 rounded-xl bg-[var(--accent)] text-white text-xs font-semibold flex items-center gap-1"
+                className="min-h-[44px] px-3.5 rounded-xl bg-[var(--accent-btn)] text-white text-xs font-semibold flex items-center gap-1"
               >
                 <Plus className="w-4 h-4" />
                 新增
@@ -265,7 +295,7 @@ export const ChecklistsTab: React.FC = () => {
             <button
               type="button"
               onClick={() => setChecklistMode('preTrip')}
-              className={`min-h-[38px] rounded-xl text-xs font-semibold transition-all ${
+              className={`min-h-[44px] rounded-xl text-xs font-semibold transition-all ${
                 checklistMode === 'preTrip'
                   ? 'bg-white dark:bg-[#1E2430] text-[#14181F] dark:text-[#F3F4F6] shadow-sm'
                   : 'text-[#5B6472] dark:text-[#9CA3AF]'
@@ -276,7 +306,7 @@ export const ChecklistsTab: React.FC = () => {
             <button
               type="button"
               onClick={() => setChecklistMode('packing')}
-              className={`min-h-[38px] rounded-xl text-xs font-semibold transition-all ${
+              className={`min-h-[44px] rounded-xl text-xs font-semibold transition-all ${
                 checklistMode === 'packing'
                   ? 'bg-white dark:bg-[#1E2430] text-[#14181F] dark:text-[#F3F4F6] shadow-sm'
                   : 'text-[#5B6472] dark:text-[#9CA3AF]'
@@ -291,23 +321,23 @@ export const ChecklistsTab: React.FC = () => {
       <div className="px-4 pt-4 space-y-4">
         {/* Progress & Filter Card */}
         <section className="surface-card rounded-2xl p-4 space-y-3">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <div>
               <p className="text-xs font-medium text-[#5B6472] dark:text-[#9CA3AF]">
                 {checklistMode === 'preTrip' ? '行前待办完成度' : '行李打包进度'}
               </p>
               <p className="text-lg font-bold tabular-nums text-[#14181F] dark:text-[#F3F4F6]">
                 {checkedCount} / {totalCount}
-                <span className="text-xs font-semibold text-[var(--accent)] ml-2">{progressPct}%</span>
+                <span className="text-xs font-semibold text-[var(--accent-text)] ml-2">{progressPct}%</span>
               </p>
             </div>
             <button
               type="button"
               onClick={() => setOnlyUnchecked((v) => !v)}
               aria-pressed={onlyUnchecked}
-              className={`min-h-[40px] px-3 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition-colors ${
+              className={`min-h-[44px] px-3.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition-colors ${
                 onlyUnchecked
-                  ? 'bg-[var(--accent)] text-white border-[var(--accent)]'
+                  ? 'bg-[var(--accent-btn)] text-white border-[var(--accent-btn)]'
                   : 'bg-transparent border-black/10 dark:border-white/15 text-[#14181F] dark:text-[#E5E7EB]'
               }`}
             >
@@ -318,7 +348,7 @@ export const ChecklistsTab: React.FC = () => {
 
           <div className="w-full h-2 rounded-full bg-black/[0.06] dark:bg-white/[0.08] overflow-hidden">
             <div
-              className="h-full rounded-full bg-[var(--accent)] transition-all duration-300"
+              className="h-full rounded-full bg-[var(--accent-btn)] transition-all duration-300"
               style={{ width: `${progressPct}%` }}
             />
           </div>
@@ -328,16 +358,29 @@ export const ChecklistsTab: React.FC = () => {
               <button
                 type="button"
                 onClick={handleCopyPackingTemplate}
-                className="min-h-[38px] px-3 rounded-xl bg-[var(--accent-soft)] text-[var(--accent)] text-xs font-semibold flex items-center gap-1.5"
+                className={`min-h-[44px] px-3.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+                  isCopied('packing-template')
+                    ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                    : 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                }`}
               >
-                <Copy className="w-3.5 h-3.5" />
-                复制行李清单作为模板
+                {isCopied('packing-template') ? (
+                  <>
+                    <Check className="w-3.5 h-3.5" />
+                    已复制模板
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3.5 h-3.5" />
+                    复制行李清单作为模板
+                  </>
+                )}
               </button>
             )}
             <button
               type="button"
               onClick={handleResetChecks}
-              className="min-h-[38px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] text-xs font-medium text-[#5B6472] dark:text-[#D1D5DB] flex items-center gap-1.5"
+              className="min-h-[44px] px-3.5 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] text-xs font-medium text-[#5B6472] dark:text-[#D1D5DB] flex items-center gap-1.5"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               全部重置未勾
@@ -379,7 +422,7 @@ export const ChecklistsTab: React.FC = () => {
                       type="button"
                       onClick={() => openAddItem(section.id)}
                       aria-label={`在 ${section.title} 中新增条目`}
-                      className="min-w-[36px] min-h-[36px] rounded-lg bg-black/[0.04] dark:bg-white/[0.08] flex items-center justify-center text-[var(--accent)]"
+                      className="min-w-[44px] min-h-[44px] -mr-1 rounded-xl bg-black/[0.04] dark:bg-white/[0.08] flex items-center justify-center text-[var(--accent-text)]"
                     >
                       <Plus className="w-4 h-4" />
                     </button>
@@ -403,7 +446,7 @@ export const ChecklistsTab: React.FC = () => {
                           <span
                             className={`w-5 h-5 rounded-md border flex items-center justify-center transition-colors ${
                               item.checked
-                                ? 'bg-[var(--accent)] border-[var(--accent)] text-white'
+                                ? 'bg-[var(--accent-btn)] border-[var(--accent-btn)] text-white'
                                 : 'border-black/20 dark:border-white/25'
                             }`}
                           >
@@ -443,12 +486,12 @@ export const ChecklistsTab: React.FC = () => {
                           )}
                         </div>
 
-                        <div className="flex items-center shrink-0">
+                        <div className="flex items-center gap-1.5 shrink-0 pl-1">
                           <button
                             type="button"
                             onClick={() => openEditItem(section.id, item)}
                             aria-label={`编辑 ${item.text}`}
-                            className="min-w-[40px] min-h-[44px] flex items-center justify-center text-[#5B6472] dark:text-[#9CA3AF]"
+                            className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center text-[#5B6472] dark:text-[#9CA3AF] active:bg-black/5 dark:active:bg-white/10"
                           >
                             <Edit3 className="w-4 h-4" />
                           </button>
@@ -456,7 +499,7 @@ export const ChecklistsTab: React.FC = () => {
                             type="button"
                             onClick={() => handleDeleteItem(section.id, item.id)}
                             aria-label={`删除 ${item.text}`}
-                            className="min-w-[40px] min-h-[44px] flex items-center justify-center text-[#5B6472] hover:text-rose-600 dark:text-[#9CA3AF]"
+                            className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center text-[#5B6472]/70 hover:text-rose-600 dark:text-[#9CA3AF]/75 active:bg-rose-500/10"
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>
@@ -486,7 +529,7 @@ export const ChecklistsTab: React.FC = () => {
               <select
                 value={targetSectionId}
                 onChange={(e) => setTargetSectionId(e.target.value)}
-                className="w-full min-h-[44px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-sm outline-none"
+                className="w-full min-h-[44px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-base outline-none"
               >
                 {sections.map((s) => (
                   <option key={s.id} value={s.id}>
@@ -507,7 +550,7 @@ export const ChecklistsTab: React.FC = () => {
               value={itemText}
               onChange={(e) => setItemText(e.target.value)}
               placeholder="例如：打印酒店确认单、带转换插头"
-              className="w-full min-h-[44px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-sm outline-none focus:border-[var(--accent)]"
+              className="w-full min-h-[44px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-base outline-none focus:border-[var(--accent)]"
             />
           </div>
 
@@ -520,7 +563,7 @@ export const ChecklistsTab: React.FC = () => {
               value={itemNote}
               onChange={(e) => setItemNote(e.target.value)}
               placeholder="补充说明、数量或注意事项"
-              className="w-full min-h-[44px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-sm outline-none focus:border-[var(--accent)]"
+              className="w-full min-h-[44px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-base outline-none focus:border-[var(--accent)]"
             />
           </div>
 
@@ -534,7 +577,7 @@ export const ChecklistsTab: React.FC = () => {
                 value={itemTag}
                 onChange={(e) => setItemTag(e.target.value)}
                 placeholder="如：证件 / 数码"
-                className="w-full min-h-[44px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-sm outline-none focus:border-[var(--accent)]"
+                className="w-full min-h-[44px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-base outline-none focus:border-[var(--accent)]"
               />
             </div>
             <div>
@@ -548,7 +591,7 @@ export const ChecklistsTab: React.FC = () => {
                   className={`min-h-[44px] rounded-xl text-xs font-semibold border ${
                     itemPriority === 'normal'
                       ? 'bg-[#14181F] text-white border-[#14181F] dark:bg-white dark:text-[#14181F]'
-                      : 'border-black/10 dark:border-white/15 text-[#5B6472]'
+                      : 'border-black/10 dark:border-white/15 text-[#5B6472] dark:text-[#9CA3AF]'
                   }`}
                 >
                   普通
@@ -559,7 +602,7 @@ export const ChecklistsTab: React.FC = () => {
                   className={`min-h-[44px] rounded-xl text-xs font-semibold border ${
                     itemPriority === 'critical'
                       ? 'bg-rose-600 text-white border-rose-600'
-                      : 'border-black/10 dark:border-white/15 text-[#5B6472]'
+                      : 'border-black/10 dark:border-white/15 text-[#5B6472] dark:text-[#9CA3AF]'
                   }`}
                 >
                   重要
@@ -568,12 +611,29 @@ export const ChecklistsTab: React.FC = () => {
             </div>
           </div>
 
-          <button
-            type="submit"
-            className="w-full min-h-[48px] rounded-2xl bg-[var(--accent)] text-white text-sm font-semibold mt-2"
-          >
-            {editingItemId ? '保存修改' : '确认添加'}
-          </button>
+          <div className="space-y-2 pt-2">
+            <button
+              type="submit"
+              className="w-full min-h-[48px] rounded-2xl bg-[var(--accent-btn)] text-white text-sm font-semibold"
+            >
+              {editingItemId ? '保存修改' : '确认添加'}
+            </button>
+            {editingItemId && (
+              <button
+                type="button"
+                onClick={() => {
+                  const secId = targetSectionId;
+                  const id = editingItemId;
+                  setSheetOpen(false);
+                  handleDeleteItem(secId, id);
+                }}
+                className="w-full min-h-[44px] rounded-2xl bg-rose-500/10 text-rose-600 dark:text-rose-400 text-sm font-semibold flex items-center justify-center gap-1.5"
+              >
+                <Trash2 className="w-4 h-4" />
+                删除此条目
+              </button>
+            )}
+          </div>
         </form>
       </BottomSheet>
 
@@ -594,7 +654,7 @@ export const ChecklistsTab: React.FC = () => {
               value={newSectionTitle}
               onChange={(e) => setNewSectionTitle(e.target.value)}
               placeholder="例如：相机与摄影器材"
-              className="w-full min-h-[44px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-sm outline-none focus:border-[var(--accent)]"
+              className="w-full min-h-[44px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-base outline-none focus:border-[var(--accent)]"
             />
           </div>
           <div>
@@ -606,12 +666,12 @@ export const ChecklistsTab: React.FC = () => {
               value={newSectionSubtitle}
               onChange={(e) => setNewSectionSubtitle(e.target.value)}
               placeholder="例如：登机箱随身携带"
-              className="w-full min-h-[44px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-sm outline-none focus:border-[var(--accent)]"
+              className="w-full min-h-[44px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-base outline-none focus:border-[var(--accent)]"
             />
           </div>
           <button
             type="submit"
-            className="w-full min-h-[48px] rounded-2xl bg-[var(--accent)] text-white text-sm font-semibold"
+            className="w-full min-h-[48px] rounded-2xl bg-[var(--accent-btn)] text-white text-sm font-semibold"
           >
             创建分组
           </button>

@@ -1,7 +1,8 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Archive,
+  ArrowUp,
   Backpack,
   Building2,
   Check,
@@ -29,6 +30,7 @@ import type {
   MealType,
 } from '../../types/trip';
 import { buildMapUrl, buildTelUrl, computeTripPhase, generateId } from '../../lib/ios';
+import { useCopyFeedback } from '../../lib/useCopyFeedback';
 
 const PACE_META: Record<
   DayPace,
@@ -92,11 +94,11 @@ export const ItineraryTab: React.FC = () => {
     activeTrip,
     updateActiveTrip,
     preferences,
-    copyText,
     showToast,
     jumpToHotelInVault,
     jumpToPreTripChecklist,
   } = useApp();
+  const { isCopied, copyWithFeedback } = useCopyFeedback();
 
   const phase = useMemo(() => (activeTrip ? computeTripPhase(activeTrip) : null), [activeTrip]);
 
@@ -104,6 +106,12 @@ export const ItineraryTab: React.FC = () => {
   const [expandedActivities, setExpandedActivities] = useState<Record<string, boolean>>({});
   const [expandedAltMeals, setExpandedAltMeals] = useState<Record<string, boolean>>({});
   const [showOverview, setShowOverview] = useState(false);
+  const [showCompactTitle, setShowCompactTitle] = useState(false);
+
+  const titleSentinelRef = useRef<HTMLDivElement | null>(null);
+  const stickyBarRef = useRef<HTMLDivElement | null>(null);
+  const dayContentTopRef = useRef<HTMLDivElement | null>(null);
+  const dayPillRefs = useRef<Record<number, HTMLButtonElement | null>>({});
 
   // Quick carry add state
   const [addingCarry, setAddingCarry] = useState(false);
@@ -127,6 +135,30 @@ export const ItineraryTab: React.FC = () => {
     }
   }, [activeTrip?.id]);
 
+  // Show compact header title once the hero title scrolls out of viewport
+  useEffect(() => {
+    const sentinel = titleSentinelRef.current;
+    if (!sentinel || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (!entry) return;
+        setShowCompactTitle(!entry.isIntersecting);
+      },
+      { threshold: 0 }
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [activeTrip?.id]);
+
+  // Keep active day pill centered horizontally when selection changes
+  useEffect(() => {
+    const pill = dayPillRefs.current[selectedDayNum];
+    if (pill) {
+      pill.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+    }
+  }, [selectedDayNum, activeTrip?.id]);
+
   if (!activeTrip || !phase) return null;
 
   const currentDay =
@@ -141,6 +173,33 @@ export const ItineraryTab: React.FC = () => {
   const dayJournals = activeTrip.journal.filter(
     (j) => j.dayNumber === currentDay.dayNumber || j.date === currentDay.date
   );
+
+  const handleSelectDay = (dayNumber: number) => {
+    setSelectedDayNum(dayNumber);
+    dayPillRefs.current[dayNumber]?.scrollIntoView({
+      behavior: 'smooth',
+      inline: 'center',
+      block: 'nearest',
+    });
+    if (dayContentTopRef.current) {
+      const stickyBottom = stickyBarRef.current?.getBoundingClientRect().bottom ?? 0;
+      const contentTop = dayContentTopRef.current.getBoundingClientRect().top;
+      if (contentTop < stickyBottom) {
+        dayContentTopRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    }
+  };
+
+  const scrollToSection = (sectionId: string) => {
+    const target = document.getElementById(sectionId);
+    if (target) {
+      target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
+
+  const scrollToTop = () => {
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   const toggleActivityDone = (actId: string) => {
     updateActiveTrip((prev) => ({
@@ -225,172 +284,236 @@ export const ItineraryTab: React.FC = () => {
 
   const carryCheckedCount = currentDay.dailyCarry.filter((c) => c.checked).length;
   const completedActsCount = currentDay.activities.filter((a) => a.completed).length;
+  const nextUpActivityId = currentDay.activities.find((a) => !a.completed)?.id ?? null;
+
+  const quickAnchors: Array<{ id: string; label: string }> = [
+    {
+      id: 'itinerary-sec-timeline',
+      label: `时间轴 ${completedActsCount}/${currentDay.activities.length}`,
+    },
+    {
+      id: 'itinerary-sec-carry',
+      label: `随身包 ${carryCheckedCount}/${currentDay.dailyCarry.length}`,
+    },
+    ...(currentDay.meals.length > 0
+      ? [{ id: 'itinerary-sec-meals', label: `餐饮 ${currentDay.meals.length}` }]
+      : []),
+    ...(dayHotel ? [{ id: 'itinerary-sec-hotel', label: '当晚酒店' }] : []),
+    { id: 'itinerary-sec-journal', label: `随手记 ${dayJournals.length}` },
+  ];
 
   return (
     <div className="w-full">
-      {/* Top Safe-Area Sticky Header */}
-      <header className="sticky top-0 z-30 top-header-bar border-b border-black/[0.06] dark:border-white/[0.07] safe-top">
-        <div className="px-4 pb-3">
-          {/* Trip title & status row */}
-          <div className="flex items-start justify-between gap-2">
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <h1 className="text-[20px] font-bold tracking-tight text-[#14181F] dark:text-[#F3F4F6] truncate">
-                  {activeTrip.title}
-                </h1>
-                {activeTrip.isDemo && (
-                  <span className="shrink-0 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent)]">
-                    示例
-                  </span>
-                )}
-              </div>
-              <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF] mt-0.5 truncate tabular-nums">
-                {activeTrip.destination} · {activeTrip.startDate} 至 {activeTrip.endDate}
-              </p>
+      {/* Normal-Flow Top Hero Header (Scrolls away to free vertical viewport) */}
+      <header className="safe-top px-4 pb-2.5">
+        {/* Trip title & status row (observed sentinel for compact sticky title) */}
+        <div ref={titleSentinelRef} className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <h1 className="text-[20px] font-bold tracking-tight text-[#14181F] dark:text-[#F3F4F6] truncate">
+                {activeTrip.title}
+              </h1>
+              {activeTrip.isDemo && (
+                <span className="shrink-0 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent-text)]">
+                  示例
+                </span>
+              )}
             </div>
-            {activeTrip.overview && (
-              <button
-                type="button"
-                onClick={() => setShowOverview((v) => !v)}
-                aria-expanded={showOverview}
-                className="shrink-0 min-h-[36px] px-2.5 rounded-xl text-xs font-medium bg-black/[0.04] dark:bg-white/[0.07] text-[#14181F] dark:text-[#F3F4F6] flex items-center gap-1"
-              >
-                <Sparkles className="w-3.5 h-3.5 text-[var(--accent)]" />
-                总览
-              </button>
-            )}
+            <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF] mt-0.5 truncate tabular-nums">
+              {activeTrip.destination} · {activeTrip.startDate} 至 {activeTrip.endDate}
+            </p>
           </div>
+          {activeTrip.overview && (
+            <button
+              type="button"
+              onClick={() => setShowOverview((v) => !v)}
+              aria-expanded={showOverview}
+              className="shrink-0 min-h-[44px] px-3 rounded-xl text-xs font-medium bg-black/[0.04] dark:bg-white/[0.07] text-[#14181F] dark:text-[#F3F4F6] flex items-center gap-1.5"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+              总览
+            </button>
+          )}
+        </div>
 
-          {/* Trip Phase Status Banner */}
-          <div className="mt-2.5">
-            {phase.kind === 'before' && (
-              <button
-                type="button"
-                onClick={jumpToPreTripChecklist}
-                className="w-full min-h-[44px] px-3.5 py-2 rounded-2xl bg-[var(--accent-soft)] text-[var(--accent)] flex items-center justify-between gap-2 text-left active:opacity-80"
-              >
-                <div className="flex items-center gap-2 min-w-0">
-                  <Clock className="w-4 h-4 shrink-0" />
-                  <span className="text-xs font-semibold truncate tabular-nums">
-                    距离出发还有 {phase.daysUntil} 天 · 点击核对行前待办
-                  </span>
-                </div>
-                <ChevronRight className="w-4 h-4 shrink-0" />
-              </button>
-            )}
-            {phase.kind === 'during' && (
-              <div className="w-full px-3.5 py-2 rounded-2xl bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 flex items-center justify-between text-xs font-semibold">
-                <span className="flex items-center gap-2">
-                  <span className="w-2 h-2 rounded-full bg-emerald-500" />
-                  旅途进行中 · 当前为 Day {phase.dayNumber}
-                </span>
-                <span className="tabular-nums opacity-80">{activeTrip.timezone}</span>
-              </div>
-            )}
-            {(phase.kind === 'after' || phase.kind === 'archived') && (
-              <div className="w-full px-3.5 py-2 rounded-2xl bg-stone-500/12 text-stone-700 dark:text-stone-300 flex items-center justify-between text-xs font-medium">
-                <span className="flex items-center gap-1.5">
-                  <Archive className="w-3.5 h-3.5" />
-                  {phase.kind === 'archived' ? '已归档行程 · 随时回看回忆与票据' : '行程已圆满结束 · 可在行程库归档'}
+        {/* Trip Phase Status Banner */}
+        <div className="mt-2.5">
+          {phase.kind === 'before' && (
+            <button
+              type="button"
+              onClick={jumpToPreTripChecklist}
+              className="w-full min-h-[44px] px-3.5 py-2 rounded-2xl bg-[var(--accent-soft)] text-[var(--accent-text)] flex items-center justify-between gap-2 text-left active:opacity-80"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <Clock className="w-4 h-4 shrink-0" />
+                <span className="text-xs font-semibold truncate tabular-nums">
+                  距离出发还有 {phase.daysUntil} 天 · 点击核对行前待办
                 </span>
               </div>
-            )}
-          </div>
-
-          {/* Collapsible Overview */}
-          {showOverview && activeTrip.overview && (
-            <div className="mt-2.5 p-3 rounded-2xl surface-card text-xs space-y-1.5">
-              {activeTrip.overview.strategy && (
-                <p className="text-[#14181F] dark:text-[#F3F4F6]">
-                  <span className="font-semibold text-[var(--accent)]">核心策略：</span>
-                  {activeTrip.overview.strategy}
-                </p>
-              )}
-              {activeTrip.overview.pacingNote && (
-                <p className="text-[#5B6472] dark:text-[#9CA3AF]">
-                  <span className="font-semibold text-[#14181F] dark:text-[#F3F4F6]">节奏安排：</span>
-                  {activeTrip.overview.pacingNote}
-                </p>
-              )}
-              {activeTrip.overview.highlights && activeTrip.overview.highlights.length > 0 && (
-                <div className="flex flex-wrap gap-1.5 pt-1">
-                  {activeTrip.overview.highlights.map((h) => (
-                    <span
-                      key={h}
-                      className="px-2 py-0.5 rounded-full bg-black/[0.04] dark:bg-white/[0.08] text-[11px] text-[#14181F] dark:text-[#E5E7EB]"
-                    >
-                      {h}
-                    </span>
-                  ))}
-                </div>
-              )}
+              <ChevronRight className="w-4 h-4 shrink-0" />
+            </button>
+          )}
+          {phase.kind === 'during' && (
+            <div className="w-full px-3.5 py-2.5 rounded-2xl bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 flex items-center justify-between text-xs font-semibold">
+              <span className="flex items-center gap-2">
+                <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                旅途进行中 · 当前为 Day {phase.dayNumber}
+              </span>
+              <span className="tabular-nums opacity-80">{activeTrip.timezone}</span>
             </div>
           )}
+          {(phase.kind === 'after' || phase.kind === 'archived') && (
+            <div className="w-full px-3.5 py-2.5 rounded-2xl bg-stone-500/12 text-stone-700 dark:text-stone-300 flex items-center justify-between text-xs font-medium">
+              <span className="flex items-center gap-1.5">
+                <Archive className="w-3.5 h-3.5" />
+                {phase.kind === 'archived' ? '已归档行程 · 随时回看回忆与票据' : '行程已圆满结束 · 可在行程库归档'}
+              </span>
+            </div>
+          )}
+        </div>
 
-          {/* Horizontal Scrollable Day Capsules */}
-          <div className="mt-3 -mx-4 px-4 flex gap-2 overflow-x-auto no-scrollbar pb-0.5">
-            {activeTrip.days.map((day) => {
-              const isSelected = day.dayNumber === currentDay.dayNumber;
-              const paceInfo = PACE_META[day.pace];
-              return (
-                <button
-                  key={day.dayNumber}
-                  id={`day-pill-${day.dayNumber}`}
-                  type="button"
-                  onClick={() => setSelectedDayNum(day.dayNumber)}
-                  className={`shrink-0 min-h-[48px] px-3.5 py-2 rounded-2xl border text-left transition-all ${
-                    isSelected
-                      ? `${paceInfo.activeBg} shadow-sm`
-                      : 'bg-white/90 dark:bg-[#161A22] border-black/[0.08] dark:border-white/[0.09] text-[#14181F] dark:text-[#F3F4F6]'
+        {/* Collapsible Overview */}
+        {showOverview && activeTrip.overview && (
+          <div className="mt-2.5 p-3 rounded-2xl surface-card text-xs space-y-1.5">
+            {activeTrip.overview.strategy && (
+              <p className="text-[#14181F] dark:text-[#F3F4F6]">
+                <span className="font-semibold text-[var(--accent-text)]">核心策略：</span>
+                {activeTrip.overview.strategy}
+              </p>
+            )}
+            {activeTrip.overview.pacingNote && (
+              <p className="text-[#5B6472] dark:text-[#9CA3AF]">
+                <span className="font-semibold text-[#14181F] dark:text-[#F3F4F6]">节奏安排：</span>
+                {activeTrip.overview.pacingNote}
+              </p>
+            )}
+            {activeTrip.overview.highlights && activeTrip.overview.highlights.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {activeTrip.overview.highlights.map((h) => (
+                  <span
+                    key={h}
+                    className="px-2 py-0.5 rounded-full bg-black/[0.04] dark:bg-white/[0.08] text-[11px] text-[#14181F] dark:text-[#E5E7EB]"
+                  >
+                    {h}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </header>
+
+      {/* Slim Sticky Day Capsule Bar (Opaque canvas below standalone-top-shield) */}
+      <div
+        ref={stickyBarRef}
+        className="sticky sticky-below-shield z-30 top-header-bar border-b border-black/[0.06] dark:border-white/[0.07]"
+      >
+        {showCompactTitle && (
+          <button
+            type="button"
+            onClick={scrollToTop}
+            aria-label="回到行程顶部"
+            className="w-full min-h-[36px] px-4 py-1 flex items-center justify-between gap-2 text-left border-b border-black/[0.04] dark:border-white/[0.06] active:opacity-75"
+          >
+            <span className="text-xs font-semibold text-[#14181F] dark:text-[#F3F4F6] truncate">
+              {activeTrip.title}
+            </span>
+            <span className="shrink-0 inline-flex items-center gap-1.5">
+              <span className="text-[11px] font-bold tabular-nums px-2 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent-text)]">
+                Day {currentDay.dayNumber}
+              </span>
+              <ArrowUp className="w-3.5 h-3.5 text-[#5B6472] dark:text-[#9CA3AF]" />
+            </span>
+          </button>
+        )}
+
+        {/* Horizontal Scrollable Day Capsules */}
+        <div className="px-4 py-2 flex gap-2 overflow-x-auto no-scrollbar">
+          {activeTrip.days.map((day) => {
+            const isSelected = day.dayNumber === currentDay.dayNumber;
+            const paceInfo = PACE_META[day.pace];
+            return (
+              <button
+                key={day.dayNumber}
+                ref={(el) => {
+                  dayPillRefs.current[day.dayNumber] = el;
+                }}
+                id={`day-pill-${day.dayNumber}`}
+                type="button"
+                onClick={() => handleSelectDay(day.dayNumber)}
+                className={`shrink-0 min-h-[48px] px-3.5 py-2 rounded-2xl border text-left transition-all ${
+                  isSelected
+                    ? `${paceInfo.activeBg} shadow-sm`
+                    : 'bg-white/90 dark:bg-[#161A22] border-black/[0.08] dark:border-white/[0.09] text-[#14181F] dark:text-[#F3F4F6]'
+                }`}
+              >
+                <div className="flex items-center gap-1.5">
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${isSelected ? 'bg-white' : paceInfo.dot}`}
+                  />
+                  <span className="text-xs font-bold tabular-nums">D{day.dayNumber}</span>
+                  <span className={`text-[10px] ${isSelected ? 'text-white/85' : 'text-[#5B6472] dark:text-[#9CA3AF]'}`}>
+                    {paceInfo.label}
+                  </span>
+                </div>
+                <div
+                  className={`text-[11px] mt-0.5 tabular-nums ${
+                    isSelected ? 'text-white/90' : 'text-[#5B6472] dark:text-[#9CA3AF]'
                   }`}
                 >
-                  <div className="flex items-center gap-1.5">
-                    <span
-                      className={`w-1.5 h-1.5 rounded-full ${isSelected ? 'bg-white' : paceInfo.dot}`}
-                    />
-                    <span className="text-xs font-bold tabular-nums">D{day.dayNumber}</span>
-                    <span className={`text-[10px] ${isSelected ? 'text-white/85' : 'text-[#5B6472] dark:text-[#9CA3AF]'}`}>
-                      {paceInfo.label}
-                    </span>
-                  </div>
-                  <div
-                    className={`text-[11px] mt-0.5 tabular-nums ${
-                      isSelected ? 'text-white/90' : 'text-[#5B6472] dark:text-[#9CA3AF]'
-                    }`}
-                  >
-                    {day.date.slice(5)} {day.weekday}
-                  </div>
-                </button>
-              );
-            })}
-          </div>
+                  {day.date.slice(5)} {day.weekday}
+                </div>
+              </button>
+            );
+          })}
         </div>
-      </header>
+      </div>
 
       {/* Main Single-Page Panorama */}
       <div className="px-4 pt-4 space-y-5">
-        {/* Day Title Header */}
-        <section className="space-y-1.5">
-          <div className="flex items-center gap-2 flex-wrap">
-            <span
-              className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full ${PACE_META[currentDay.pace].badge}`}
-            >
-              Day {currentDay.dayNumber} · {PACE_META[currentDay.pace].label}日
-            </span>
-            {currentDay.departTimeLabel && (
-              <span className="text-xs text-[#5B6472] dark:text-[#9CA3AF] flex items-center gap-1 tabular-nums">
-                <Clock className="w-3.5 h-3.5" />
-                {currentDay.departTimeLabel}
+        {/* Day Title Header + In-Page Quick Anchor Pills */}
+        <div ref={dayContentTopRef} className="itinerary-anchor-target space-y-2">
+          <section className="space-y-1.5">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span
+                className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full ${PACE_META[currentDay.pace].badge}`}
+              >
+                Day {currentDay.dayNumber} · {PACE_META[currentDay.pace].label}日
               </span>
+              {currentDay.departTimeLabel && (
+                <span className="text-xs text-[#5B6472] dark:text-[#9CA3AF] flex items-center gap-1 tabular-nums">
+                  <Clock className="w-3.5 h-3.5" />
+                  {currentDay.departTimeLabel}
+                </span>
+              )}
+            </div>
+            <h2 className="text-[19px] font-bold tracking-tight text-[#14181F] dark:text-[#F3F4F6]">
+              {currentDay.title}
+            </h2>
+            {currentDay.subtitle && (
+              <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF]">{currentDay.subtitle}</p>
             )}
-          </div>
-          <h2 className="text-[19px] font-bold tracking-tight text-[#14181F] dark:text-[#F3F4F6]">
-            {currentDay.title}
-          </h2>
-          {currentDay.subtitle && (
-            <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF]">{currentDay.subtitle}</p>
-          )}
-        </section>
+          </section>
+
+          {/* Compact In-Page Quick Anchor Bar (44px vertical tap target) */}
+          <nav
+            aria-label="当日模块快捷跳转"
+            className="-mx-4 px-4 flex items-center gap-1.5 overflow-x-auto no-scrollbar"
+          >
+            {quickAnchors.map((anchor) => (
+              <button
+                key={anchor.id}
+                type="button"
+                onClick={() => scrollToSection(anchor.id)}
+                className="shrink-0 min-h-[44px] flex items-center active:scale-[0.97] transition-transform"
+              >
+                <span className="px-3 py-1.5 rounded-full bg-black/[0.045] dark:bg-white/[0.08] border border-black/[0.06] dark:border-white/[0.09] text-xs font-medium text-[#14181F] dark:text-[#E5E7EB] tabular-nums whitespace-nowrap">
+                  {anchor.label}
+                </span>
+              </button>
+            ))}
+          </nav>
+        </div>
 
         {/* Pinned Day Alerts */}
         {currentDay.alerts && currentDay.alerts.length > 0 && (
@@ -425,8 +548,12 @@ export const ItineraryTab: React.FC = () => {
           </section>
         )}
 
-        {/* Interactive Timeline */}
-        <section aria-label="当日时间轴" className="space-y-3">
+        {/* Interactive Visual Timeline */}
+        <section
+          id="itinerary-sec-timeline"
+          aria-label="当日时间轴"
+          className="itinerary-anchor-target space-y-3"
+        >
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-bold text-[#14181F] dark:text-[#F3F4F6]">行程时间轴</h3>
             <span className="text-xs text-[#5B6472] dark:text-[#9CA3AF] tabular-nums">
@@ -435,43 +562,82 @@ export const ItineraryTab: React.FC = () => {
           </div>
 
           <div className="space-y-3">
-            {currentDay.activities.map((act) => {
+            {currentDay.activities.map((act, idx) => {
               const isExpanded = Boolean(expandedActivities[act.id]);
               const hasExtra = Boolean((act.details && act.details.length > 0) || (act.links && act.links.length > 0));
               const mapTarget = act.mapQuery || act.location;
+              const isFirst = idx === 0;
+              const isLast = idx === currentDay.activities.length - 1;
+              const isNextUp = act.id === nextUpActivityId;
+              const prevCompleted = idx > 0 && Boolean(currentDay.activities[idx - 1].completed);
+              const copyKey = `act-code-${act.id}`;
+              const copied = isCopied(copyKey);
 
               return (
-                <article
-                  key={act.id}
-                  className={`surface-card rounded-2xl p-3.5 transition-opacity ${
-                    act.completed ? 'opacity-65' : ''
-                  }`}
-                >
-                  <div className="flex items-start gap-2.5">
-                    {/* 44px touch target checkbox */}
+                <div key={act.id} className="relative flex items-stretch gap-2.5">
+                  {/* Continuous Timeline Rail + Status Node */}
+                  <div className="w-7 shrink-0 relative flex justify-center">
+                    {!isFirst && (
+                      <span
+                        aria-hidden="true"
+                        className={`absolute -top-3 h-[38px] left-1/2 -translate-x-1/2 w-[2px] ${
+                          prevCompleted
+                            ? 'bg-[var(--accent)]/45'
+                            : 'bg-black/10 dark:bg-white/15'
+                        }`}
+                      />
+                    )}
+                    {!isLast && (
+                      <span
+                        aria-hidden="true"
+                        className={`absolute top-[26px] bottom-0 left-1/2 -translate-x-1/2 w-[2px] ${
+                          act.completed
+                            ? 'bg-[var(--accent)]/45'
+                            : 'bg-black/10 dark:bg-white/15'
+                        }`}
+                      />
+                    )}
                     <button
                       type="button"
                       onClick={() => toggleActivityDone(act.id)}
                       aria-label={act.completed ? `取消完成 ${act.title}` : `标记完成 ${act.title}`}
-                      className="min-w-[44px] min-h-[44px] -ml-2 -mt-2 flex items-center justify-center shrink-0"
+                      className="relative z-10 mt-1 min-w-[44px] min-h-[44px] -mx-2 flex items-center justify-center self-start"
                     >
-                      <span
-                        className={`w-6 h-6 rounded-full border-2 flex items-center justify-center transition-colors ${
-                          act.completed
-                            ? 'bg-[var(--accent)] border-[var(--accent)] text-white'
-                            : 'border-black/20 dark:border-white/25'
-                        }`}
-                      >
-                        {act.completed && <Check className="w-3.5 h-3.5 stroke-[3]" />}
-                      </span>
+                      {act.completed ? (
+                        <span className="w-6 h-6 rounded-full bg-[var(--accent-btn)] border-2 border-[var(--accent-btn)] text-white flex items-center justify-center shadow-xs transition-colors">
+                          <Check className="w-3.5 h-3.5 stroke-[3]" />
+                        </span>
+                      ) : isNextUp ? (
+                        <span className="w-6 h-6 rounded-full bg-[var(--accent-btn)] ring-4 ring-[var(--accent-soft)] flex items-center justify-center shadow-sm transition-all">
+                          <span className="w-2 h-2 rounded-full bg-white" />
+                        </span>
+                      ) : (
+                        <span className="w-5 h-5 rounded-full bg-[var(--surface-card)] border-2 border-black/25 dark:border-white/30 transition-colors" />
+                      )}
                     </button>
+                  </div>
 
-                    <div className="min-w-0 flex-1 space-y-1.5">
+                  {/* Activity Card */}
+                  <article
+                    className={`flex-1 min-w-0 surface-card rounded-2xl p-3.5 transition-all ${
+                      act.completed
+                        ? 'opacity-65'
+                        : isNextUp
+                          ? 'ring-1 ring-[var(--accent)]/40'
+                          : ''
+                    }`}
+                  >
+                    <div className="min-w-0 space-y-1.5">
                       <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="text-xs font-bold tabular-nums text-[var(--accent)]">
+                        <span className="text-xs font-bold tabular-nums text-[var(--accent-text)]">
                           {act.time}
                           {act.endTime ? `–${act.endTime}` : ''}
                         </span>
+                        {isNextUp && (
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[var(--accent-btn)] text-white">
+                            下一站
+                          </span>
+                        )}
                         <span className="text-[11px] px-2 py-0.5 rounded-full bg-black/[0.04] dark:bg-white/[0.08] text-[#5B6472] dark:text-[#D1D5DB]">
                           {CATEGORY_LABEL[act.category]}
                         </span>
@@ -504,16 +670,31 @@ export const ItineraryTab: React.FC = () => {
                         </p>
                       )}
 
-                      {/* Quick Action Row */}
+                      {/* Quick Action Row (>= 44px touch targets) */}
                       <div className="flex flex-wrap items-center gap-2 pt-1">
                         {act.confirmationCode && (
                           <button
                             type="button"
-                            onClick={() => copyText(act.confirmationCode!, '确认码')}
-                            className="min-h-[36px] px-2.5 rounded-xl bg-black/[0.04] dark:bg-white/[0.08] text-xs font-mono font-semibold text-[#14181F] dark:text-[#F3F4F6] flex items-center gap-1.5 active:scale-[0.98]"
+                            onClick={() =>
+                              void copyWithFeedback(copyKey, act.confirmationCode!, '确认码')
+                            }
+                            className={`min-h-[44px] px-3 rounded-xl text-xs font-mono font-semibold flex items-center gap-1.5 active:scale-[0.98] transition-colors ${
+                              copied
+                                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                : 'bg-black/[0.04] dark:bg-white/[0.08] text-[#14181F] dark:text-[#F3F4F6]'
+                            }`}
                           >
-                            <Copy className="w-3.5 h-3.5 text-[var(--accent)]" />
-                            {act.confirmationCode}
+                            {copied ? (
+                              <>
+                                <Check className="w-3.5 h-3.5" />
+                                已复制
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                                {act.confirmationCode}
+                              </>
+                            )}
                           </button>
                         )}
                         {mapTarget && (
@@ -521,9 +702,9 @@ export const ItineraryTab: React.FC = () => {
                             href={buildMapUrl(mapTarget, preferences.mapApp)}
                             target={preferences.mapApp === 'google' ? '_blank' : undefined}
                             rel="noopener noreferrer"
-                            className="min-h-[36px] px-2.5 rounded-xl bg-black/[0.04] dark:bg-white/[0.08] text-xs font-medium text-[#14181F] dark:text-[#F3F4F6] flex items-center gap-1 active:scale-[0.98]"
+                            className="min-h-[44px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.08] text-xs font-medium text-[#14181F] dark:text-[#F3F4F6] flex items-center gap-1 active:scale-[0.98]"
                           >
-                            <MapPin className="w-3.5 h-3.5 text-[var(--accent)]" />
+                            <MapPin className="w-3.5 h-3.5 text-[var(--accent-text)]" />
                             导航
                           </a>
                         )}
@@ -537,7 +718,7 @@ export const ItineraryTab: React.FC = () => {
                               }))
                             }
                             aria-expanded={isExpanded}
-                            className="min-h-[36px] px-2.5 rounded-xl text-xs font-medium text-[#5B6472] dark:text-[#9CA3AF] flex items-center gap-1"
+                            className="min-h-[44px] px-3 rounded-xl text-xs font-medium text-[#5B6472] dark:text-[#9CA3AF] flex items-center gap-1"
                           >
                             {isExpanded ? '收起详情' : '展开详情'}
                             <ChevronDown
@@ -568,7 +749,7 @@ export const ItineraryTab: React.FC = () => {
                                   href={lk.url}
                                   target="_blank"
                                   rel="noopener noreferrer"
-                                  className="min-h-[36px] px-2.5 rounded-xl bg-[var(--accent-soft)] text-[var(--accent)] text-xs font-medium inline-flex items-center gap-1"
+                                  className="min-h-[44px] px-3 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] text-xs font-medium inline-flex items-center gap-1"
                                 >
                                   {lk.label}
                                   <ExternalLink className="w-3 h-3" />
@@ -579,18 +760,22 @@ export const ItineraryTab: React.FC = () => {
                         </div>
                       )}
                     </div>
-                  </div>
-                </article>
+                  </article>
+                </div>
               );
             })}
           </div>
         </section>
 
         {/* Embedded Daily Carry Checklist */}
-        <section aria-label="今日随身包" className="surface-card rounded-2xl p-4 space-y-3">
+        <section
+          id="itinerary-sec-carry"
+          aria-label="今日随身包"
+          className="itinerary-anchor-target surface-card rounded-2xl p-4 space-y-3"
+        >
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <Backpack className="w-4 h-4 text-[var(--accent)]" />
+              <Backpack className="w-4 h-4 text-[var(--accent-text)]" />
               <h3 className="text-sm font-bold text-[#14181F] dark:text-[#F3F4F6]">今日随身包</h3>
               <span className="text-xs text-[#5B6472] dark:text-[#9CA3AF] tabular-nums">
                 {carryCheckedCount}/{currentDay.dailyCarry.length}
@@ -599,7 +784,7 @@ export const ItineraryTab: React.FC = () => {
             <button
               type="button"
               onClick={() => setAddingCarry((v) => !v)}
-              className="min-h-[36px] px-2.5 rounded-xl text-xs font-semibold text-[var(--accent)] bg-[var(--accent-soft)] flex items-center gap-1"
+              className="min-h-[44px] px-3 rounded-xl text-xs font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] flex items-center gap-1"
             >
               <Plus className="w-3.5 h-3.5" />
               加一项
@@ -607,16 +792,16 @@ export const ItineraryTab: React.FC = () => {
           </div>
 
           {addingCarry && (
-            <form onSubmit={handleAddCarry} className="p-3 rounded-xl bg-black/[0.03] dark:bg-white/[0.05] space-y-2">
+            <form onSubmit={handleAddCarry} className="p-3 rounded-xl bg-black/[0.03] dark:bg-white/[0.05] space-y-2.5">
               <div className="flex gap-1.5 flex-wrap">
                 {CARRY_GROUPS.map((g) => (
                   <button
                     key={g.key}
                     type="button"
                     onClick={() => setCarryGroup(g.key)}
-                    className={`min-h-[34px] px-2.5 rounded-lg text-xs font-medium ${
+                    className={`min-h-[44px] px-3 rounded-xl text-xs font-medium transition-colors ${
                       carryGroup === g.key
-                        ? 'bg-[var(--accent)] text-white'
+                        ? 'bg-[var(--accent-btn)] text-white'
                         : 'bg-white dark:bg-[#161A22] text-[#5B6472] dark:text-[#9CA3AF]'
                     }`}
                   >
@@ -630,11 +815,11 @@ export const ItineraryTab: React.FC = () => {
                   value={carryText}
                   onChange={(e) => setCarryText(e.target.value)}
                   placeholder="例如：防晒喷雾、备用地铁卡…"
-                  className="flex-1 min-h-[44px] px-3 rounded-xl bg-white dark:bg-[#161A22] border border-black/10 dark:border-white/10 text-sm outline-none focus:border-[var(--accent)]"
+                  className="flex-1 min-h-[44px] px-3 rounded-xl bg-white dark:bg-[#161A22] border border-black/10 dark:border-white/10 text-base outline-none focus:border-[var(--accent)]"
                 />
                 <button
                   type="submit"
-                  className="min-h-[44px] px-4 rounded-xl bg-[var(--accent)] text-white text-sm font-semibold"
+                  className="min-h-[44px] px-4 rounded-xl bg-[var(--accent-btn)] text-white text-sm font-semibold"
                 >
                   添加
                 </button>
@@ -662,7 +847,7 @@ export const ItineraryTab: React.FC = () => {
                         <span
                           className={`mt-0.5 w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition-colors ${
                             item.checked
-                              ? 'bg-[var(--accent)] border-[var(--accent)] text-white'
+                              ? 'bg-[var(--accent-btn)] border-[var(--accent-btn)] text-white'
                               : 'border-black/20 dark:border-white/25'
                           }`}
                         >
@@ -695,15 +880,21 @@ export const ItineraryTab: React.FC = () => {
 
         {/* Meals Section */}
         {currentDay.meals.length > 0 && (
-          <section aria-label="今日餐饮" className="space-y-2.5">
+          <section
+            id="itinerary-sec-meals"
+            aria-label="今日餐饮"
+            className="itinerary-anchor-target space-y-2.5"
+          >
             <div className="flex items-center gap-2">
-              <Utensils className="w-4 h-4 text-[var(--accent)]" />
+              <Utensils className="w-4 h-4 text-[var(--accent-text)]" />
               <h3 className="text-sm font-bold text-[#14181F] dark:text-[#F3F4F6]">今日餐饮</h3>
             </div>
 
             {currentDay.meals.map((meal) => {
               const isConfirmed = meal.status === 'confirmed';
               const isAltExpanded = Boolean(expandedAltMeals[meal.id]);
+              const mealCopyKey = `meal-code-${meal.id}`;
+              const mealCopied = isCopied(mealCopyKey);
               return (
                 <div
                   key={meal.id}
@@ -737,7 +928,7 @@ export const ItineraryTab: React.FC = () => {
                                 : '备选'}
                         </span>
                         {meal.time && (
-                          <span className="text-xs font-semibold tabular-nums text-[var(--accent)]">
+                          <span className="text-xs font-semibold tabular-nums text-[var(--accent-text)]">
                             {meal.time}
                           </span>
                         )}
@@ -783,11 +974,30 @@ export const ItineraryTab: React.FC = () => {
                       {meal.confirmationCode && (
                         <button
                           type="button"
-                          onClick={() => copyText(meal.confirmationCode!, '餐厅确认号')}
-                          className="min-h-[38px] px-3 rounded-xl bg-[var(--accent-soft)] text-[var(--accent)] text-xs font-mono font-semibold flex items-center gap-1.5"
+                          onClick={() =>
+                            void copyWithFeedback(
+                              mealCopyKey,
+                              meal.confirmationCode!,
+                              '餐厅确认号'
+                            )
+                          }
+                          className={`min-h-[44px] px-3 rounded-xl text-xs font-mono font-semibold flex items-center gap-1.5 transition-colors ${
+                            mealCopied
+                              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                              : 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                          }`}
                         >
-                          <Copy className="w-3.5 h-3.5" />
-                          {meal.confirmationCode}
+                          {mealCopied ? (
+                            <>
+                              <Check className="w-3.5 h-3.5" />
+                              已复制
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3.5 h-3.5" />
+                              {meal.confirmationCode}
+                            </>
+                          )}
                         </button>
                       )}
                       {meal.mapQuery && (
@@ -795,16 +1005,16 @@ export const ItineraryTab: React.FC = () => {
                           href={buildMapUrl(meal.mapQuery, preferences.mapApp)}
                           target={preferences.mapApp === 'google' ? '_blank' : undefined}
                           rel="noopener noreferrer"
-                          className="min-h-[38px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.08] text-xs font-medium text-[#14181F] dark:text-[#F3F4F6] flex items-center gap-1"
+                          className="min-h-[44px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.08] text-xs font-medium text-[#14181F] dark:text-[#F3F4F6] flex items-center gap-1"
                         >
-                          <MapPin className="w-3.5 h-3.5 text-[var(--accent)]" />
+                          <MapPin className="w-3.5 h-3.5 text-[var(--accent-text)]" />
                           地图
                         </a>
                       )}
                       {meal.phone && (
                         <a
                           href={buildTelUrl(meal.phone)}
-                          className="min-h-[38px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.08] text-xs font-medium text-[#14181F] dark:text-[#F3F4F6] flex items-center gap-1"
+                          className="min-h-[44px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.08] text-xs font-medium text-[#14181F] dark:text-[#F3F4F6] flex items-center gap-1"
                         >
                           <Phone className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
                           拨打
@@ -822,7 +1032,7 @@ export const ItineraryTab: React.FC = () => {
                           setExpandedAltMeals((prev) => ({ ...prev, [meal.id]: !prev[meal.id] }))
                         }
                         aria-expanded={isAltExpanded}
-                        className="w-full min-h-[40px] px-3 rounded-xl bg-black/[0.03] dark:bg-white/[0.05] flex items-center justify-between text-xs font-medium text-[#5B6472] dark:text-[#D1D5DB]"
+                        className="w-full min-h-[44px] px-3 rounded-xl bg-black/[0.03] dark:bg-white/[0.05] flex items-center justify-between text-xs font-medium text-[#5B6472] dark:text-[#D1D5DB]"
                       >
                         <span>展开 {meal.options.length} 家备选餐厅</span>
                         <ChevronDown
@@ -856,9 +1066,9 @@ export const ItineraryTab: React.FC = () => {
                                   href={buildMapUrl(opt.mapQuery, preferences.mapApp)}
                                   target={preferences.mapApp === 'google' ? '_blank' : undefined}
                                   rel="noopener noreferrer"
-                                  className="shrink-0 min-h-[36px] px-2.5 rounded-lg bg-white dark:bg-[#161A22] border border-black/10 dark:border-white/10 text-[11px] font-medium flex items-center gap-1"
+                                  className="shrink-0 min-h-[44px] px-3 rounded-xl bg-white dark:bg-[#161A22] border border-black/10 dark:border-white/10 text-xs font-medium flex items-center gap-1"
                                 >
-                                  <MapPin className="w-3 h-3 text-[var(--accent)]" />
+                                  <MapPin className="w-3.5 h-3.5 text-[var(--accent-text)]" />
                                   地图
                                 </a>
                               )}
@@ -876,18 +1086,22 @@ export const ItineraryTab: React.FC = () => {
 
         {/* Tonight's Hotel Shortcut Card */}
         {dayHotel && (
-          <section aria-label="当晚酒店">
+          <section
+            id="itinerary-sec-hotel"
+            aria-label="当晚酒店"
+            className="itinerary-anchor-target"
+          >
             <button
               type="button"
               onClick={() => jumpToHotelInVault(dayHotel.id)}
               className="w-full surface-card rounded-2xl p-4 flex items-center justify-between gap-3 text-left active:scale-[0.99] transition-transform"
             >
               <div className="flex items-start gap-3 min-w-0">
-                <div className="w-10 h-10 rounded-xl bg-[var(--accent-soft)] text-[var(--accent)] flex items-center justify-center shrink-0">
+                <div className="w-10 h-10 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] flex items-center justify-center shrink-0">
                   <Building2 className="w-5 h-5" />
                 </div>
                 <div className="min-w-0">
-                  <p className="text-[11px] font-semibold text-[var(--accent)]">当晚入住 · 点击看票夹详情</p>
+                  <p className="text-[11px] font-semibold text-[var(--accent-text)]">当晚入住 · 点击看票夹详情</p>
                   <p className="text-sm font-bold text-[#14181F] dark:text-[#F3F4F6] truncate mt-0.5">
                     {dayHotel.name}
                   </p>
@@ -902,16 +1116,20 @@ export const ItineraryTab: React.FC = () => {
         )}
 
         {/* Day Notes & Quick Journal */}
-        <section aria-label="今日随手记" className="surface-card rounded-2xl p-4 space-y-3">
+        <section
+          id="itinerary-sec-journal"
+          aria-label="今日随手记"
+          className="itinerary-anchor-target surface-card rounded-2xl p-4 space-y-3"
+        >
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <NotebookPen className="w-4 h-4 text-[var(--accent)]" />
+              <NotebookPen className="w-4 h-4 text-[var(--accent-text)]" />
               <h3 className="text-sm font-bold text-[#14181F] dark:text-[#F3F4F6]">今日随手记</h3>
             </div>
             <button
               type="button"
               onClick={() => setShowJournalForm((v) => !v)}
-              className="min-h-[36px] px-2.5 rounded-xl bg-[var(--accent-soft)] text-[var(--accent)] text-xs font-semibold flex items-center gap-1"
+              className="min-h-[44px] px-3 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] text-xs font-semibold flex items-center gap-1"
             >
               <Plus className="w-3.5 h-3.5" />
               记一条
@@ -931,25 +1149,25 @@ export const ItineraryTab: React.FC = () => {
                 value={journalTitle}
                 onChange={(e) => setJournalTitle(e.target.value)}
                 placeholder="小标题（可选）"
-                className="w-full min-h-[44px] px-3 rounded-xl bg-black/[0.03] dark:bg-white/[0.06] border border-black/10 dark:border-white/10 text-sm outline-none focus:border-[var(--accent)]"
+                className="w-full min-h-[44px] px-3 rounded-xl bg-black/[0.03] dark:bg-white/[0.06] border border-black/10 dark:border-white/10 text-base outline-none focus:border-[var(--accent)]"
               />
               <textarea
                 rows={3}
                 value={journalContent}
                 onChange={(e) => setJournalContent(e.target.value)}
                 placeholder="记录今天的瞬间、好吃的小店或避坑心得…"
-                className="w-full p-3 rounded-xl bg-black/[0.03] dark:bg-white/[0.06] border border-black/10 dark:border-white/10 text-sm outline-none focus:border-[var(--accent)] resize-none"
+                className="w-full p-3 rounded-xl bg-black/[0.03] dark:bg-white/[0.06] border border-black/10 dark:border-white/10 text-base outline-none focus:border-[var(--accent)] resize-none"
                 required
               />
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-1">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center">
                   {[1, 2, 3, 4, 5].map((n) => (
                     <button
                       key={n}
                       type="button"
                       onClick={() => setJournalRating(n)}
                       aria-label={`${n}星`}
-                      className="min-w-[36px] min-h-[36px] flex items-center justify-center"
+                      className="min-w-[44px] min-h-[44px] flex items-center justify-center"
                     >
                       <Star
                         className={`w-4 h-4 ${
@@ -963,7 +1181,7 @@ export const ItineraryTab: React.FC = () => {
                 </div>
                 <button
                   type="submit"
-                  className="min-h-[44px] px-4 rounded-xl bg-[var(--accent)] text-white text-sm font-semibold"
+                  className="min-h-[44px] px-4 rounded-xl bg-[var(--accent-btn)] text-white text-sm font-semibold"
                 >
                   保存记录
                 </button>
