@@ -1,4 +1,4 @@
-import React, { Suspense, lazy } from 'react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { CalendarDays, CheckSquare, Ticket, Wallet, FolderKanban, RefreshCw } from 'lucide-react';
 import { AppProvider, useApp, type TabKey } from './context/AppContext';
 import { Toast } from './components/ui/Toast';
@@ -34,6 +34,13 @@ const TabFallback: React.FC = () => (
 
 const AppShell: React.FC = () => {
   const { activeTab, setActiveTab, activeTrip, loading, pendingUpdate, applyPendingUpdate } = useApp();
+  const [shieldSettled, setShieldSettled] = useState(false);
+
+  // Trigger a 1-frame top: 5px -> 0px settle so iOS 26/27 WebKit registers the solid top edge on launch
+  useEffect(() => {
+    const id = requestAnimationFrame(() => setShieldSettled(true));
+    return () => cancelAnimationFrame(id);
+  }, []);
 
   if (loading || !activeTrip) {
     return (
@@ -46,16 +53,16 @@ const AppShell: React.FC = () => {
 
   return (
     <div className="min-h-dvh w-full max-w-lg mx-auto relative flex flex-col bg-[var(--surface-canvas)]">
-      {/* Solid blur-free status bar mask for iOS Standalone PWA */}
+      {/* Solid opaque top edge shield for iOS Standalone PWA (suppresses system progressive blur) */}
       <div
         aria-hidden="true"
-        className="fixed top-0 inset-x-0 z-50 pointer-events-none bg-[var(--surface-canvas)]"
-        style={{ height: 'env(safe-area-inset-top, 0px)' }}
+        className="standalone-top-shield"
+        style={{ top: shieldSettled ? 0 : 5 }}
       />
 
       {/* Incremental PWA delta update banner */}
       {pendingUpdate && (
-        <div className="sticky top-0 z-40 px-4 pt-2 safe-top">
+        <div className="sticky top-0 z-40 px-4 pb-2 bg-[var(--surface-canvas)] safe-top">
           <div className="flex items-center justify-between gap-2 px-3.5 py-2 rounded-2xl bg-[#14181F] text-white dark:bg-[#F3F4F6] dark:text-[#14181F] text-xs shadow-md">
             <span className="truncate">新版本资源已增量预热，点击秒级更新</span>
             <button

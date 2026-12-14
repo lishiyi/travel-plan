@@ -50,8 +50,36 @@ textarea,
   font-variant-numeric: tabular-nums;
 }
 
+:root {
+  --safe-top-extra: 14px;
+  --shield-extra: 0px;
+}
+
+@media (display-mode: standalone) {
+  :root {
+    --safe-top-extra: 30px;
+    --shield-extra: 14px;
+  }
+}
+
+html[data-standalone="true"] {
+  --safe-top-extra: 30px;
+  --shield-extra: 14px;
+}
+
 .safe-top {
-  padding-top: calc(env(safe-area-inset-top, 0px) + 14px);
+  padding-top: calc(env(safe-area-inset-top, 0px) + var(--safe-top-extra));
+}
+
+.standalone-top-shield {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 50;
+  pointer-events: none;
+  background-color: var(--surface-canvas);
+  height: calc(env(safe-area-inset-top, 0px) + var(--shield-extra));
 }
 
 .safe-bottom {
@@ -73,11 +101,7 @@ textarea,
 }
 
 .top-header-bar {
-  background-color: rgba(247, 246, 242, 0.97);
-}
-
-.dark .top-header-bar {
-  background-color: rgba(13, 16, 21, 0.97);
+  background-color: var(--surface-canvas);
 }
 
 .frosted-bar {

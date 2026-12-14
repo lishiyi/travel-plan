@@ -14,7 +14,7 @@
     <!-- iOS Standalone PWA Meta -->
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="apple-mobile-web-app-title" content="Travel Plan" />
     <meta name="format-detection" content="telephone=no" />
     <meta name="theme-color" content="#F7F6F2" />
@@ -24,7 +24,7 @@
     <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png" />
     <link rel="icon" type="image/png" sizes="32x32" href="./icons/favicon-32x32.png" />
 
-    <!-- Prevent dark-mode flash before React mounts -->
+    <!-- Prevent dark-mode flash and detect iOS standalone mode before React mounts -->
     <script>
       (function () {
         try {
@@ -35,6 +35,10 @@
           if (isDark) document.documentElement.classList.add('dark');
           var metaTheme = document.querySelector('meta[name="theme-color"]');
           if (metaTheme) metaTheme.setAttribute('content', isDark ? '#0D1015' : '#F7F6F2');
+          var isStandalone =
+            window.navigator.standalone === true ||
+            window.matchMedia('(display-mode: standalone)').matches;
+          if (isStandalone) document.documentElement.dataset.standalone = 'true';
         } catch (e) {}
       })();
     </script>

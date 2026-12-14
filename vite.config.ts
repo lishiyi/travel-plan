@@ -70,7 +70,7 @@ function emitPwaArtifactsPlugin(base: string): Plugin {
         name: 'Travel Plan — 离线旅行助手',
         short_name: 'Travel Plan',
         description: '隐私优先、支持 iPhone 主屏幕 100% 离线运行的通用旅行助手',
-        theme_color: '#C84B31',
+        theme_color: '#F7F6F2',
         background_color: '#F7F6F2',
         display: 'standalone',
         orientation: 'portrait',
