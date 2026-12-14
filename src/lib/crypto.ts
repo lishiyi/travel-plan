@@ -57,7 +57,11 @@ export function isEncryptedEnvelope(data: unknown): data is EncryptedTripEnvelop
   );
 }
 
-export async function encryptTrip(trip: Trip, passphrase: string, hint?: string): Promise<EncryptedTripEnvelope> {
+export async function encryptPayload<T>(
+  payload: T,
+  passphrase: string,
+  hint?: string
+): Promise<EncryptedTripEnvelope> {
   if (!passphrase || passphrase.length < 4) {
     throw new Error('加密口令至少需要 4 个字符');
   }
@@ -67,7 +71,7 @@ export async function encryptTrip(trip: Trip, passphrase: string, hint?: string)
   crypto.getRandomValues(iv);
 
   const key = await deriveAesKey(passphrase, salt, PBKDF2_ITERATIONS);
-  const plaintext = new TextEncoder().encode(JSON.stringify(trip));
+  const plaintext = new TextEncoder().encode(JSON.stringify(payload));
   const encryptedBuffer = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, plaintext);
 
   return {
@@ -84,16 +88,20 @@ export async function encryptTrip(trip: Trip, passphrase: string, hint?: string)
   };
 }
 
-export async function decryptTrip(envelope: EncryptedTripEnvelope, passphrase: string): Promise<unknown> {
+export async function decryptPayload(
+  envelope: EncryptedTripEnvelope,
+  passphrase: string
+): Promise<unknown> {
   if (!passphrase) {
     throw new Error('请输入解密口令');
   }
   const salt = base64ToBytes(envelope.salt);
   const iv = base64ToBytes(envelope.iv);
   const ciphertext = base64ToBytes(envelope.ciphertext);
-  const iterations = typeof envelope.iterations === 'number' && envelope.iterations >= 10_000
-    ? envelope.iterations
-    : PBKDF2_ITERATIONS;
+  const iterations =
+    typeof envelope.iterations === 'number' && envelope.iterations >= 10_000
+      ? envelope.iterations
+      : PBKDF2_ITERATIONS;
 
   const key = await deriveAesKey(passphrase, salt, iterations);
   try {
@@ -103,4 +111,12 @@ export async function decryptTrip(envelope: EncryptedTripEnvelope, passphrase: s
   } catch {
     throw new Error('口令错误或加密文件已损坏');
   }
+}
+
+export async function encryptTrip(trip: Trip, passphrase: string, hint?: string): Promise<EncryptedTripEnvelope> {
+  return encryptPayload(trip, passphrase, hint);
+}
+
+export async function decryptTrip(envelope: EncryptedTripEnvelope, passphrase: string): Promise<unknown> {
+  return decryptPayload(envelope, passphrase);
 }

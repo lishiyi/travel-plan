@@ -62,10 +62,15 @@ export async function getTripById(id: string): Promise<Trip | undefined> {
   return reqToPromise<Trip | undefined>(tx.objectStore(STORE_TRIPS).get(id));
 }
 
-export async function saveTrip(trip: Trip): Promise<void> {
+export async function saveTrip(
+  trip: Trip,
+  options?: { preserveUpdatedAt?: boolean }
+): Promise<void> {
   const db = await openDB();
   const tx = db.transaction(STORE_TRIPS, 'readwrite');
-  const next: Trip = { ...trip, updatedAt: new Date().toISOString() };
+  const next: Trip = options?.preserveUpdatedAt
+    ? { ...trip, updatedAt: trip.updatedAt || new Date().toISOString() }
+    : { ...trip, updatedAt: new Date().toISOString() };
   tx.objectStore(STORE_TRIPS).put(next);
   await new Promise<void>((resolve, reject) => {
     tx.oncomplete = () => resolve();
@@ -99,6 +104,12 @@ export async function getBlob(key: string): Promise<StoredBlobRecord | undefined
   return reqToPromise<StoredBlobRecord | undefined>(tx.objectStore(STORE_BLOBS).get(key));
 }
 
+export async function getAllBlobs(): Promise<StoredBlobRecord[]> {
+  const db = await openDB();
+  const tx = db.transaction(STORE_BLOBS, 'readonly');
+  return reqToPromise<StoredBlobRecord[]>(tx.objectStore(STORE_BLOBS).getAll());
+}
+
 export async function deleteBlob(key: string): Promise<void> {
   const db = await openDB();
   const tx = db.transaction(STORE_BLOBS, 'readwrite');
@@ -106,6 +117,17 @@ export async function deleteBlob(key: string): Promise<void> {
   await new Promise<void>((resolve, reject) => {
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error ?? new Error('Failed to delete blob'));
+  });
+}
+
+export async function clearAllTripsAndBlobs(): Promise<void> {
+  const db = await openDB();
+  const tx = db.transaction([STORE_TRIPS, STORE_BLOBS], 'readwrite');
+  tx.objectStore(STORE_TRIPS).clear();
+  tx.objectStore(STORE_BLOBS).clear();
+  await new Promise<void>((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error('Failed to clear trips and blobs'));
   });
 }
 

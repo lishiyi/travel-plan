@@ -34,7 +34,7 @@ export function clearGitHubSyncConfig(): void {
   localStorage.removeItem(SYNC_CONFIG_KEY);
 }
 
-function encodeContentBase64(text: string): string {
+export function encodeContentBase64(text: string): string {
   const bytes = new TextEncoder().encode(text);
   let binary = '';
   const chunkSize = 0x8000;
@@ -44,7 +44,7 @@ function encodeContentBase64(text: string): string {
   return btoa(binary);
 }
 
-function decodeContentBase64(b64: string): string {
+export function decodeContentBase64(b64: string): string {
   const clean = b64.replace(/\s+/g, '');
   const binary = atob(clean);
   const bytes = new Uint8Array(binary.length);
@@ -222,4 +222,210 @@ export async function pushToGitHub(
   }
   const result = (await putRes.json()) as { content?: { sha?: string } };
   return { sha: result.content?.sha ?? '' };
+}
+
+export async function listGitHubDirFiles(
+  config: GitHubSyncConfig,
+  dirPath: string
+): Promise<GitHubTripFile[]> {
+  validateRepoConfig(config);
+  const branch = config.branch.trim() || 'main';
+  const url = `${contentsUrlForPath(config, dirPath)}?ref=${encodeURIComponent(branch)}`;
+  const res = await fetch(url, { headers: buildHeaders(config.token), cache: 'no-store' });
+  if (res.status === 404) {
+    return [];
+  }
+  if (!res.ok) {
+    throw new Error(`获取目录 ${dirPath} 列表失败（HTTP ${res.status}）`);
+  }
+  const data = (await res.json()) as unknown;
+  if (!Array.isArray(data)) {
+    return [];
+  }
+  return data
+    .filter((item): item is { type: string; name: string; path: string; sha?: string; size?: number } => {
+      if (!item || typeof item !== 'object') return false;
+      const obj = item as Record<string, unknown>;
+      return (
+        obj.type === 'file' &&
+        typeof obj.name === 'string' &&
+        typeof obj.path === 'string'
+      );
+    })
+    .map((item) => ({
+      name: item.name,
+      path: item.path,
+      sha: item.sha ?? '',
+      size: typeof item.size === 'number' ? item.size : 0,
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+export async function getGitHubFileRaw(
+  config: GitHubSyncConfig,
+  path: string
+): Promise<{ base64: string; sha: string; size: number } | null> {
+  validateRepoConfig(config);
+  const targetPath = path.trim();
+  if (!targetPath) {
+    throw new Error('请填写完整的文件路径');
+  }
+  const branch = config.branch.trim() || 'main';
+  const url = `${contentsUrlForPath(config, targetPath)}?ref=${encodeURIComponent(branch)}`;
+  const res = await fetch(url, { headers: buildHeaders(config.token), cache: 'no-store' });
+  if (res.status === 404) {
+    return null;
+  }
+  if (!res.ok) {
+    throw new Error(`读取远端文件 ${targetPath} 失败（HTTP ${res.status}）`);
+  }
+  const data = (await res.json()) as {
+    content?: string;
+    sha?: string;
+    size?: number;
+    encoding?: string;
+  };
+  if (data.content && data.encoding === 'base64') {
+    return {
+      base64: data.content.replace(/\s+/g, ''),
+      sha: data.sha ?? '',
+      size: typeof data.size === 'number' ? data.size : 0,
+    };
+  }
+  // Files larger than 1MB return empty content in Contents API; fall back to Git Blobs API.
+  if (data.sha) {
+    const blobUrl = `https://api.github.com/repos/${encodeURIComponent(config.owner.trim())}/${encodeURIComponent(config.repo.trim())}/git/blobs/${encodeURIComponent(data.sha)}`;
+    const blobRes = await fetch(blobUrl, {
+      headers: buildHeaders(config.token),
+      cache: 'no-store',
+    });
+    if (!blobRes.ok) {
+      throw new Error(`读取远端大文件 ${targetPath} 失败（HTTP ${blobRes.status}）`);
+    }
+    const blobData = (await blobRes.json()) as {
+      content?: string;
+      sha?: string;
+      size?: number;
+      encoding?: string;
+    };
+    if (!blobData.content || blobData.encoding !== 'base64') {
+      throw new Error(`无法解析远端文件 ${targetPath} 的内容`);
+    }
+    return {
+      base64: blobData.content.replace(/\s+/g, ''),
+      sha: data.sha,
+      size:
+        typeof blobData.size === 'number'
+          ? blobData.size
+          : typeof data.size === 'number'
+            ? data.size
+            : 0,
+    };
+  }
+  throw new Error(`无法解析远端文件 ${targetPath} 的内容`);
+}
+
+export async function putGitHubFileBase64(
+  config: GitHubSyncConfig,
+  path: string,
+  base64Content: string,
+  commitMessage: string,
+  knownSha?: string
+): Promise<{ sha: string }> {
+  validateRepoConfig(config);
+  const targetPath = path.trim();
+  if (!targetPath) {
+    throw new Error('请填写完整的文件路径');
+  }
+  const branch = config.branch.trim() || 'main';
+  const baseUrl = contentsUrlForPath(config, targetPath);
+
+  let existingSha = knownSha;
+  if (!existingSha) {
+    const checkRes = await fetch(`${baseUrl}?ref=${encodeURIComponent(branch)}`, {
+      headers: buildHeaders(config.token),
+      cache: 'no-store',
+    });
+    if (checkRes.ok) {
+      const existing = (await checkRes.json()) as { sha?: string };
+      existingSha = existing.sha;
+    } else if (checkRes.status !== 404) {
+      throw new Error(`读取远端文件状态失败（HTTP ${checkRes.status}）`);
+    }
+  }
+
+  const body: Record<string, unknown> = {
+    message: commitMessage,
+    content: base64Content.replace(/\s+/g, ''),
+    branch,
+  };
+  if (existingSha) {
+    body.sha = existingSha;
+  }
+
+  const putRes = await fetch(baseUrl, {
+    method: 'PUT',
+    headers: buildHeaders(config.token),
+    body: JSON.stringify(body),
+  });
+  if (putRes.status === 409) {
+    throw new Error(`远端文件 ${targetPath} 已被其他设备更新（冲突 HTTP 409），请重新同步重试`);
+  }
+  if (!putRes.ok) {
+    const errText = await putRes.text().catch(() => '');
+    throw new Error(
+      `写入远端文件 ${targetPath} 失败（HTTP ${putRes.status}）${errText ? `: ${errText.slice(0, 120)}` : ''}`
+    );
+  }
+  const result = (await putRes.json()) as { content?: { sha?: string } };
+  return { sha: result.content?.sha ?? '' };
+}
+
+export async function deleteGitHubFile(
+  config: GitHubSyncConfig,
+  path: string,
+  commitMessage: string,
+  sha?: string
+): Promise<void> {
+  validateRepoConfig(config);
+  const targetPath = path.trim();
+  if (!targetPath) return;
+  const branch = config.branch.trim() || 'main';
+  const baseUrl = contentsUrlForPath(config, targetPath);
+
+  let targetSha = sha;
+  if (!targetSha) {
+    const checkRes = await fetch(`${baseUrl}?ref=${encodeURIComponent(branch)}`, {
+      headers: buildHeaders(config.token),
+      cache: 'no-store',
+    });
+    if (checkRes.status === 404) {
+      return;
+    }
+    if (!checkRes.ok) {
+      throw new Error(`读取待删除文件状态失败（HTTP ${checkRes.status}）`);
+    }
+    const existing = (await checkRes.json()) as { sha?: string };
+    targetSha = existing.sha;
+    if (!targetSha) return;
+  }
+
+  const delRes = await fetch(baseUrl, {
+    method: 'DELETE',
+    headers: buildHeaders(config.token),
+    body: JSON.stringify({
+      message: commitMessage,
+      sha: targetSha,
+      branch,
+    }),
+  });
+  if (delRes.status === 404) {
+    return;
+  }
+  if (!delRes.ok) {
+    const errText = await delRes.text().catch(() => '');
+    throw new Error(
+      `删除远端文件 ${targetPath} 失败（HTTP ${delRes.status}）${errText ? `: ${errText.slice(0, 120)}` : ''}`
+    );
+  }
 }

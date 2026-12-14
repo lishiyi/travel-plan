@@ -5,6 +5,7 @@ import type {
   ThemeMode,
   ThemePaletteId,
   Trip,
+  WorkspaceSyncLocalMeta,
 } from '../types/trip';
 
 const PREF_THEME_KEY = 'tp_theme_mode';
@@ -12,6 +13,7 @@ const PREF_MAP_KEY = 'tp_map_app';
 const PREF_COLOR_STYLE_KEY = 'tp_color_style';
 const PREF_PALETTE_KEY = 'tp_palette_id';
 const ACTIVE_TRIP_KEY = 'tp_active_trip_id';
+const WORKSPACE_META_KEY = 'tp_workspace_meta_v1';
 
 const VALID_PALETTE_IDS: ReadonlySet<string> = new Set<ThemePaletteId>([
   'trip',
@@ -47,6 +49,104 @@ export function loadActiveTripId(): string | null {
 
 export function saveActiveTripId(id: string): void {
   localStorage.setItem(ACTIVE_TRIP_KEY, id);
+}
+
+function sanitizeStringRecord(input: unknown): Record<string, string> {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    return {};
+  }
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(input as Record<string, unknown>)) {
+    if (typeof v === 'string' && k.trim()) {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
+// Local workspace sync metadata only — strictly excludes GitHub PAT or credentials.
+export function loadWorkspaceMeta(): WorkspaceSyncLocalMeta {
+  const fallback: WorkspaceSyncLocalMeta = {
+    preferencesUpdatedAt: '',
+    deletedTrips: {},
+    tripPaths: {},
+  };
+  try {
+    const raw = localStorage.getItem(WORKSPACE_META_KEY);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return fallback;
+    }
+    return {
+      preferencesUpdatedAt:
+        typeof parsed.preferencesUpdatedAt === 'string' ? parsed.preferencesUpdatedAt : '',
+      deletedTrips: sanitizeStringRecord(parsed.deletedTrips),
+      tripPaths: sanitizeStringRecord(parsed.tripPaths),
+      lastSyncedAt: typeof parsed.lastSyncedAt === 'string' ? parsed.lastSyncedAt : undefined,
+      lastSyncSummary:
+        typeof parsed.lastSyncSummary === 'string' ? parsed.lastSyncSummary : undefined,
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+export function saveWorkspaceMeta(meta: WorkspaceSyncLocalMeta): void {
+  const safePayload: WorkspaceSyncLocalMeta = {
+    preferencesUpdatedAt: typeof meta.preferencesUpdatedAt === 'string' ? meta.preferencesUpdatedAt : '',
+    deletedTrips: sanitizeStringRecord(meta.deletedTrips),
+    tripPaths: sanitizeStringRecord(meta.tripPaths),
+    ...(meta.lastSyncedAt ? { lastSyncedAt: meta.lastSyncedAt } : {}),
+    ...(meta.lastSyncSummary ? { lastSyncSummary: meta.lastSyncSummary } : {}),
+  };
+  localStorage.setItem(WORKSPACE_META_KEY, JSON.stringify(safePayload));
+}
+
+export function touchPreferencesUpdatedAt(): string {
+  const meta = loadWorkspaceMeta();
+  const now = new Date().toISOString();
+  saveWorkspaceMeta({
+    ...meta,
+    preferencesUpdatedAt: now,
+  });
+  return now;
+}
+
+export function recordTripDeleted(tripId: string): void {
+  if (!tripId) return;
+  const meta = loadWorkspaceMeta();
+  saveWorkspaceMeta({
+    ...meta,
+    deletedTrips: {
+      ...meta.deletedTrips,
+      [tripId]: new Date().toISOString(),
+    },
+  });
+}
+
+export function clearTripDeleted(tripId: string): void {
+  if (!tripId) return;
+  const meta = loadWorkspaceMeta();
+  if (!(tripId in meta.deletedTrips)) return;
+  const nextDeleted = { ...meta.deletedTrips };
+  delete nextDeleted[tripId];
+  saveWorkspaceMeta({
+    ...meta,
+    deletedTrips: nextDeleted,
+  });
+}
+
+export function setTripRemotePath(tripId: string, path: string): void {
+  if (!tripId || !path.trim()) return;
+  const meta = loadWorkspaceMeta();
+  saveWorkspaceMeta({
+    ...meta,
+    tripPaths: {
+      ...meta.tripPaths,
+      [tripId]: path.trim(),
+    },
+  });
 }
 
 export async function copyToClipboard(text: string): Promise<boolean> {

@@ -28,6 +28,7 @@ import {
 import { useApp, type VaultFilterMode } from '../../context/AppContext';
 import type { VaultDocument } from '../../types/trip';
 import { deleteBlob, getBlob, saveBlob } from '../../lib/db';
+import { compressVoucherImage, formatByteSize } from '../../lib/imageCompress';
 import { buildMapUrl, buildTelUrl, buildWhatsAppUrl, generateId } from '../../lib/ios';
 import { resolveBookingVisual, resolveDocumentVisual } from '../../lib/icons';
 import { useCopyFeedback } from '../../lib/useCopyFeedback';
@@ -177,11 +178,13 @@ export const VaultTab: React.FC = () => {
     const blobKey = generateId('blob');
 
     try {
+      const compressed = await compressVoucherImage(file, file.name);
+      const savedMimeType = compressed.mimeType || 'image/png';
       await saveBlob({
         key: blobKey,
-        blob: file,
-        mimeType: file.type || 'image/png',
-        name: file.name,
+        blob: compressed.blob,
+        mimeType: savedMimeType,
+        name: compressed.name,
         createdAt: new Date().toISOString(),
       });
       if (oldBlobKey) {
@@ -196,14 +199,24 @@ export const VaultTab: React.FC = () => {
               ? {
                   ...d,
                   blobKey,
-                  mimeType: file.type || 'image/png',
+                  mimeType: savedMimeType,
                   createdAt: new Date().toISOString(),
                 }
               : d
           ),
         },
       }));
-      showToast('已存入本机离线凭证库', 'success');
+      if (
+        compressed.originalSize > 0 &&
+        compressed.compressedSize < compressed.originalSize * 0.8
+      ) {
+        showToast(
+          `已压缩并存入离线票夹（${formatByteSize(compressed.originalSize)} → ${formatByteSize(compressed.compressedSize)}）`,
+          'success'
+        );
+      } else {
+        showToast('已存入本机离线凭证库', 'success');
+      }
     } catch {
       showToast('图片保存失败，请重试', 'error');
     }
@@ -216,16 +229,27 @@ export const VaultTab: React.FC = () => {
 
     let blobKey: string | undefined;
     let mimeType: string | undefined;
+    let compressedInfo: { originalSize: number; compressedSize: number } | null = null;
     if (newDocFile) {
-      blobKey = generateId('blob');
-      mimeType = newDocFile.type || 'image/png';
-      await saveBlob({
-        key: blobKey,
-        blob: newDocFile,
-        mimeType,
-        name: newDocFile.name,
-        createdAt: new Date().toISOString(),
-      });
+      try {
+        const compressed = await compressVoucherImage(newDocFile, newDocFile.name);
+        blobKey = generateId('blob');
+        mimeType = compressed.mimeType || 'image/png';
+        compressedInfo = {
+          originalSize: compressed.originalSize,
+          compressedSize: compressed.compressedSize,
+        };
+        await saveBlob({
+          key: blobKey,
+          blob: compressed.blob,
+          mimeType,
+          name: compressed.name,
+          createdAt: new Date().toISOString(),
+        });
+      } catch {
+        showToast('图片保存失败，请重试', 'error');
+        return;
+      }
     }
 
     updateActiveTrip((prev) => ({
@@ -252,7 +276,18 @@ export const VaultTab: React.FC = () => {
     setNewDocCategory('qr');
     setNewDocFile(null);
     setNewDocOpen(false);
-    showToast('已添加离线凭证条目', 'success');
+    if (
+      compressedInfo &&
+      compressedInfo.originalSize > 0 &&
+      compressedInfo.compressedSize < compressedInfo.originalSize * 0.8
+    ) {
+      showToast(
+        `已压缩并存入离线票夹（${formatByteSize(compressedInfo.originalSize)} → ${formatByteSize(compressedInfo.compressedSize)}）`,
+        'success'
+      );
+    } else {
+      showToast('已添加离线凭证条目', 'success');
+    }
   };
 
   const handleDeleteDoc = async (doc: VaultDocument) => {

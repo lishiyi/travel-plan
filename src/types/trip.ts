@@ -311,3 +311,60 @@ export interface GitHubSyncConfig {
   token: string;
   encryptBeforePush: boolean;
 }
+
+export interface WorkspaceBlobMeta {
+  path: string;
+  mimeType: string;
+  name?: string;
+  createdAt: string;
+  size: number;
+  encrypted?: boolean;
+}
+
+export interface WorkspaceManifest {
+  format: 'travel-plan-workspace';
+  version: 1;
+  updatedAt: string;
+  activeTripId: string | null;
+  preferences: AppPreferences;
+  preferencesUpdatedAt: string;
+  deletedTrips: Record<string, string>;
+  tripPaths: Record<string, string>;
+  blobs: Record<string, WorkspaceBlobMeta>;
+}
+
+export interface WorkspaceBackupBundle {
+  format: 'travel-plan-workspace-backup';
+  version: 1;
+  exportedAt: string;
+  activeTripId: string | null;
+  preferences: AppPreferences;
+  trips: Trip[];
+  blobs: Array<{
+    key: string;
+    mimeType: string;
+    name?: string;
+    createdAt: string;
+    dataBase64: string;
+  }>;
+}
+
+export interface WorkspaceSyncLocalMeta {
+  preferencesUpdatedAt: string;
+  deletedTrips: Record<string, string>;
+  tripPaths: Record<string, string>;
+  lastSyncedAt?: string;
+  lastSyncSummary?: string;
+}
+
+export interface WorkspaceSyncResult {
+  pushedTrips: number;
+  pulledTrips: number;
+  deletedLocalTrips: number;
+  deletedRemoteTrips: number;
+  uploadedBlobs: number;
+  downloadedBlobs: number;
+  prefsDirection: 'pushed' | 'pulled' | 'unchanged';
+  syncedAt: string;
+  summary: string;
+}
