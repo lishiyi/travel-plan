@@ -2,6 +2,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import {
   Archive,
   Check,
+  ChevronDown,
   CloudDownload,
   CloudUpload,
   Copy,
@@ -103,6 +104,7 @@ export const TripsTab: React.FC = () => {
   const [syncConfig, setSyncConfig] = useState<GitHubSyncConfig>(() => loadGitHubSyncConfig());
   const [showToken, setShowToken] = useState(false);
   const [syncOpen, setSyncOpen] = useState(false);
+  const [archivedOpen, setArchivedOpen] = useState(false);
   const [syncBusy, setSyncBusy] = useState<'test' | 'push' | 'pull' | 'list' | null>(null);
   const [syncStatusMsg, setSyncStatusMsg] = useState<string>('');
   const [pushPassOpen, setPushPassOpen] = useState(false);
@@ -539,10 +541,25 @@ export const TripsTab: React.FC = () => {
 
           {archivedTrips.length > 0 && (
             <div className="space-y-2.5 pt-2">
-              <h3 className="text-xs font-bold text-[#5B6472] dark:text-[#9CA3AF]">
-                已归档行程（{archivedTrips.length}）
-              </h3>
-              {archivedTrips.map(renderTripCard)}
+              <button
+                type="button"
+                onClick={() => setArchivedOpen((v) => !v)}
+                aria-expanded={archivedOpen}
+                className="w-full min-h-[44px] px-1 flex items-center justify-between text-xs font-bold text-[#5B6472] dark:text-[#9CA3AF]"
+              >
+                <span className="flex items-center gap-1.5">
+                  <Archive className="w-3.5 h-3.5" />
+                  已归档行程（{archivedTrips.length}）
+                </span>
+                <ChevronDown
+                  className={`w-4 h-4 shrink-0 transition-transform ${
+                    archivedOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+              {archivedOpen && (
+                <div className="space-y-2.5">{archivedTrips.map(renderTripCard)}</div>
+              )}
             </div>
           )}
         </section>
