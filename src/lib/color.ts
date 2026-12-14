@@ -1,3 +1,5 @@
+import type { ThemePaletteId } from '../types/trip';
+
 interface RgbColor {
   r: number;
   g: number;
@@ -16,6 +18,65 @@ export interface AccentPalette {
   accentText: string;
   accentSoft: string;
 }
+
+export interface ThemeTokens extends AccentPalette {
+  heroFrom: string;
+  heroTo: string;
+  accentSecondary: string;
+  accentTint: string;
+}
+
+export interface ThemePalettePreset {
+  id: Exclude<ThemePaletteId, 'trip'>;
+  name: string;
+  description: string;
+  accent: string;
+  heroFrom: string;
+  heroTo: string;
+}
+
+export const THEME_PALETTES: ThemePalettePreset[] = [
+  {
+    id: 'caribbean',
+    name: '加勒比海风',
+    description: '晴空蓝 × 蒂芙尼青绿',
+    accent: '#0284C7',
+    heroFrom: '#0284C7',
+    heroTo: '#0D9488',
+  },
+  {
+    id: 'kyoto',
+    name: '京都秋枫',
+    description: '朱砂红 × 暖琥珀金',
+    accent: '#C84B31',
+    heroFrom: '#C84B31',
+    heroTo: '#D97706',
+  },
+  {
+    id: 'sunset',
+    name: '日落珊瑚',
+    description: '珊瑚橘 × 晚霞玫红',
+    accent: '#E11D48',
+    heroFrom: '#EA580C',
+    heroTo: '#DB2777',
+  },
+  {
+    id: 'rainforest',
+    name: '热带雨林',
+    description: '翡翠绿 × 碧海青',
+    accent: '#059669',
+    heroFrom: '#059669',
+    heroTo: '#0D9488',
+  },
+  {
+    id: 'aurora',
+    name: '午夜极光',
+    description: '皇家靛蓝 × 极光紫罗兰',
+    accent: '#4F46E5',
+    heroFrom: '#4338CA',
+    heroTo: '#7C3AED',
+  },
+];
 
 const DEFAULT_ACCENT = '#C84B31';
 const WHITE: RgbColor = { r: 255, g: 255, b: 255 };
@@ -161,6 +222,29 @@ function adjustLightnessForContrast(
   return best;
 }
 
+function harmonizeGradientStop(base: RgbColor, hueShiftDeg = 26): RgbColor {
+  const { h, s, l } = rgbToHsl(base);
+  return hslToRgb({
+    h: (h + hueShiftDeg + 360) % 360,
+    s: Math.min(0.88, Math.max(0.42, s)),
+    l: Math.min(0.54, Math.max(0.32, l)),
+  });
+}
+
+function stabilizeHeroStop(base: RgbColor, isDark: boolean): RgbColor {
+  const candidate = isDark
+    ? (() => {
+        const { h, s, l } = rgbToHsl(base);
+        return hslToRgb({
+          h,
+          s: Math.max(0.28, s * 0.88),
+          l: Math.max(0.24, Math.min(l * 0.88, 0.42)),
+        });
+      })()
+    : base;
+  return adjustLightnessForContrast(candidate, [WHITE], 'darken', 4.5);
+}
+
 /**
  * Derive WCAG 2.1 AA (>= 4.5:1) adaptive CSS accent tokens from a trip's accentColor.
  */
@@ -178,5 +262,47 @@ export function deriveAccentPalette(accentColor: string | undefined, isDark: boo
     accentBtn: rgbToHex(accentBtnRgb),
     accentText: rgbToHex(accentTextRgb),
     accentSoft: `rgba(${baseRgb.r}, ${baseRgb.g}, ${baseRgb.b}, ${alpha})`,
+  };
+}
+
+/**
+ * Derive full WCAG-checked dual-color theme tokens for either a preset palette or the active trip's accentColor.
+ */
+export function deriveThemeTokens(
+  accentColor: string | undefined,
+  paletteId: ThemePaletteId,
+  isDark: boolean
+): ThemeTokens {
+  const preset = paletteId !== 'trip' ? THEME_PALETTES.find((p) => p.id === paletteId) : undefined;
+  const effectiveAccentHex = preset ? preset.accent : accentColor;
+  const basePalette = deriveAccentPalette(effectiveAccentHex, isDark);
+  const baseRgb = parseHexColor(effectiveAccentHex);
+
+  const rawFromRgb = preset ? parseHexColor(preset.heroFrom) : baseRgb;
+  const rawToRgb = preset ? parseHexColor(preset.heroTo) : harmonizeGradientStop(baseRgb, 26);
+
+  const heroFromRgb = stabilizeHeroStop(rawFromRgb, isDark);
+  const heroToRgb = stabilizeHeroStop(rawToRgb, isDark);
+  const tintAlpha = isDark ? 0.1 : 0.05;
+
+  return {
+    ...basePalette,
+    heroFrom: rgbToHex(heroFromRgb),
+    heroTo: rgbToHex(heroToRgb),
+    accentSecondary: rgbToHex(heroToRgb),
+    accentTint: `rgba(${baseRgb.r}, ${baseRgb.g}, ${baseRgb.b}, ${tintAlpha})`,
+  };
+}
+
+/**
+ * Derive a dual-color preview swatch gradient for the active trip's accentColor.
+ */
+export function deriveTripPreviewGradient(accentColor?: string): { from: string; to: string } {
+  const baseRgb = parseHexColor(accentColor);
+  const fromRgb = adjustLightnessForContrast(baseRgb, [WHITE], 'darken', 4.5);
+  const toRgb = adjustLightnessForContrast(harmonizeGradientStop(baseRgb, 26), [WHITE], 'darken', 4.5);
+  return {
+    from: rgbToHex(fromRgb),
+    to: rgbToHex(toRgb),
   };
 }

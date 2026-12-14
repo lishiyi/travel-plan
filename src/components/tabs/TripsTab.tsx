@@ -17,6 +17,7 @@ import {
   Map,
   Moon,
   NotebookPen,
+  Palette,
   RefreshCw,
   Share,
   ShieldCheck,
@@ -27,12 +28,15 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import type {
+  ColorStyleMode,
   EncryptedTripEnvelope,
   GitHubSyncConfig,
   MapAppPreference,
   ThemeMode,
+  ThemePaletteId,
   Trip,
 } from '../../types/trip';
+import { THEME_PALETTES, deriveTripPreviewGradient } from '../../lib/color';
 import { decryptTrip, encryptTrip, isEncryptedEnvelope } from '../../lib/crypto';
 import { validateTripObject } from '../../lib/db';
 import {
@@ -107,6 +111,10 @@ export const TripsTab: React.FC = () => {
   const [pullingPath, setPullingPath] = useState<string | null>(null);
 
   const standaloneMode = useMemo(() => isIosStandalone(), []);
+  const tripSwatch = useMemo(
+    () => deriveTripPreviewGradient(activeTrip?.accentColor),
+    [activeTrip?.accentColor]
+  );
 
   const activeTrips = trips.filter((t) => t.status !== 'archived');
   const archivedTrips = trips.filter((t) => t.status === 'archived');
@@ -894,6 +902,127 @@ export const TripsTab: React.FC = () => {
                   >
                     <Icon className="w-3.5 h-3.5" />
                     {label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Color Style Mode */}
+          <div className="space-y-1.5">
+            <p className="text-xs font-semibold text-[#5B6472] dark:text-[#9CA3AF]">色彩风格</p>
+            <div className="grid grid-cols-2 gap-2">
+              {(
+                [
+                  {
+                    key: 'vibrant' as ColorStyleMode,
+                    label: '多彩（推荐）',
+                    toastMsg: '已切换为多彩度假风',
+                  },
+                  {
+                    key: 'minimal' as ColorStyleMode,
+                    label: '素雅',
+                    toastMsg: '已切换为素雅极简风',
+                  },
+                ] as const
+              ).map(({ key, label, toastMsg }) => {
+                const selected = preferences.colorStyle === key;
+                return (
+                  <button
+                    key={key}
+                    id={`color-style-btn-${key}`}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => {
+                      updatePreferences({ colorStyle: key });
+                      showToast(toastMsg, 'success');
+                    }}
+                    className={`min-h-[44px] px-3 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 border transition-all ${
+                      selected
+                        ? key === 'vibrant'
+                          ? 'bg-[var(--accent-btn)] text-white border-[var(--accent-btn)] shadow-xs'
+                          : 'bg-[#14181F] text-white border-[#14181F] dark:bg-[#F3F4F6] dark:text-[#14181F] dark:border-[#F3F4F6]'
+                        : 'border-black/10 dark:border-white/15 text-[#5B6472] dark:text-[#D1D5DB]'
+                    }`}
+                  >
+                    {key === 'vibrant' ? (
+                      <Palette className="w-3.5 h-3.5 shrink-0" />
+                    ) : (
+                      <span
+                        aria-hidden="true"
+                        className={`w-3 h-3 rounded-full border shrink-0 ${
+                          selected
+                            ? 'border-current bg-current/25'
+                            : 'border-[#5B6472]/50 dark:border-[#9CA3AF]/60 bg-black/[0.06] dark:bg-white/[0.1]'
+                        }`}
+                      />
+                    )}
+                    <span>{label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Travel Atmosphere Palette Selector */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-[#5B6472] dark:text-[#9CA3AF]">主题氛围色盘</p>
+              <span className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF]">
+                {preferences.paletteId === 'trip'
+                  ? '跟随当前行程主色'
+                  : THEME_PALETTES.find((p) => p.id === preferences.paletteId)?.description}
+              </span>
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              {(
+                [
+                  {
+                    id: 'trip' as ThemePaletteId,
+                    name: '跟随行程',
+                    from: tripSwatch.from,
+                    to: tripSwatch.to,
+                  },
+                  ...THEME_PALETTES.map((p) => ({
+                    id: p.id as ThemePaletteId,
+                    name: p.name,
+                    from: p.heroFrom,
+                    to: p.heroTo,
+                  })),
+                ] as Array<{ id: ThemePaletteId; name: string; from: string; to: string }>
+              ).map((item) => {
+                const selected = preferences.paletteId === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    id={`palette-btn-${item.id}`}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => {
+                      updatePreferences({ paletteId: item.id });
+                      showToast(
+                        item.id === 'trip' ? '已切换为跟随行程主色' : `已切换氛围色盘：${item.name}`,
+                        'success'
+                      );
+                    }}
+                    className={`relative min-h-[58px] px-2 py-2 rounded-xl border flex flex-col items-center justify-center gap-1.5 text-center transition-all active:scale-[0.98] ${
+                      selected
+                        ? 'border-[var(--accent-btn)] bg-[var(--accent-soft)] text-[var(--accent-text)] shadow-xs'
+                        : 'border-black/10 dark:border-white/12 bg-black/[0.015] dark:bg-white/[0.03] text-[#14181F] dark:text-[#E5E7EB]'
+                    }`}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="w-6 h-6 rounded-full shadow-xs ring-2 ring-white/80 dark:ring-black/30 flex items-center justify-center"
+                      style={{
+                        background: `linear-gradient(135deg, ${item.from} 0%, ${item.to} 100%)`,
+                      }}
+                    >
+                      {selected && <Check className="w-3.5 h-3.5 text-white stroke-[3]" />}
+                    </span>
+                    <span className="text-[11px] font-semibold leading-tight truncate max-w-full">
+                      {item.name}
+                    </span>
                   </button>
                 );
               })}

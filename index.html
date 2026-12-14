@@ -39,6 +39,8 @@
             window.navigator.standalone === true ||
             window.matchMedia('(display-mode: standalone)').matches;
           if (isStandalone) document.documentElement.dataset.standalone = 'true';
+          var colorStyle = localStorage.getItem('tp_color_style');
+          document.documentElement.dataset.colorStyle = colorStyle === 'minimal' ? 'minimal' : 'vibrant';
         } catch (e) {}
       })();
     </script>

@@ -7,6 +7,10 @@
   --accent-btn: #C84B31;
   --accent-text: #BE452C;
   --accent-soft: rgba(200, 75, 49, 0.12);
+  --hero-from: #C84B31;
+  --hero-to: #B46205;
+  --accent-secondary: #B46205;
+  --accent-tint: rgba(200, 75, 49, 0.05);
   --surface-canvas: #F7F6F2;
   --surface-card: #FFFFFF;
   --surface-subtle: #EFEDE7;
@@ -19,6 +23,10 @@
   --accent-btn: #C84B31;
   --accent-text: #E27159;
   --accent-soft: rgba(200, 75, 49, 0.18);
+  --hero-from: #A93F2A;
+  --hero-to: #9A5409;
+  --accent-secondary: #9A5409;
+  --accent-tint: rgba(200, 75, 49, 0.1);
   --surface-canvas: #0D1015;
   --surface-card: #161A22;
   --surface-subtle: #1E2430;
@@ -120,6 +128,24 @@ html[data-standalone="true"] {
 
 .dark .surface-card {
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 6px 20px rgba(0, 0, 0, 0.25);
+}
+
+.hero-gradient {
+  background: linear-gradient(135deg, var(--hero-from) 0%, var(--hero-to) 100%);
+}
+
+html[data-color-style="minimal"] .vibrant-only {
+  display: none;
+}
+
+html[data-color-style="minimal"] .hero-gradient {
+  background: var(--surface-card);
+}
+
+html[data-color-style="minimal"] .vibrant-surface-reset {
+  background-color: var(--surface-card) !important;
+  background-image: none !important;
+  border-color: var(--hairline) !important;
 }
 
 .top-header-bar {

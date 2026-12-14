@@ -1,20 +1,44 @@
-import type { AppPreferences, MapAppPreference, ThemeMode, Trip } from '../types/trip';
+import type {
+  AppPreferences,
+  ColorStyleMode,
+  MapAppPreference,
+  ThemeMode,
+  ThemePaletteId,
+  Trip,
+} from '../types/trip';
 
 const PREF_THEME_KEY = 'tp_theme_mode';
 const PREF_MAP_KEY = 'tp_map_app';
+const PREF_COLOR_STYLE_KEY = 'tp_color_style';
+const PREF_PALETTE_KEY = 'tp_palette_id';
 const ACTIVE_TRIP_KEY = 'tp_active_trip_id';
+
+const VALID_PALETTE_IDS: ReadonlySet<string> = new Set<ThemePaletteId>([
+  'trip',
+  'caribbean',
+  'kyoto',
+  'sunset',
+  'rainforest',
+  'aurora',
+]);
 
 export function loadPreferences(): AppPreferences {
   const themeRaw = localStorage.getItem(PREF_THEME_KEY);
   const mapRaw = localStorage.getItem(PREF_MAP_KEY);
+  const colorStyleRaw = localStorage.getItem(PREF_COLOR_STYLE_KEY);
+  const paletteRaw = localStorage.getItem(PREF_PALETTE_KEY);
   const theme: ThemeMode = themeRaw === 'light' || themeRaw === 'dark' || themeRaw === 'system' ? themeRaw : 'system';
   const mapApp: MapAppPreference = mapRaw === 'google' || mapRaw === 'apple' ? mapRaw : 'apple';
-  return { theme, mapApp };
+  const colorStyle: ColorStyleMode = colorStyleRaw === 'minimal' || colorStyleRaw === 'vibrant' ? colorStyleRaw : 'vibrant';
+  const paletteId: ThemePaletteId = paletteRaw && VALID_PALETTE_IDS.has(paletteRaw) ? (paletteRaw as ThemePaletteId) : 'trip';
+  return { theme, mapApp, colorStyle, paletteId };
 }
 
 export function savePreferences(prefs: AppPreferences): void {
   localStorage.setItem(PREF_THEME_KEY, prefs.theme);
   localStorage.setItem(PREF_MAP_KEY, prefs.mapApp);
+  localStorage.setItem(PREF_COLOR_STYLE_KEY, prefs.colorStyle);
+  localStorage.setItem(PREF_PALETTE_KEY, prefs.paletteId);
 }
 
 export function loadActiveTripId(): string | null {

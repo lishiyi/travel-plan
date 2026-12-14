@@ -39,10 +39,12 @@ const AppShell: React.FC = () => {
     setActiveTab,
     activeTrip,
     focusedHotelId,
+    preferences,
     loading,
     pendingUpdate,
     applyPendingUpdate,
   } = useApp();
+  const isVibrant = preferences.colorStyle === 'vibrant';
   const [shieldSettled, setShieldSettled] = useState(false);
   const prevTabRef = useRef<TabKey>(activeTab);
 
@@ -143,16 +145,22 @@ const AppShell: React.FC = () => {
                     : 'text-[#5B6472] dark:text-[#9CA3AF] font-medium'
                 }`}
               >
-                <span className="relative inline-flex items-center justify-center">
-                  <Icon className={`w-[22px] h-[22px] transition-transform ${selected ? 'scale-105' : ''}`} />
-                  {badgeCount > 0 && (
-                    <span
-                      aria-label={`${badgeCount} 项重要行前待办未完成`}
-                      className="absolute -top-1.5 -right-2.5 min-w-[16px] h-[16px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold leading-none flex items-center justify-center tabular-nums ring-2 ring-[var(--surface-canvas)]"
-                    >
-                      {badgeText}
-                    </span>
-                  )}
+                <span
+                  className={`relative inline-flex items-center justify-center rounded-full transition-all duration-200 ${
+                    selected && isVibrant ? 'px-3.5 py-1 bg-[var(--accent-soft)]' : 'px-1.5 py-0.5'
+                  }`}
+                >
+                  <span className="relative inline-flex items-center justify-center">
+                    <Icon className={`w-[22px] h-[22px] transition-transform ${selected ? 'scale-105' : ''}`} />
+                    {badgeCount > 0 && (
+                      <span
+                        aria-label={`${badgeCount} 项重要行前待办未完成`}
+                        className="absolute -top-1.5 -right-2.5 min-w-[16px] h-[16px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold leading-none flex items-center justify-center tabular-nums ring-2 ring-[var(--surface-canvas)]"
+                      >
+                        {badgeText}
+                      </span>
+                    )}
+                  </span>
                 </span>
                 <span className="text-[11px] leading-tight tracking-tight">{label}</span>
               </button>

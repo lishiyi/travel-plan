@@ -293,10 +293,14 @@ export interface EncryptedTripEnvelope {
 
 export type ThemeMode = 'system' | 'light' | 'dark';
 export type MapAppPreference = 'apple' | 'google';
+export type ColorStyleMode = 'vibrant' | 'minimal';
+export type ThemePaletteId = 'trip' | 'caribbean' | 'kyoto' | 'sunset' | 'rainforest' | 'aurora';
 
 export interface AppPreferences {
   theme: ThemeMode;
   mapApp: MapAppPreference;
+  colorStyle: ColorStyleMode;
+  paletteId: ThemePaletteId;
 }
 
 export interface GitHubSyncConfig {

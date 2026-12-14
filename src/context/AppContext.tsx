@@ -1,7 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { AppPreferences, Trip } from '../types/trip';
 import { createDemoTrip } from '../data/demoTrip';
-import { deriveAccentPalette } from '../lib/color';
+import { deriveThemeTokens } from '../lib/color';
 import { deleteTrip, getAllTrips, saveTrip } from '../lib/db';
 import {
   checkForDeltaUpdate,
@@ -340,15 +340,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [trips, activeTripId]
   );
 
-  // Sync dynamic WCAG-compliant accent color CSS variables
+  // Sync dynamic WCAG-compliant theme palette & color style tokens
   useEffect(() => {
-    const palette = deriveAccentPalette(activeTrip?.accentColor, resolvedDark);
-    const rootStyle = document.documentElement.style;
-    rootStyle.setProperty('--accent', palette.accent);
-    rootStyle.setProperty('--accent-btn', palette.accentBtn);
-    rootStyle.setProperty('--accent-text', palette.accentText);
-    rootStyle.setProperty('--accent-soft', palette.accentSoft);
-  }, [activeTrip?.accentColor, resolvedDark]);
+    const tokens = deriveThemeTokens(activeTrip?.accentColor, preferences.paletteId, resolvedDark);
+    const root = document.documentElement;
+    const rootStyle = root.style;
+    rootStyle.setProperty('--accent', tokens.accent);
+    rootStyle.setProperty('--accent-btn', tokens.accentBtn);
+    rootStyle.setProperty('--accent-text', tokens.accentText);
+    rootStyle.setProperty('--accent-soft', tokens.accentSoft);
+    rootStyle.setProperty('--hero-from', tokens.heroFrom);
+    rootStyle.setProperty('--hero-to', tokens.heroTo);
+    rootStyle.setProperty('--accent-secondary', tokens.accentSecondary);
+    rootStyle.setProperty('--accent-tint', tokens.accentTint);
+    root.dataset.colorStyle = preferences.colorStyle;
+  }, [activeTrip?.accentColor, preferences.paletteId, preferences.colorStyle, resolvedDark]);
 
   const updatePreferences = useCallback((patch: Partial<AppPreferences>) => {
     setPreferences((prev) => {

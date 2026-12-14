@@ -48,6 +48,9 @@ export interface SemanticVisual {
   label: string;
   badgeCls: string;
   pillCls: string;
+  stripCls: string;
+  tintCls: string;
+  dotCls: string;
 }
 
 export interface ExpenseVisual extends SemanticVisual {
@@ -71,42 +74,63 @@ const TRANSPORT_VISUALS: Record<TransportMode, SemanticVisual> = {
     label: '航班',
     badgeCls: 'bg-indigo-500/12 text-indigo-700 dark:bg-indigo-400/18 dark:text-indigo-300',
     pillCls: 'bg-indigo-500/12 text-indigo-700 dark:bg-indigo-400/18 dark:text-indigo-300',
+    stripCls: 'bg-indigo-500',
+    tintCls: 'bg-indigo-500/[0.045] dark:bg-indigo-400/[0.07]',
+    dotCls: 'border-indigo-500 bg-indigo-500/15 dark:border-indigo-400 dark:bg-indigo-400/20',
   },
   ferry: {
     icon: Ship,
     label: '渡轮',
     badgeCls: 'bg-cyan-500/12 text-cyan-700 dark:bg-cyan-400/18 dark:text-cyan-300',
     pillCls: 'bg-cyan-500/12 text-cyan-700 dark:bg-cyan-400/18 dark:text-cyan-300',
+    stripCls: 'bg-cyan-500',
+    tintCls: 'bg-cyan-500/[0.045] dark:bg-cyan-400/[0.07]',
+    dotCls: 'border-cyan-500 bg-cyan-500/15 dark:border-cyan-400 dark:bg-cyan-400/20',
   },
   subway: {
     icon: TramFront,
     label: '地铁',
     badgeCls: 'bg-violet-500/12 text-violet-700 dark:bg-violet-400/18 dark:text-violet-300',
     pillCls: 'bg-violet-500/12 text-violet-700 dark:bg-violet-400/18 dark:text-violet-300',
+    stripCls: 'bg-violet-500',
+    tintCls: 'bg-violet-500/[0.045] dark:bg-violet-400/[0.07]',
+    dotCls: 'border-violet-500 bg-violet-500/15 dark:border-violet-400 dark:bg-violet-400/20',
   },
   train: {
     icon: TrainFront,
     label: '火车',
     badgeCls: 'bg-blue-600/12 text-blue-800 dark:bg-blue-400/18 dark:text-blue-300',
     pillCls: 'bg-blue-600/12 text-blue-800 dark:bg-blue-400/18 dark:text-blue-300',
+    stripCls: 'bg-blue-600',
+    tintCls: 'bg-blue-600/[0.045] dark:bg-blue-400/[0.07]',
+    dotCls: 'border-blue-600 bg-blue-600/15 dark:border-blue-400 dark:bg-blue-400/20',
   },
   bus: {
     icon: Bus,
     label: '公交大巴',
     badgeCls: 'bg-sky-500/12 text-sky-700 dark:bg-sky-400/18 dark:text-sky-300',
     pillCls: 'bg-sky-500/12 text-sky-700 dark:bg-sky-400/18 dark:text-sky-300',
+    stripCls: 'bg-sky-500',
+    tintCls: 'bg-sky-500/[0.045] dark:bg-sky-400/[0.07]',
+    dotCls: 'border-sky-500 bg-sky-500/15 dark:border-sky-400 dark:bg-sky-400/20',
   },
   car: {
     icon: Car,
     label: '汽车',
     badgeCls: 'bg-blue-500/12 text-blue-700 dark:bg-blue-400/18 dark:text-blue-300',
     pillCls: 'bg-blue-500/12 text-blue-700 dark:bg-blue-400/18 dark:text-blue-300',
+    stripCls: 'bg-blue-500',
+    tintCls: 'bg-blue-500/[0.045] dark:bg-blue-400/[0.07]',
+    dotCls: 'border-blue-500 bg-blue-500/15 dark:border-blue-400 dark:bg-blue-400/20',
   },
   walk: {
     icon: Footprints,
     label: '步行',
     badgeCls: 'bg-slate-500/12 text-slate-700 dark:bg-slate-400/18 dark:text-slate-300',
     pillCls: 'bg-slate-500/12 text-slate-700 dark:bg-slate-400/18 dark:text-slate-300',
+    stripCls: 'bg-slate-500',
+    tintCls: 'bg-slate-500/[0.04] dark:bg-slate-400/[0.06]',
+    dotCls: 'border-slate-500 bg-slate-500/15 dark:border-slate-400 dark:bg-slate-400/20',
   },
 };
 
@@ -115,6 +139,9 @@ const FALLBACK_TRANSPORT_VISUAL: SemanticVisual = {
   label: '交通',
   badgeCls: 'bg-sky-500/12 text-sky-700 dark:bg-sky-400/18 dark:text-sky-300',
   pillCls: 'bg-sky-500/12 text-sky-700 dark:bg-sky-400/18 dark:text-sky-300',
+  stripCls: 'bg-sky-500',
+  tintCls: 'bg-sky-500/[0.045] dark:bg-sky-400/[0.07]',
+  dotCls: 'border-sky-500 bg-sky-500/15 dark:border-sky-400 dark:bg-sky-400/20',
 };
 
 const RE_GROUND_TRANSFER =
@@ -209,6 +236,9 @@ export function resolveActivityVisual(
         label: '住宿',
         badgeCls: 'bg-teal-500/12 text-teal-700 dark:bg-teal-400/18 dark:text-teal-300',
         pillCls: 'bg-teal-500/12 text-teal-700 dark:bg-teal-400/18 dark:text-teal-300',
+        stripCls: 'bg-teal-500',
+        tintCls: 'bg-teal-500/[0.045] dark:bg-teal-400/[0.07]',
+        dotCls: 'border-teal-500 bg-teal-500/15 dark:border-teal-400 dark:bg-teal-400/20',
       };
     case 'meal': {
       const isCoffee = RE_COFFEE_MEAL.test(act.title);
@@ -217,6 +247,9 @@ export function resolveActivityVisual(
         label: '餐饮',
         badgeCls: 'bg-orange-500/12 text-orange-700 dark:bg-orange-400/18 dark:text-orange-300',
         pillCls: 'bg-orange-500/12 text-orange-700 dark:bg-orange-400/18 dark:text-orange-300',
+        stripCls: 'bg-orange-500',
+        tintCls: 'bg-orange-500/[0.045] dark:bg-orange-400/[0.07]',
+        dotCls: 'border-orange-500 bg-orange-500/15 dark:border-orange-400 dark:bg-orange-400/20',
       };
     }
     case 'sightseeing':
@@ -225,6 +258,9 @@ export function resolveActivityVisual(
         label: '观光',
         badgeCls: 'bg-purple-500/12 text-purple-700 dark:bg-purple-400/18 dark:text-purple-300',
         pillCls: 'bg-purple-500/12 text-purple-700 dark:bg-purple-400/18 dark:text-purple-300',
+        stripCls: 'bg-purple-500',
+        tintCls: 'bg-purple-500/[0.045] dark:bg-purple-400/[0.07]',
+        dotCls: 'border-purple-500 bg-purple-500/15 dark:border-purple-400 dark:bg-purple-400/20',
       };
     case 'activity': {
       const isWater = RE_WATER_ACTIVITY.test(`${act.title} ${act.summary}`);
@@ -233,6 +269,9 @@ export function resolveActivityVisual(
         label: '体验',
         badgeCls: 'bg-rose-500/12 text-rose-700 dark:bg-rose-400/18 dark:text-rose-300',
         pillCls: 'bg-rose-500/12 text-rose-700 dark:bg-rose-400/18 dark:text-rose-300',
+        stripCls: 'bg-rose-500',
+        tintCls: 'bg-rose-500/[0.045] dark:bg-rose-400/[0.07]',
+        dotCls: 'border-rose-500 bg-rose-500/15 dark:border-rose-400 dark:bg-rose-400/20',
       };
     }
     case 'shopping':
@@ -241,6 +280,9 @@ export function resolveActivityVisual(
         label: '购物',
         badgeCls: 'bg-pink-500/12 text-pink-700 dark:bg-pink-400/18 dark:text-pink-300',
         pillCls: 'bg-pink-500/12 text-pink-700 dark:bg-pink-400/18 dark:text-pink-300',
+        stripCls: 'bg-pink-500',
+        tintCls: 'bg-pink-500/[0.045] dark:bg-pink-400/[0.07]',
+        dotCls: 'border-pink-500 bg-pink-500/15 dark:border-pink-400 dark:bg-pink-400/20',
       };
     case 'free':
       return {
@@ -248,6 +290,9 @@ export function resolveActivityVisual(
         label: '自由',
         badgeCls: 'bg-emerald-500/12 text-emerald-700 dark:bg-emerald-400/18 dark:text-emerald-300',
         pillCls: 'bg-emerald-500/12 text-emerald-700 dark:bg-emerald-400/18 dark:text-emerald-300',
+        stripCls: 'bg-emerald-500',
+        tintCls: 'bg-emerald-500/[0.045] dark:bg-emerald-400/[0.07]',
+        dotCls: 'border-emerald-500 bg-emerald-500/15 dark:border-emerald-400 dark:bg-emerald-400/20',
       };
     case 'tip':
     default:
@@ -256,6 +301,9 @@ export function resolveActivityVisual(
         label: '贴士',
         badgeCls: 'bg-sky-500/12 text-sky-700 dark:bg-sky-400/18 dark:text-sky-300',
         pillCls: 'bg-sky-500/12 text-sky-700 dark:bg-sky-400/18 dark:text-sky-300',
+        stripCls: 'bg-sky-500',
+        tintCls: 'bg-sky-500/[0.045] dark:bg-sky-400/[0.07]',
+        dotCls: 'border-sky-500 bg-sky-500/15 dark:border-sky-400 dark:bg-sky-400/20',
       };
   }
 }
@@ -268,6 +316,9 @@ export function resolveMealVisual(mealType: MealType): SemanticVisual {
         label: '早餐',
         badgeCls: 'bg-amber-500/12 text-amber-700 dark:bg-amber-400/18 dark:text-amber-300',
         pillCls: 'bg-amber-500/12 text-amber-700 dark:bg-amber-400/18 dark:text-amber-300',
+        stripCls: 'bg-amber-500',
+        tintCls: 'bg-amber-500/[0.045] dark:bg-amber-400/[0.07]',
+        dotCls: 'border-amber-500 bg-amber-500/15 dark:border-amber-400 dark:bg-amber-400/20',
       };
     case 'lunch':
       return {
@@ -275,6 +326,9 @@ export function resolveMealVisual(mealType: MealType): SemanticVisual {
         label: '午餐',
         badgeCls: 'bg-orange-500/12 text-orange-700 dark:bg-orange-400/18 dark:text-orange-300',
         pillCls: 'bg-orange-500/12 text-orange-700 dark:bg-orange-400/18 dark:text-orange-300',
+        stripCls: 'bg-orange-500',
+        tintCls: 'bg-orange-500/[0.045] dark:bg-orange-400/[0.07]',
+        dotCls: 'border-orange-500 bg-orange-500/15 dark:border-orange-400 dark:bg-orange-400/20',
       };
     case 'dinner':
       return {
@@ -282,6 +336,9 @@ export function resolveMealVisual(mealType: MealType): SemanticVisual {
         label: '晚餐',
         badgeCls: 'bg-rose-500/12 text-rose-700 dark:bg-rose-400/18 dark:text-rose-300',
         pillCls: 'bg-rose-500/12 text-rose-700 dark:bg-rose-400/18 dark:text-rose-300',
+        stripCls: 'bg-rose-500',
+        tintCls: 'bg-rose-500/[0.045] dark:bg-rose-400/[0.07]',
+        dotCls: 'border-rose-500 bg-rose-500/15 dark:border-rose-400 dark:bg-rose-400/20',
       };
     case 'snack':
     default:
@@ -290,6 +347,9 @@ export function resolveMealVisual(mealType: MealType): SemanticVisual {
         label: '小食/宵夜',
         badgeCls: 'bg-pink-500/12 text-pink-700 dark:bg-pink-400/18 dark:text-pink-300',
         pillCls: 'bg-pink-500/12 text-pink-700 dark:bg-pink-400/18 dark:text-pink-300',
+        stripCls: 'bg-pink-500',
+        tintCls: 'bg-pink-500/[0.045] dark:bg-pink-400/[0.07]',
+        dotCls: 'border-pink-500 bg-pink-500/15 dark:border-pink-400 dark:bg-pink-400/20',
       };
   }
 }
@@ -302,6 +362,9 @@ export function resolvePaceVisual(pace: DayPace): SemanticVisual {
         label: '早起',
         badgeCls: 'bg-amber-500/12 text-amber-700 dark:bg-amber-400/18 dark:text-amber-300',
         pillCls: 'bg-amber-500/12 text-amber-700 dark:bg-amber-400/18 dark:text-amber-300',
+        stripCls: 'bg-amber-500',
+        tintCls: 'bg-amber-500/[0.045] dark:bg-amber-400/[0.07]',
+        dotCls: 'border-amber-500 bg-amber-500/15 dark:border-amber-400 dark:bg-amber-400/20',
       };
     case 'relaxed':
       return {
@@ -309,6 +372,9 @@ export function resolvePaceVisual(pace: DayPace): SemanticVisual {
         label: '轻松',
         badgeCls: 'bg-emerald-500/12 text-emerald-700 dark:bg-emerald-400/18 dark:text-emerald-300',
         pillCls: 'bg-emerald-500/12 text-emerald-700 dark:bg-emerald-400/18 dark:text-emerald-300',
+        stripCls: 'bg-emerald-500',
+        tintCls: 'bg-emerald-500/[0.045] dark:bg-emerald-400/[0.07]',
+        dotCls: 'border-emerald-500 bg-emerald-500/15 dark:border-emerald-400 dark:bg-emerald-400/20',
       };
     case 'transit':
     default:
@@ -317,6 +383,9 @@ export function resolvePaceVisual(pace: DayPace): SemanticVisual {
         label: '交通',
         badgeCls: 'bg-sky-500/12 text-sky-700 dark:bg-sky-400/18 dark:text-sky-300',
         pillCls: 'bg-sky-500/12 text-sky-700 dark:bg-sky-400/18 dark:text-sky-300',
+        stripCls: 'bg-sky-500',
+        tintCls: 'bg-sky-500/[0.045] dark:bg-sky-400/[0.07]',
+        dotCls: 'border-sky-500 bg-sky-500/15 dark:border-sky-400 dark:bg-sky-400/20',
       };
   }
 }
@@ -329,6 +398,9 @@ export function resolveCarryGroupVisual(group: DailyCarryGroup): SemanticVisual 
         label: '核销必带',
         badgeCls: 'bg-rose-500/12 text-rose-700 dark:bg-rose-400/18 dark:text-rose-300',
         pillCls: 'bg-rose-500/12 text-rose-700 dark:bg-rose-400/18 dark:text-rose-300',
+        stripCls: 'bg-rose-500',
+        tintCls: 'bg-rose-500/[0.045] dark:bg-rose-400/[0.07]',
+        dotCls: 'border-rose-500 bg-rose-500/15 dark:border-rose-400 dark:bg-rose-400/20',
       };
     case 'wear':
       return {
@@ -336,6 +408,9 @@ export function resolveCarryGroupVisual(group: DailyCarryGroup): SemanticVisual 
         label: '穿在身上',
         badgeCls: 'bg-amber-500/12 text-amber-700 dark:bg-amber-400/18 dark:text-amber-300',
         pillCls: 'bg-amber-500/12 text-amber-700 dark:bg-amber-400/18 dark:text-amber-300',
+        stripCls: 'bg-amber-500',
+        tintCls: 'bg-amber-500/[0.045] dark:bg-amber-400/[0.07]',
+        dotCls: 'border-amber-500 bg-amber-500/15 dark:border-amber-400 dark:bg-amber-400/20',
       };
     case 'bag':
       return {
@@ -343,6 +418,9 @@ export function resolveCarryGroupVisual(group: DailyCarryGroup): SemanticVisual 
         label: '包内必带',
         badgeCls: 'bg-sky-500/12 text-sky-700 dark:bg-sky-400/18 dark:text-sky-300',
         pillCls: 'bg-sky-500/12 text-sky-700 dark:bg-sky-400/18 dark:text-sky-300',
+        stripCls: 'bg-sky-500',
+        tintCls: 'bg-sky-500/[0.045] dark:bg-sky-400/[0.07]',
+        dotCls: 'border-sky-500 bg-sky-500/15 dark:border-sky-400 dark:bg-sky-400/20',
       };
     case 'optional':
     default:
@@ -351,6 +429,9 @@ export function resolveCarryGroupVisual(group: DailyCarryGroup): SemanticVisual 
         label: '按需选带',
         badgeCls: 'bg-stone-500/12 text-stone-700 dark:bg-stone-400/18 dark:text-stone-300',
         pillCls: 'bg-stone-500/12 text-stone-700 dark:bg-stone-400/18 dark:text-stone-300',
+        stripCls: 'bg-stone-500',
+        tintCls: 'bg-stone-500/[0.04] dark:bg-stone-400/[0.06]',
+        dotCls: 'border-stone-500 bg-stone-500/15 dark:border-stone-400 dark:bg-stone-400/20',
       };
   }
 }
@@ -382,6 +463,9 @@ export function resolveBookingVisual(
         label: '行程 / 向导',
         badgeCls: 'bg-cyan-500/12 text-cyan-700 dark:bg-cyan-400/18 dark:text-cyan-300',
         pillCls: 'bg-cyan-500/12 text-cyan-700 dark:bg-cyan-400/18 dark:text-cyan-300',
+        stripCls: 'bg-cyan-500',
+        tintCls: 'bg-cyan-500/[0.045] dark:bg-cyan-400/[0.07]',
+        dotCls: 'border-cyan-500 bg-cyan-500/15 dark:border-cyan-400 dark:bg-cyan-400/20',
       };
     }
     if (RE_WATER_ACTIVITY.test(fullText)) {
@@ -390,6 +474,9 @@ export function resolveBookingVisual(
         label: '行程 / 向导',
         badgeCls: 'bg-teal-500/12 text-teal-700 dark:bg-teal-400/18 dark:text-teal-300',
         pillCls: 'bg-teal-500/12 text-teal-700 dark:bg-teal-400/18 dark:text-teal-300',
+        stripCls: 'bg-teal-500',
+        tintCls: 'bg-teal-500/[0.045] dark:bg-teal-400/[0.07]',
+        dotCls: 'border-teal-500 bg-teal-500/15 dark:border-teal-400 dark:bg-teal-400/20',
       };
     }
     return {
@@ -397,6 +484,9 @@ export function resolveBookingVisual(
       label: '行程 / 向导',
       badgeCls: 'bg-purple-500/12 text-purple-700 dark:bg-purple-400/18 dark:text-purple-300',
       pillCls: 'bg-purple-500/12 text-purple-700 dark:bg-purple-400/18 dark:text-purple-300',
+      stripCls: 'bg-purple-500',
+      tintCls: 'bg-purple-500/[0.045] dark:bg-purple-400/[0.07]',
+      dotCls: 'border-purple-500 bg-purple-500/15 dark:border-purple-400 dark:bg-purple-400/20',
     };
   }
 
@@ -406,6 +496,9 @@ export function resolveBookingVisual(
       label: '门票 / 车票',
       badgeCls: 'bg-rose-500/12 text-rose-700 dark:bg-rose-400/18 dark:text-rose-300',
       pillCls: 'bg-rose-500/12 text-rose-700 dark:bg-rose-400/18 dark:text-rose-300',
+      stripCls: 'bg-rose-500',
+      tintCls: 'bg-rose-500/[0.045] dark:bg-rose-400/[0.07]',
+      dotCls: 'border-rose-500 bg-rose-500/15 dark:border-rose-400 dark:bg-rose-400/20',
     };
   }
 
@@ -414,6 +507,9 @@ export function resolveBookingVisual(
     label: '其他预订',
     badgeCls: 'bg-slate-500/12 text-slate-700 dark:bg-slate-400/18 dark:text-slate-300',
     pillCls: 'bg-slate-500/12 text-slate-700 dark:bg-slate-400/18 dark:text-slate-300',
+    stripCls: 'bg-slate-500',
+    tintCls: 'bg-slate-500/[0.04] dark:bg-slate-400/[0.06]',
+    dotCls: 'border-slate-500 bg-slate-500/15 dark:border-slate-400 dark:bg-slate-400/20',
   };
 }
 
@@ -425,6 +521,9 @@ export function resolveDocumentVisual(category: VaultDocument['category']): Sema
         label: '二维码',
         badgeCls: 'bg-indigo-500/12 text-indigo-700 dark:bg-indigo-400/18 dark:text-indigo-300',
         pillCls: 'bg-indigo-500/12 text-indigo-700 dark:bg-indigo-400/18 dark:text-indigo-300',
+        stripCls: 'bg-indigo-500',
+        tintCls: 'bg-indigo-500/[0.045] dark:bg-indigo-400/[0.07]',
+        dotCls: 'border-indigo-500 bg-indigo-500/15 dark:border-indigo-400 dark:bg-indigo-400/20',
       };
     case 'boarding':
       return {
@@ -432,6 +531,9 @@ export function resolveDocumentVisual(category: VaultDocument['category']): Sema
         label: '登机牌',
         badgeCls: 'bg-blue-500/12 text-blue-700 dark:bg-blue-400/18 dark:text-blue-300',
         pillCls: 'bg-blue-500/12 text-blue-700 dark:bg-blue-400/18 dark:text-blue-300',
+        stripCls: 'bg-blue-500',
+        tintCls: 'bg-blue-500/[0.045] dark:bg-blue-400/[0.07]',
+        dotCls: 'border-blue-500 bg-blue-500/15 dark:border-blue-400 dark:bg-blue-400/20',
       };
     case 'voucher':
       return {
@@ -439,6 +541,9 @@ export function resolveDocumentVisual(category: VaultDocument['category']): Sema
         label: '电子凭证',
         badgeCls: 'bg-teal-500/12 text-teal-700 dark:bg-teal-400/18 dark:text-teal-300',
         pillCls: 'bg-teal-500/12 text-teal-700 dark:bg-teal-400/18 dark:text-teal-300',
+        stripCls: 'bg-teal-500',
+        tintCls: 'bg-teal-500/[0.045] dark:bg-teal-400/[0.07]',
+        dotCls: 'border-teal-500 bg-teal-500/15 dark:border-teal-400 dark:bg-teal-400/20',
       };
     case 'insurance':
       return {
@@ -446,6 +551,9 @@ export function resolveDocumentVisual(category: VaultDocument['category']): Sema
         label: '保险单',
         badgeCls: 'bg-emerald-500/12 text-emerald-700 dark:bg-emerald-400/18 dark:text-emerald-300',
         pillCls: 'bg-emerald-500/12 text-emerald-700 dark:bg-emerald-400/18 dark:text-emerald-300',
+        stripCls: 'bg-emerald-500',
+        tintCls: 'bg-emerald-500/[0.045] dark:bg-emerald-400/[0.07]',
+        dotCls: 'border-emerald-500 bg-emerald-500/15 dark:border-emerald-400 dark:bg-emerald-400/20',
       };
     case 'other':
     default:
@@ -454,6 +562,9 @@ export function resolveDocumentVisual(category: VaultDocument['category']): Sema
         label: '其他凭证',
         badgeCls: 'bg-slate-500/12 text-slate-700 dark:bg-slate-400/18 dark:text-slate-300',
         pillCls: 'bg-slate-500/12 text-slate-700 dark:bg-slate-400/18 dark:text-slate-300',
+        stripCls: 'bg-slate-500',
+        tintCls: 'bg-slate-500/[0.04] dark:bg-slate-400/[0.06]',
+        dotCls: 'border-slate-500 bg-slate-500/15 dark:border-slate-400 dark:bg-slate-400/20',
       };
   }
 }
@@ -466,6 +577,9 @@ const EXPENSE_VISUALS: Record<ExpenseCategory, ExpenseVisual> = {
     iconCls: 'text-blue-600 dark:text-blue-400',
     badgeCls: 'bg-blue-600/12 text-blue-700 dark:bg-blue-400/18 dark:text-blue-300',
     pillCls: 'bg-blue-600/12 text-blue-700 dark:bg-blue-400/18 dark:text-blue-300',
+    stripCls: 'bg-blue-600',
+    tintCls: 'bg-blue-600/[0.045] dark:bg-blue-400/[0.07]',
+    dotCls: 'border-blue-600 bg-blue-600/15 dark:border-blue-400 dark:bg-blue-400/20',
   },
   hotel: {
     icon: BedDouble,
@@ -474,6 +588,9 @@ const EXPENSE_VISUALS: Record<ExpenseCategory, ExpenseVisual> = {
     iconCls: 'text-teal-600 dark:text-teal-400',
     badgeCls: 'bg-teal-600/12 text-teal-700 dark:bg-teal-400/18 dark:text-teal-300',
     pillCls: 'bg-teal-600/12 text-teal-700 dark:bg-teal-400/18 dark:text-teal-300',
+    stripCls: 'bg-teal-600',
+    tintCls: 'bg-teal-600/[0.045] dark:bg-teal-400/[0.07]',
+    dotCls: 'border-teal-600 bg-teal-600/15 dark:border-teal-400 dark:bg-teal-400/20',
   },
   transport: {
     icon: Car,
@@ -482,6 +599,9 @@ const EXPENSE_VISUALS: Record<ExpenseCategory, ExpenseVisual> = {
     iconCls: 'text-sky-600 dark:text-sky-400',
     badgeCls: 'bg-sky-600/12 text-sky-700 dark:bg-sky-400/18 dark:text-sky-300',
     pillCls: 'bg-sky-600/12 text-sky-700 dark:bg-sky-400/18 dark:text-sky-300',
+    stripCls: 'bg-sky-600',
+    tintCls: 'bg-sky-600/[0.045] dark:bg-sky-400/[0.07]',
+    dotCls: 'border-sky-600 bg-sky-600/15 dark:border-sky-400 dark:bg-sky-400/20',
   },
   food: {
     icon: Utensils,
@@ -490,6 +610,9 @@ const EXPENSE_VISUALS: Record<ExpenseCategory, ExpenseVisual> = {
     iconCls: 'text-orange-600 dark:text-orange-400',
     badgeCls: 'bg-orange-600/12 text-orange-700 dark:bg-orange-400/18 dark:text-orange-300',
     pillCls: 'bg-orange-600/12 text-orange-700 dark:bg-orange-400/18 dark:text-orange-300',
+    stripCls: 'bg-orange-600',
+    tintCls: 'bg-orange-600/[0.045] dark:bg-orange-400/[0.07]',
+    dotCls: 'border-orange-600 bg-orange-600/15 dark:border-orange-400 dark:bg-orange-400/20',
   },
   activity: {
     icon: Ticket,
@@ -498,6 +621,9 @@ const EXPENSE_VISUALS: Record<ExpenseCategory, ExpenseVisual> = {
     iconCls: 'text-rose-600 dark:text-rose-400',
     badgeCls: 'bg-rose-600/12 text-rose-700 dark:bg-rose-400/18 dark:text-rose-300',
     pillCls: 'bg-rose-600/12 text-rose-700 dark:bg-rose-400/18 dark:text-rose-300',
+    stripCls: 'bg-rose-600',
+    tintCls: 'bg-rose-600/[0.045] dark:bg-rose-400/[0.07]',
+    dotCls: 'border-rose-600 bg-rose-600/15 dark:border-rose-400 dark:bg-rose-400/20',
   },
   shopping: {
     icon: ShoppingBag,
@@ -506,6 +632,9 @@ const EXPENSE_VISUALS: Record<ExpenseCategory, ExpenseVisual> = {
     iconCls: 'text-amber-600 dark:text-amber-400',
     badgeCls: 'bg-amber-600/12 text-amber-700 dark:bg-amber-400/18 dark:text-amber-300',
     pillCls: 'bg-amber-600/12 text-amber-700 dark:bg-amber-400/18 dark:text-amber-300',
+    stripCls: 'bg-amber-600',
+    tintCls: 'bg-amber-600/[0.045] dark:bg-amber-400/[0.07]',
+    dotCls: 'border-amber-600 bg-amber-600/15 dark:border-amber-400 dark:bg-amber-400/20',
   },
   tips: {
     icon: Coins,
@@ -514,6 +643,9 @@ const EXPENSE_VISUALS: Record<ExpenseCategory, ExpenseVisual> = {
     iconCls: 'text-lime-600 dark:text-lime-400',
     badgeCls: 'bg-lime-600/12 text-lime-700 dark:bg-lime-400/18 dark:text-lime-300',
     pillCls: 'bg-lime-600/12 text-lime-700 dark:bg-lime-400/18 dark:text-lime-300',
+    stripCls: 'bg-lime-600',
+    tintCls: 'bg-lime-600/[0.045] dark:bg-lime-400/[0.07]',
+    dotCls: 'border-lime-600 bg-lime-600/15 dark:border-lime-400 dark:bg-lime-400/20',
   },
   gear: {
     icon: Backpack,
@@ -522,6 +654,9 @@ const EXPENSE_VISUALS: Record<ExpenseCategory, ExpenseVisual> = {
     iconCls: 'text-slate-600 dark:text-slate-400',
     badgeCls: 'bg-slate-600/12 text-slate-700 dark:bg-slate-400/18 dark:text-slate-300',
     pillCls: 'bg-slate-600/12 text-slate-700 dark:bg-slate-400/18 dark:text-slate-300',
+    stripCls: 'bg-slate-600',
+    tintCls: 'bg-slate-600/[0.04] dark:bg-slate-400/[0.06]',
+    dotCls: 'border-slate-600 bg-slate-600/15 dark:border-slate-400 dark:bg-slate-400/20',
   },
   other: {
     icon: Receipt,
@@ -530,6 +665,9 @@ const EXPENSE_VISUALS: Record<ExpenseCategory, ExpenseVisual> = {
     iconCls: 'text-slate-500 dark:text-slate-400',
     badgeCls: 'bg-slate-500/12 text-slate-700 dark:bg-slate-400/18 dark:text-slate-300',
     pillCls: 'bg-slate-500/12 text-slate-700 dark:bg-slate-400/18 dark:text-slate-300',
+    stripCls: 'bg-slate-500',
+    tintCls: 'bg-slate-500/[0.04] dark:bg-slate-400/[0.06]',
+    dotCls: 'border-slate-500 bg-slate-500/15 dark:border-slate-400 dark:bg-slate-400/20',
   },
 };
 

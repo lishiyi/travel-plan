@@ -37,18 +37,21 @@ import {
 } from '../../lib/icons';
 import { useCopyFeedback } from '../../lib/useCopyFeedback';
 
-const PACE_STYLE: Record<DayPace, { dot: string; activeBg: string }> = {
+const PACE_STYLE: Record<DayPace, { dot: string; activeBg: string; vibrantActiveBg: string }> = {
   early: {
     dot: 'bg-amber-500',
     activeBg: 'bg-amber-600 text-white border-amber-600',
+    vibrantActiveBg: 'bg-gradient-to-br from-amber-600 to-orange-600 text-white border-amber-500/80',
   },
   relaxed: {
     dot: 'bg-emerald-500',
     activeBg: 'bg-emerald-600 text-white border-emerald-600',
+    vibrantActiveBg: 'bg-gradient-to-br from-emerald-600 to-teal-600 text-white border-emerald-500/80',
   },
   transit: {
     dot: 'bg-sky-500',
     activeBg: 'bg-sky-600 text-white border-sky-600',
+    vibrantActiveBg: 'bg-gradient-to-br from-sky-600 to-indigo-600 text-white border-sky-500/80',
   },
 };
 
@@ -97,6 +100,8 @@ export const ItineraryTab: React.FC = () => {
   const [journalRating, setJournalRating] = useState<number>(5);
   const [showJournalForm, setShowJournalForm] = useState(false);
 
+  const isVibrant = preferences.colorStyle === 'vibrant';
+
   // Auto-select appropriate day when trip changes
   useEffect(() => {
     if (!activeTrip) return;
@@ -122,7 +127,7 @@ export const ItineraryTab: React.FC = () => {
     );
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [activeTrip?.id]);
+  }, [activeTrip?.id, isVibrant]);
 
   // Keep active day pill centered horizontally when selection changes
   useEffect(() => {
@@ -288,71 +293,172 @@ export const ItineraryTab: React.FC = () => {
     <div className="w-full">
       {/* Normal-Flow Top Hero Header (Scrolls away to free vertical viewport) */}
       <header className="safe-top px-4 pb-2.5">
-        {/* Trip title & status row (observed sentinel for compact sticky title) */}
-        <div ref={titleSentinelRef} className="flex items-start justify-between gap-2">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <h1 className="text-[20px] font-bold tracking-tight text-[#14181F] dark:text-[#F3F4F6] truncate">
-                {activeTrip.title}
-              </h1>
-              {activeTrip.isDemo && (
-                <span className="shrink-0 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent-text)]">
-                  示例
-                </span>
+        {isVibrant ? (
+          <div className="relative overflow-hidden rounded-3xl hero-gradient text-white p-4 shadow-md">
+            {/* Offline decorative topographic / wave SVG */}
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 360 170"
+              preserveAspectRatio="none"
+              className="pointer-events-none absolute inset-0 w-full h-full opacity-[0.14]"
+            >
+              <path
+                d="M-20 128 C 52 94, 118 148, 198 110 C 266 78, 316 116, 382 88"
+                fill="none"
+                stroke="white"
+                strokeWidth="1.6"
+              />
+              <path
+                d="M-20 152 C 62 120, 128 164, 214 130 C 280 102, 326 138, 384 114"
+                fill="none"
+                stroke="white"
+                strokeWidth="1.3"
+              />
+              <path
+                d="M-16 42 C 74 14, 152 68, 246 30 C 296 10, 336 32, 380 18"
+                fill="none"
+                stroke="white"
+                strokeWidth="1.2"
+              />
+              <circle cx="314" cy="34" r="46" fill="none" stroke="white" strokeWidth="1.2" />
+              <circle cx="314" cy="34" r="24" fill="none" stroke="white" strokeWidth="1" />
+            </svg>
+
+            {/* Trip title & overview button (observed sentinel for compact sticky title) */}
+            <div ref={titleSentinelRef} className="relative z-10 flex items-start justify-between gap-2.5">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <h1 className="text-[21px] font-bold tracking-tight text-white leading-tight truncate">
+                    {activeTrip.title}
+                  </h1>
+                  {activeTrip.isDemo && (
+                    <span className="shrink-0 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-white/20 text-white border border-white/25">
+                      示例
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-white/85 mt-1 truncate tabular-nums">
+                  {activeTrip.destination} · {activeTrip.startDate} 至 {activeTrip.endDate}
+                </p>
+              </div>
+              {activeTrip.overview && (
+                <button
+                  type="button"
+                  onClick={() => setShowOverview((v) => !v)}
+                  aria-expanded={showOverview}
+                  className="shrink-0 min-h-[44px] px-3 rounded-2xl text-xs font-semibold bg-white/18 hover:bg-white/25 text-white border border-white/25 flex items-center gap-1.5 transition-colors active:scale-[0.98]"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-white" />
+                  总览
+                </button>
               )}
             </div>
-            <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF] mt-0.5 truncate tabular-nums">
-              {activeTrip.destination} · {activeTrip.startDate} 至 {activeTrip.endDate}
-            </p>
-          </div>
-          {activeTrip.overview && (
-            <button
-              type="button"
-              onClick={() => setShowOverview((v) => !v)}
-              aria-expanded={showOverview}
-              className="shrink-0 min-h-[44px] px-3 rounded-xl text-xs font-medium bg-black/[0.04] dark:bg-white/[0.07] text-[#14181F] dark:text-[#F3F4F6] flex items-center gap-1.5"
-            >
-              <Sparkles className="w-3.5 h-3.5 text-[var(--accent-text)]" />
-              总览
-            </button>
-          )}
-        </div>
 
-        {/* Trip Phase Status Banner */}
-        <div className="mt-2.5">
-          {phase.kind === 'before' && (
-            <button
-              type="button"
-              onClick={jumpToPreTripChecklist}
-              className="w-full min-h-[44px] px-3.5 py-2 rounded-2xl bg-[var(--accent-soft)] text-[var(--accent-text)] flex items-center justify-between gap-2 text-left active:opacity-80"
-            >
-              <div className="flex items-center gap-2 min-w-0">
-                <Clock className="w-4 h-4 shrink-0" />
-                <span className="text-xs font-semibold truncate tabular-nums">
-                  距离出发还有 {phase.daysUntil} 天 · 点击核对行前待办
-                </span>
+            {/* Trip Phase Status Banner (Frosted White Capsule) */}
+            <div className="relative z-10 mt-3">
+              {phase.kind === 'before' && (
+                <button
+                  type="button"
+                  onClick={jumpToPreTripChecklist}
+                  className="w-full min-h-[44px] px-3.5 py-2 rounded-2xl bg-white/18 text-white border border-white/25 flex items-center justify-between gap-2 text-left active:bg-white/25 transition-colors"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Clock className="w-4 h-4 shrink-0 text-white" />
+                    <span className="text-xs font-semibold truncate tabular-nums">
+                      距离出发还有 {phase.daysUntil} 天 · 点击核对行前待办
+                    </span>
+                  </div>
+                  <ChevronRight className="w-4 h-4 shrink-0 text-white/90" />
+                </button>
+              )}
+              {phase.kind === 'during' && (
+                <div className="w-full px-3.5 py-2.5 rounded-2xl bg-white/18 text-white border border-white/25 flex items-center justify-between text-xs font-semibold">
+                  <span className="flex items-center gap-2">
+                    <span className="w-2 h-2 rounded-full bg-emerald-300 ring-2 ring-white/35" />
+                    旅途进行中 · 当前为 Day {phase.dayNumber}
+                  </span>
+                  <span className="tabular-nums text-white/85">{activeTrip.timezone}</span>
+                </div>
+              )}
+              {(phase.kind === 'after' || phase.kind === 'archived') && (
+                <div className="w-full px-3.5 py-2.5 rounded-2xl bg-white/15 text-white/95 border border-white/20 flex items-center justify-between text-xs font-medium">
+                  <span className="flex items-center gap-1.5">
+                    <Archive className="w-3.5 h-3.5" />
+                    {phase.kind === 'archived' ? '已归档行程 · 随时回看回忆与票据' : '行程已圆满结束 · 可在行程库归档'}
+                  </span>
+                </div>
+              )}
+            </div>
+          </div>
+        ) : (
+          <>
+            {/* Minimal Mode Clean Header */}
+            <div ref={titleSentinelRef} className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <h1 className="text-[20px] font-bold tracking-tight text-[#14181F] dark:text-[#F3F4F6] truncate">
+                    {activeTrip.title}
+                  </h1>
+                  {activeTrip.isDemo && (
+                    <span className="shrink-0 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent-text)]">
+                      示例
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF] mt-0.5 truncate tabular-nums">
+                  {activeTrip.destination} · {activeTrip.startDate} 至 {activeTrip.endDate}
+                </p>
               </div>
-              <ChevronRight className="w-4 h-4 shrink-0" />
-            </button>
-          )}
-          {phase.kind === 'during' && (
-            <div className="w-full px-3.5 py-2.5 rounded-2xl bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 flex items-center justify-between text-xs font-semibold">
-              <span className="flex items-center gap-2">
-                <span className="w-2 h-2 rounded-full bg-emerald-500" />
-                旅途进行中 · 当前为 Day {phase.dayNumber}
-              </span>
-              <span className="tabular-nums opacity-80">{activeTrip.timezone}</span>
+              {activeTrip.overview && (
+                <button
+                  type="button"
+                  onClick={() => setShowOverview((v) => !v)}
+                  aria-expanded={showOverview}
+                  className="shrink-0 min-h-[44px] px-3 rounded-xl text-xs font-medium bg-black/[0.04] dark:bg-white/[0.07] text-[#14181F] dark:text-[#F3F4F6] flex items-center gap-1.5"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                  总览
+                </button>
+              )}
             </div>
-          )}
-          {(phase.kind === 'after' || phase.kind === 'archived') && (
-            <div className="w-full px-3.5 py-2.5 rounded-2xl bg-stone-500/12 text-stone-700 dark:text-stone-300 flex items-center justify-between text-xs font-medium">
-              <span className="flex items-center gap-1.5">
-                <Archive className="w-3.5 h-3.5" />
-                {phase.kind === 'archived' ? '已归档行程 · 随时回看回忆与票据' : '行程已圆满结束 · 可在行程库归档'}
-              </span>
+
+            {/* Trip Phase Status Banner */}
+            <div className="mt-2.5">
+              {phase.kind === 'before' && (
+                <button
+                  type="button"
+                  onClick={jumpToPreTripChecklist}
+                  className="w-full min-h-[44px] px-3.5 py-2 rounded-2xl bg-[var(--accent-soft)] text-[var(--accent-text)] flex items-center justify-between gap-2 text-left active:opacity-80"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Clock className="w-4 h-4 shrink-0" />
+                    <span className="text-xs font-semibold truncate tabular-nums">
+                      距离出发还有 {phase.daysUntil} 天 · 点击核对行前待办
+                    </span>
+                  </div>
+                  <ChevronRight className="w-4 h-4 shrink-0" />
+                </button>
+              )}
+              {phase.kind === 'during' && (
+                <div className="w-full px-3.5 py-2.5 rounded-2xl bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 flex items-center justify-between text-xs font-semibold">
+                  <span className="flex items-center gap-2">
+                    <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                    旅途进行中 · 当前为 Day {phase.dayNumber}
+                  </span>
+                  <span className="tabular-nums opacity-80">{activeTrip.timezone}</span>
+                </div>
+              )}
+              {(phase.kind === 'after' || phase.kind === 'archived') && (
+                <div className="w-full px-3.5 py-2.5 rounded-2xl bg-stone-500/12 text-stone-700 dark:text-stone-300 flex items-center justify-between text-xs font-medium">
+                  <span className="flex items-center gap-1.5">
+                    <Archive className="w-3.5 h-3.5" />
+                    {phase.kind === 'archived' ? '已归档行程 · 随时回看回忆与票据' : '行程已圆满结束 · 可在行程库归档'}
+                  </span>
+                </div>
+              )}
             </div>
-          )}
-        </div>
+          </>
+        )}
 
         {/* Collapsible Overview */}
         {showOverview && activeTrip.overview && (
@@ -427,7 +533,7 @@ export const ItineraryTab: React.FC = () => {
                 onClick={() => handleSelectDay(day.dayNumber)}
                 className={`shrink-0 min-h-[48px] px-3.5 py-2 rounded-2xl border text-left transition-all ${
                   isSelected
-                    ? `${paceStyle.activeBg} shadow-sm`
+                    ? `${isVibrant ? paceStyle.vibrantActiveBg : paceStyle.activeBg} shadow-sm`
                     : 'bg-white/90 dark:bg-[#161A22] border-black/[0.08] dark:border-white/[0.09] text-[#14181F] dark:text-[#F3F4F6]'
                 }`}
               >
@@ -578,8 +684,12 @@ export const ItineraryTab: React.FC = () => {
                         aria-hidden="true"
                         className={`absolute -top-3 h-[38px] left-1/2 -translate-x-1/2 w-[2px] ${
                           prevCompleted
-                            ? 'bg-[var(--accent)]/45'
-                            : 'bg-black/10 dark:bg-white/15'
+                            ? isVibrant
+                              ? 'bg-[var(--accent)]/60'
+                              : 'bg-[var(--accent)]/45'
+                            : isVibrant
+                              ? 'bg-[var(--accent)]/22 dark:bg-[var(--accent)]/30'
+                              : 'bg-black/10 dark:bg-white/15'
                         }`}
                       />
                     )}
@@ -588,8 +698,12 @@ export const ItineraryTab: React.FC = () => {
                         aria-hidden="true"
                         className={`absolute top-[26px] bottom-0 left-1/2 -translate-x-1/2 w-[2px] ${
                           act.completed
-                            ? 'bg-[var(--accent)]/45'
-                            : 'bg-black/10 dark:bg-white/15'
+                            ? isVibrant
+                              ? 'bg-[var(--accent)]/60'
+                              : 'bg-[var(--accent)]/45'
+                            : isVibrant
+                              ? 'bg-[var(--accent)]/22 dark:bg-[var(--accent)]/30'
+                              : 'bg-black/10 dark:bg-white/15'
                         }`}
                       />
                     )}
@@ -607,6 +721,14 @@ export const ItineraryTab: React.FC = () => {
                         <span className="w-6 h-6 rounded-full bg-[var(--accent-btn)] ring-4 ring-[var(--accent-soft)] flex items-center justify-center shadow-sm transition-all">
                           <span className="w-2 h-2 rounded-full bg-white" />
                         </span>
+                      ) : isVibrant ? (
+                        <span className="w-5 h-5 rounded-full bg-[var(--surface-canvas)] flex items-center justify-center">
+                          <span
+                            className={`w-5 h-5 rounded-full border-2 flex items-center justify-center transition-colors ${actVisual.dotCls}`}
+                          >
+                            <span className={`w-1.5 h-1.5 rounded-full ${actVisual.stripCls}`} />
+                          </span>
+                        </span>
                       ) : (
                         <span className="w-5 h-5 rounded-full bg-[var(--surface-card)] border-2 border-black/25 dark:border-white/30 transition-colors" />
                       )}
@@ -615,15 +737,31 @@ export const ItineraryTab: React.FC = () => {
 
                   {/* Activity Card */}
                   <article
-                    className={`flex-1 min-w-0 surface-card rounded-2xl p-3.5 transition-all ${
+                    className={`relative overflow-hidden flex-1 min-w-0 surface-card rounded-2xl transition-all ${
+                      isVibrant && !act.completed ? 'p-3.5 pl-4' : 'p-3.5'
+                    } ${
                       act.completed
                         ? 'opacity-65 saturate-50'
                         : isNextUp
-                          ? 'ring-1 ring-[var(--accent)]/40'
+                          ? isVibrant
+                            ? 'ring-1.5 ring-[var(--accent)]/45 shadow-[0_8px_22px_-12px_var(--accent)]'
+                            : 'ring-1 ring-[var(--accent)]/40'
                           : ''
                     }`}
                   >
-                    <div className="min-w-0 space-y-1.5">
+                    {isVibrant && !act.completed && (
+                      <>
+                        <span
+                          aria-hidden="true"
+                          className={`vibrant-only absolute left-0 top-0 bottom-0 w-1 ${actVisual.stripCls}`}
+                        />
+                        <span
+                          aria-hidden="true"
+                          className={`vibrant-only pointer-events-none absolute inset-0 ${actVisual.tintCls}`}
+                        />
+                      </>
+                    )}
+                    <div className="relative z-10 min-w-0 space-y-1.5">
                       <div className="flex items-start justify-between gap-2.5">
                         <div className="min-w-0 flex-1 space-y-1">
                           <div className="flex items-center gap-1.5 flex-wrap">
@@ -781,9 +919,17 @@ export const ItineraryTab: React.FC = () => {
         <section
           id="itinerary-sec-carry"
           aria-label="今日随身包"
-          className="itinerary-anchor-target surface-card rounded-2xl p-4 space-y-3"
+          className={`itinerary-anchor-target surface-card rounded-2xl overflow-hidden ${
+            isVibrant ? '' : 'p-4 space-y-3'
+          }`}
         >
-          <div className="flex items-center justify-between">
+          <div
+            className={`flex items-center justify-between ${
+              isVibrant
+                ? 'px-4 py-3 bg-gradient-to-r from-sky-500/[0.09] via-[var(--accent-tint)] to-transparent dark:from-sky-400/[0.14] dark:via-[var(--accent-tint)] dark:to-transparent border-b border-black/[0.05] dark:border-white/[0.07]'
+                : ''
+            }`}
+          >
             <div className="flex items-center gap-2">
               <Backpack className="w-4 h-4 text-[var(--accent-text)]" />
               <h3 className="text-sm font-bold text-[#14181F] dark:text-[#F3F4F6]">今日随身包</h3>
@@ -801,100 +947,102 @@ export const ItineraryTab: React.FC = () => {
             </button>
           </div>
 
-          {addingCarry && (
-            <form onSubmit={handleAddCarry} className="p-3 rounded-xl bg-black/[0.03] dark:bg-white/[0.05] space-y-2.5">
-              <div className="flex gap-1.5 flex-wrap">
-                {CARRY_GROUP_KEYS.map((grpKey) => {
-                  const grpVisual = resolveCarryGroupVisual(grpKey);
-                  const GrpIcon = grpVisual.icon;
-                  return (
-                    <button
-                      key={grpKey}
-                      type="button"
-                      onClick={() => setCarryGroup(grpKey)}
-                      className={`min-h-[44px] px-3 rounded-xl text-xs font-medium inline-flex items-center gap-1.5 transition-colors ${
-                        carryGroup === grpKey
-                          ? 'bg-[var(--accent-btn)] text-white'
-                          : 'bg-white dark:bg-[#161A22] text-[#5B6472] dark:text-[#9CA3AF]'
-                      }`}
-                    >
-                      <GrpIcon className="w-3.5 h-3.5 shrink-0" />
-                      {grpVisual.label}
-                    </button>
-                  );
-                })}
-              </div>
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  value={carryText}
-                  onChange={(e) => setCarryText(e.target.value)}
-                  placeholder="例如：防晒喷雾、备用地铁卡…"
-                  className="flex-1 min-h-[44px] px-3 rounded-xl bg-white dark:bg-[#161A22] border border-black/10 dark:border-white/10 text-base outline-none focus:border-[var(--accent)]"
-                />
-                <button
-                  type="submit"
-                  className="min-h-[44px] px-4 rounded-xl bg-[var(--accent-btn)] text-white text-sm font-semibold"
-                >
-                  添加
-                </button>
-              </div>
-            </form>
-          )}
-
-          <div className="space-y-3">
-            {CARRY_GROUP_KEYS.map((grpKey) => {
-              const items = currentDay.dailyCarry.filter((c) => c.group === grpKey);
-              if (items.length === 0) return null;
-              const grpVisual = resolveCarryGroupVisual(grpKey);
-              const GrpIcon = grpVisual.icon;
-              return (
-                <div key={grpKey} className="space-y-1">
-                  <span
-                    className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-md ${grpVisual.pillCls}`}
-                  >
-                    <GrpIcon className="w-3 h-3 shrink-0" />
-                    {grpVisual.label}
-                  </span>
-                  <div className="divide-y divide-black/[0.05] dark:divide-white/[0.06]">
-                    {items.map((item) => (
+          <div className={isVibrant ? 'p-4 pt-3 space-y-3' : 'space-y-3'}>
+            {addingCarry && (
+              <form onSubmit={handleAddCarry} className="p-3 rounded-xl bg-black/[0.03] dark:bg-white/[0.05] space-y-2.5">
+                <div className="flex gap-1.5 flex-wrap">
+                  {CARRY_GROUP_KEYS.map((grpKey) => {
+                    const grpVisual = resolveCarryGroupVisual(grpKey);
+                    const GrpIcon = grpVisual.icon;
+                    return (
                       <button
-                        key={item.id}
+                        key={grpKey}
                         type="button"
-                        onClick={() => toggleCarryItem(item.id)}
-                        className="w-full min-h-[44px] py-2 flex items-start gap-3 text-left"
+                        onClick={() => setCarryGroup(grpKey)}
+                        className={`min-h-[44px] px-3 rounded-xl text-xs font-medium inline-flex items-center gap-1.5 transition-colors ${
+                          carryGroup === grpKey
+                            ? 'bg-[var(--accent-btn)] text-white'
+                            : 'bg-white dark:bg-[#161A22] text-[#5B6472] dark:text-[#9CA3AF]'
+                        }`}
                       >
-                        <span
-                          className={`mt-0.5 w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition-colors ${
-                            item.checked
-                              ? 'bg-[var(--accent-btn)] border-[var(--accent-btn)] text-white'
-                              : 'border-black/20 dark:border-white/25'
-                          }`}
+                        <GrpIcon className="w-3.5 h-3.5 shrink-0" />
+                        {grpVisual.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={carryText}
+                    onChange={(e) => setCarryText(e.target.value)}
+                    placeholder="例如：防晒喷雾、备用地铁卡…"
+                    className="flex-1 min-h-[44px] px-3 rounded-xl bg-white dark:bg-[#161A22] border border-black/10 dark:border-white/10 text-base outline-none focus:border-[var(--accent)]"
+                  />
+                  <button
+                    type="submit"
+                    className="min-h-[44px] px-4 rounded-xl bg-[var(--accent-btn)] text-white text-sm font-semibold"
+                  >
+                    添加
+                  </button>
+                </div>
+              </form>
+            )}
+
+            <div className="space-y-3">
+              {CARRY_GROUP_KEYS.map((grpKey) => {
+                const items = currentDay.dailyCarry.filter((c) => c.group === grpKey);
+                if (items.length === 0) return null;
+                const grpVisual = resolveCarryGroupVisual(grpKey);
+                const GrpIcon = grpVisual.icon;
+                return (
+                  <div key={grpKey} className="space-y-1">
+                    <span
+                      className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-md ${grpVisual.pillCls}`}
+                    >
+                      <GrpIcon className="w-3 h-3 shrink-0" />
+                      {grpVisual.label}
+                    </span>
+                    <div className="divide-y divide-black/[0.05] dark:divide-white/[0.06]">
+                      {items.map((item) => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => toggleCarryItem(item.id)}
+                          className="w-full min-h-[44px] py-2 flex items-start gap-3 text-left"
                         >
-                          {item.checked && <Check className="w-3.5 h-3.5 stroke-[3]" />}
-                        </span>
-                        <div className="min-w-0 flex-1">
-                          <p
-                            className={`text-[13px] leading-snug ${
+                          <span
+                            className={`mt-0.5 w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition-colors ${
                               item.checked
-                                ? 'line-through text-[#5B6472] dark:text-[#9CA3AF]'
-                                : 'text-[#14181F] dark:text-[#F3F4F6]'
+                                ? 'bg-[var(--accent-btn)] border-[var(--accent-btn)] text-white'
+                                : 'border-black/20 dark:border-white/25'
                             }`}
                           >
-                            {item.text}
-                          </p>
-                          {item.note && (
-                            <p className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF] mt-0.5">
-                              {item.note}
+                            {item.checked && <Check className="w-3.5 h-3.5 stroke-[3]" />}
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <p
+                              className={`text-[13px] leading-snug ${
+                                item.checked
+                                  ? 'line-through text-[#5B6472] dark:text-[#9CA3AF]'
+                                  : 'text-[#14181F] dark:text-[#F3F4F6]'
+                              }`}
+                            >
+                              {item.text}
                             </p>
-                          )}
-                        </div>
-                      </button>
-                    ))}
+                            {item.note && (
+                              <p className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF] mt-0.5">
+                                {item.note}
+                              </p>
+                            )}
+                          </div>
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                </div>
-              );
-            })}
+                );
+              })}
+            </div>
           </div>
         </section>
 
@@ -920,12 +1068,27 @@ export const ItineraryTab: React.FC = () => {
               return (
                 <div
                   key={meal.id}
-                  className={`rounded-2xl p-4 space-y-2 ${
+                  className={`relative overflow-hidden rounded-2xl p-4 surface-card ${
                     isConfirmed
-                      ? 'surface-card ring-1 ring-[var(--accent)]/35'
-                      : 'surface-card'
+                      ? isVibrant
+                        ? 'ring-1 ring-orange-500/30 dark:ring-orange-400/25'
+                        : 'ring-1 ring-[var(--accent)]/35'
+                      : ''
                   }`}
                 >
+                  {isVibrant && isConfirmed && (
+                    <>
+                      <span
+                        aria-hidden="true"
+                        className="vibrant-only absolute top-0 inset-x-0 h-1 bg-gradient-to-r from-amber-500 via-orange-500 to-rose-500"
+                      />
+                      <span
+                        aria-hidden="true"
+                        className="vibrant-only pointer-events-none absolute inset-0 bg-orange-500/[0.035] dark:bg-orange-400/[0.06]"
+                      />
+                    </>
+                  )}
+                  <div className="relative z-10 space-y-2">
                   <div className="flex items-start justify-between gap-2.5">
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5 flex-wrap">
@@ -1109,6 +1272,7 @@ export const ItineraryTab: React.FC = () => {
                       )}
                     </div>
                   )}
+                  </div>
                 </div>
               );
             })}
@@ -1122,27 +1286,63 @@ export const ItineraryTab: React.FC = () => {
             aria-label="当晚酒店"
             className="itinerary-anchor-target"
           >
-            <button
-              type="button"
-              onClick={() => jumpToHotelInVault(dayHotel.id)}
-              className="w-full surface-card rounded-2xl p-4 flex items-center justify-between gap-3 text-left active:scale-[0.99] transition-transform"
-            >
-              <div className="flex items-start gap-3 min-w-0">
-                <div className="w-10 h-10 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] flex items-center justify-center shrink-0">
-                  <Building2 className="w-5 h-5" />
+            {isVibrant ? (
+              <button
+                type="button"
+                onClick={() => jumpToHotelInVault(dayHotel.id)}
+                className="relative overflow-hidden w-full rounded-2xl p-4 bg-gradient-to-br from-teal-600 to-cyan-700 dark:from-teal-700 dark:to-cyan-900 text-white shadow-md flex items-center justify-between gap-3 text-left active:scale-[0.99] transition-transform"
+              >
+                {/* Resort keycard subtle geometric accent */}
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 320 110"
+                  preserveAspectRatio="none"
+                  className="pointer-events-none absolute inset-0 w-full h-full opacity-[0.14]"
+                >
+                  <line x1="0" y1="22" x2="320" y2="22" stroke="white" strokeWidth="1" />
+                  <line x1="0" y1="90" x2="320" y2="90" stroke="white" strokeWidth="1" />
+                  <circle cx="288" cy="55" r="44" fill="none" stroke="white" strokeWidth="1.2" />
+                  <circle cx="288" cy="55" r="26" fill="none" stroke="white" strokeWidth="1" />
+                </svg>
+                <div className="relative z-10 flex items-start gap-3 min-w-0">
+                  <div className="w-10 h-10 rounded-xl bg-white/18 border border-white/25 text-white flex items-center justify-center shrink-0">
+                    <Building2 className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-semibold text-white/85">当晚入住 · 点击看票夹详情</p>
+                    <p className="text-sm font-bold text-white truncate mt-0.5">
+                      {dayHotel.name}
+                    </p>
+                    <p className="text-xs text-white/85 truncate mt-0.5">
+                      {dayHotel.roomType || dayHotel.address}
+                    </p>
+                  </div>
                 </div>
-                <div className="min-w-0">
-                  <p className="text-[11px] font-semibold text-[var(--accent-text)]">当晚入住 · 点击看票夹详情</p>
-                  <p className="text-sm font-bold text-[#14181F] dark:text-[#F3F4F6] truncate mt-0.5">
-                    {dayHotel.name}
-                  </p>
-                  <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF] truncate mt-0.5">
-                    {dayHotel.roomType || dayHotel.address}
-                  </p>
+                <ChevronRight className="relative z-10 w-5 h-5 text-white/85 shrink-0" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => jumpToHotelInVault(dayHotel.id)}
+                className="w-full surface-card rounded-2xl p-4 flex items-center justify-between gap-3 text-left active:scale-[0.99] transition-transform"
+              >
+                <div className="flex items-start gap-3 min-w-0">
+                  <div className="w-10 h-10 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] flex items-center justify-center shrink-0">
+                    <Building2 className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-semibold text-[var(--accent-text)]">当晚入住 · 点击看票夹详情</p>
+                    <p className="text-sm font-bold text-[#14181F] dark:text-[#F3F4F6] truncate mt-0.5">
+                      {dayHotel.name}
+                    </p>
+                    <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF] truncate mt-0.5">
+                      {dayHotel.roomType || dayHotel.address}
+                    </p>
+                  </div>
                 </div>
-              </div>
-              <ChevronRight className="w-5 h-5 text-[#5B6472] shrink-0" />
-            </button>
+                <ChevronRight className="w-5 h-5 text-[#5B6472] shrink-0" />
+              </button>
+            )}
           </section>
         )}
 
@@ -1150,11 +1350,19 @@ export const ItineraryTab: React.FC = () => {
         <section
           id="itinerary-sec-journal"
           aria-label="今日随手记"
-          className="itinerary-anchor-target surface-card rounded-2xl p-4 space-y-3"
+          className={`itinerary-anchor-target rounded-2xl p-4 space-y-3 ${
+            isVibrant
+              ? 'bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200/70 dark:border-amber-500/20 shadow-[0_1px_2px_rgba(15,23,42,0.03),0_4px_16px_rgba(180,83,9,0.05)]'
+              : 'surface-card'
+          }`}
         >
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <NotebookPen className="w-4 h-4 text-[var(--accent-text)]" />
+              <NotebookPen
+                className={`w-4 h-4 ${
+                  isVibrant ? 'text-amber-700 dark:text-amber-400' : 'text-[var(--accent-text)]'
+                }`}
+              />
               <h3 className="text-sm font-bold text-[#14181F] dark:text-[#F3F4F6]">今日随手记</h3>
             </div>
             <button
@@ -1168,7 +1376,13 @@ export const ItineraryTab: React.FC = () => {
           </div>
 
           {currentDay.dayNotes && (
-            <p className="text-xs leading-relaxed px-3 py-2.5 rounded-xl bg-black/[0.03] dark:bg-white/[0.05] text-[#5B6472] dark:text-[#D1D5DB]">
+            <p
+              className={`text-xs leading-relaxed px-3 py-2.5 rounded-xl text-[#5B6472] dark:text-[#D1D5DB] ${
+                isVibrant
+                  ? 'bg-white/70 dark:bg-white/[0.05] border border-amber-200/50 dark:border-amber-500/15'
+                  : 'bg-black/[0.03] dark:bg-white/[0.05]'
+              }`}
+            >
               当日备忘：{currentDay.dayNotes}
             </p>
           )}
@@ -1225,7 +1439,11 @@ export const ItineraryTab: React.FC = () => {
               {dayJournals.map((entry) => (
                 <div
                   key={entry.id}
-                  className="p-3 rounded-xl bg-black/[0.025] dark:bg-white/[0.04] space-y-1"
+                  className={`p-3 rounded-xl space-y-1 ${
+                    isVibrant
+                      ? 'bg-white/75 dark:bg-white/[0.05] border border-amber-200/50 dark:border-amber-500/15'
+                      : 'bg-black/[0.025] dark:bg-white/[0.04]'
+                  }`}
                 >
                   <div className="flex items-center justify-between gap-2">
                     <p className="text-xs font-semibold text-[#14181F] dark:text-[#F3F4F6]">
