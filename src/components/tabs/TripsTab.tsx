@@ -540,12 +540,12 @@ export const TripsTab: React.FC = () => {
           <div className="space-y-2.5">{activeTrips.map(renderTripCard)}</div>
 
           {archivedTrips.length > 0 && (
-            <div className="space-y-2.5 pt-2">
+            <div className="space-y-2.5">
               <button
                 type="button"
                 onClick={() => setArchivedOpen((v) => !v)}
                 aria-expanded={archivedOpen}
-                className="w-full min-h-[44px] px-1 flex items-center justify-between text-xs font-bold text-[#5B6472] dark:text-[#9CA3AF]"
+                className="w-full min-h-[44px] -my-1.5 px-1 flex items-center justify-between text-xs font-bold text-[#5B6472] dark:text-[#9CA3AF]"
               >
                 <span className="flex items-center gap-1.5">
                   <Archive className="w-3.5 h-3.5" />
