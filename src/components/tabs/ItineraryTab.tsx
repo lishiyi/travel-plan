@@ -4,6 +4,7 @@ import {
   Archive,
   ArrowUp,
   Backpack,
+  BedDouble,
   Building2,
   Check,
   ChevronDown,
@@ -23,48 +24,32 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import type {
-  ActivityCategory,
   BookingStatus,
   DailyCarryGroup,
   DayPace,
-  MealType,
 } from '../../types/trip';
 import { buildMapUrl, buildTelUrl, computeTripPhase, generateId } from '../../lib/ios';
+import {
+  resolveActivityVisual,
+  resolveCarryGroupVisual,
+  resolveMealVisual,
+  resolvePaceVisual,
+} from '../../lib/icons';
 import { useCopyFeedback } from '../../lib/useCopyFeedback';
 
-const PACE_META: Record<
-  DayPace,
-  { label: string; dot: string; activeBg: string; badge: string }
-> = {
+const PACE_STYLE: Record<DayPace, { dot: string; activeBg: string }> = {
   early: {
-    label: '早起',
     dot: 'bg-amber-500',
     activeBg: 'bg-amber-600 text-white border-amber-600',
-    badge: 'bg-amber-500/12 text-amber-700 dark:text-amber-300',
   },
   relaxed: {
-    label: '轻松',
     dot: 'bg-emerald-500',
     activeBg: 'bg-emerald-600 text-white border-emerald-600',
-    badge: 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300',
   },
   transit: {
-    label: '交通',
     dot: 'bg-sky-500',
     activeBg: 'bg-sky-600 text-white border-sky-600',
-    badge: 'bg-sky-500/12 text-sky-700 dark:text-sky-300',
   },
-};
-
-const CATEGORY_LABEL: Record<ActivityCategory, string> = {
-  transport: '交通',
-  sightseeing: '观光',
-  activity: '体验',
-  hotel: '住宿',
-  meal: '餐饮',
-  shopping: '购物',
-  free: '自由',
-  tip: '贴士',
 };
 
 const BOOKING_STATUS_META: Record<BookingStatus, { label: string; cls: string }> = {
@@ -75,19 +60,7 @@ const BOOKING_STATUS_META: Record<BookingStatus, { label: string; cls: string }>
   info: { label: '提示', cls: 'bg-sky-500/12 text-sky-700 dark:text-sky-300' },
 };
 
-const CARRY_GROUPS: Array<{ key: DailyCarryGroup; label: string; badgeCls: string }> = [
-  { key: 'verify', label: '核销必带', badgeCls: 'bg-rose-500/12 text-rose-700 dark:text-rose-300' },
-  { key: 'wear', label: '穿在身上', badgeCls: 'bg-amber-500/12 text-amber-700 dark:text-amber-300' },
-  { key: 'bag', label: '包内必带', badgeCls: 'bg-sky-500/12 text-sky-700 dark:text-sky-300' },
-  { key: 'optional', label: '按需选带', badgeCls: 'bg-stone-500/12 text-stone-600 dark:text-stone-300' },
-];
-
-const MEAL_TYPE_LABEL: Record<MealType, string> = {
-  breakfast: '早餐',
-  lunch: '午餐',
-  dinner: '晚餐',
-  snack: '小食/宵夜',
-};
+const CARRY_GROUP_KEYS: DailyCarryGroup[] = ['verify', 'wear', 'bag', 'optional'];
 
 export const ItineraryTab: React.FC = () => {
   const {
@@ -286,21 +259,30 @@ export const ItineraryTab: React.FC = () => {
   const completedActsCount = currentDay.activities.filter((a) => a.completed).length;
   const nextUpActivityId = currentDay.activities.find((a) => !a.completed)?.id ?? null;
 
-  const quickAnchors: Array<{ id: string; label: string }> = [
+  const quickAnchors: Array<{
+    id: string;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+  }> = [
     {
       id: 'itinerary-sec-timeline',
       label: `时间轴 ${completedActsCount}/${currentDay.activities.length}`,
+      icon: Clock,
     },
     {
       id: 'itinerary-sec-carry',
       label: `随身包 ${carryCheckedCount}/${currentDay.dailyCarry.length}`,
+      icon: Backpack,
     },
     ...(currentDay.meals.length > 0
-      ? [{ id: 'itinerary-sec-meals', label: `餐饮 ${currentDay.meals.length}` }]
+      ? [{ id: 'itinerary-sec-meals', label: `餐饮 ${currentDay.meals.length}`, icon: Utensils }]
       : []),
-    ...(dayHotel ? [{ id: 'itinerary-sec-hotel', label: '当晚酒店' }] : []),
-    { id: 'itinerary-sec-journal', label: `随手记 ${dayJournals.length}` },
+    ...(dayHotel ? [{ id: 'itinerary-sec-hotel', label: '当晚酒店', icon: BedDouble }] : []),
+    { id: 'itinerary-sec-journal', label: `随手记 ${dayJournals.length}`, icon: NotebookPen },
   ];
+
+  const currentPaceVisual = resolvePaceVisual(currentDay.pace);
+  const CurrentPaceIcon = currentPaceVisual.icon;
 
   return (
     <div className="w-full">
@@ -431,7 +413,9 @@ export const ItineraryTab: React.FC = () => {
         <div className="px-4 py-2 flex gap-2 overflow-x-auto no-scrollbar">
           {activeTrip.days.map((day) => {
             const isSelected = day.dayNumber === currentDay.dayNumber;
-            const paceInfo = PACE_META[day.pace];
+            const paceStyle = PACE_STYLE[day.pace];
+            const paceVisual = resolvePaceVisual(day.pace);
+            const PaceIcon = paceVisual.icon;
             return (
               <button
                 key={day.dayNumber}
@@ -443,17 +427,22 @@ export const ItineraryTab: React.FC = () => {
                 onClick={() => handleSelectDay(day.dayNumber)}
                 className={`shrink-0 min-h-[48px] px-3.5 py-2 rounded-2xl border text-left transition-all ${
                   isSelected
-                    ? `${paceInfo.activeBg} shadow-sm`
+                    ? `${paceStyle.activeBg} shadow-sm`
                     : 'bg-white/90 dark:bg-[#161A22] border-black/[0.08] dark:border-white/[0.09] text-[#14181F] dark:text-[#F3F4F6]'
                 }`}
               >
                 <div className="flex items-center gap-1.5">
                   <span
-                    className={`w-1.5 h-1.5 rounded-full ${isSelected ? 'bg-white' : paceInfo.dot}`}
+                    className={`w-1.5 h-1.5 rounded-full ${isSelected ? 'bg-white' : paceStyle.dot}`}
                   />
                   <span className="text-xs font-bold tabular-nums">D{day.dayNumber}</span>
-                  <span className={`text-[10px] ${isSelected ? 'text-white/85' : 'text-[#5B6472] dark:text-[#9CA3AF]'}`}>
-                    {paceInfo.label}
+                  <span
+                    className={`inline-flex items-center gap-0.5 text-[10px] ${
+                      isSelected ? 'text-white/90' : 'text-[#5B6472] dark:text-[#9CA3AF]'
+                    }`}
+                  >
+                    <PaceIcon className="w-3 h-3 shrink-0" />
+                    {paceVisual.label}
                   </span>
                 </div>
                 <div
@@ -476,9 +465,10 @@ export const ItineraryTab: React.FC = () => {
           <section className="space-y-1.5">
             <div className="flex items-center gap-2 flex-wrap">
               <span
-                className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full ${PACE_META[currentDay.pace].badge}`}
+                className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-0.5 rounded-full ${currentPaceVisual.pillCls}`}
               >
-                Day {currentDay.dayNumber} · {PACE_META[currentDay.pace].label}日
+                <CurrentPaceIcon className="w-3 h-3 shrink-0" />
+                Day {currentDay.dayNumber} · {currentPaceVisual.label}日
               </span>
               {currentDay.departTimeLabel && (
                 <span className="text-xs text-[#5B6472] dark:text-[#9CA3AF] flex items-center gap-1 tabular-nums">
@@ -500,18 +490,22 @@ export const ItineraryTab: React.FC = () => {
             aria-label="当日模块快捷跳转"
             className="-mx-4 px-4 flex items-center gap-1.5 overflow-x-auto no-scrollbar"
           >
-            {quickAnchors.map((anchor) => (
-              <button
-                key={anchor.id}
-                type="button"
-                onClick={() => scrollToSection(anchor.id)}
-                className="shrink-0 min-h-[44px] flex items-center active:scale-[0.97] transition-transform"
-              >
-                <span className="px-3 py-1.5 rounded-full bg-black/[0.045] dark:bg-white/[0.08] border border-black/[0.06] dark:border-white/[0.09] text-xs font-medium text-[#14181F] dark:text-[#E5E7EB] tabular-nums whitespace-nowrap">
-                  {anchor.label}
-                </span>
-              </button>
-            ))}
+            {quickAnchors.map((anchor) => {
+              const AnchorIcon = anchor.icon;
+              return (
+                <button
+                  key={anchor.id}
+                  type="button"
+                  onClick={() => scrollToSection(anchor.id)}
+                  className="shrink-0 min-h-[44px] flex items-center active:scale-[0.97] transition-transform"
+                >
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/[0.045] dark:bg-white/[0.08] border border-black/[0.06] dark:border-white/[0.09] text-xs font-medium text-[#14181F] dark:text-[#E5E7EB] tabular-nums whitespace-nowrap">
+                    <AnchorIcon className="w-3.5 h-3.5 shrink-0 text-[var(--accent-text)]" />
+                    {anchor.label}
+                  </span>
+                </button>
+              );
+            })}
           </nav>
         </div>
 
@@ -572,6 +566,8 @@ export const ItineraryTab: React.FC = () => {
               const prevCompleted = idx > 0 && Boolean(currentDay.activities[idx - 1].completed);
               const copyKey = `act-code-${act.id}`;
               const copied = isCopied(copyKey);
+              const actVisual = resolveActivityVisual(act);
+              const ActIcon = actVisual.icon;
 
               return (
                 <div key={act.id} className="relative flex items-stretch gap-2.5">
@@ -621,44 +617,58 @@ export const ItineraryTab: React.FC = () => {
                   <article
                     className={`flex-1 min-w-0 surface-card rounded-2xl p-3.5 transition-all ${
                       act.completed
-                        ? 'opacity-65'
+                        ? 'opacity-65 saturate-50'
                         : isNextUp
                           ? 'ring-1 ring-[var(--accent)]/40'
                           : ''
                     }`}
                   >
                     <div className="min-w-0 space-y-1.5">
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="text-xs font-bold tabular-nums text-[var(--accent-text)]">
-                          {act.time}
-                          {act.endTime ? `–${act.endTime}` : ''}
-                        </span>
-                        {isNextUp && (
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[var(--accent-btn)] text-white">
-                            下一站
-                          </span>
-                        )}
-                        <span className="text-[11px] px-2 py-0.5 rounded-full bg-black/[0.04] dark:bg-white/[0.08] text-[#5B6472] dark:text-[#D1D5DB]">
-                          {CATEGORY_LABEL[act.category]}
-                        </span>
-                        {act.bookingStatus && (
-                          <span
-                            className={`text-[11px] font-medium px-2 py-0.5 rounded-full ${
-                              BOOKING_STATUS_META[act.bookingStatus].cls
+                      <div className="flex items-start justify-between gap-2.5">
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="text-xs font-bold tabular-nums text-[var(--accent-text)]">
+                              {act.time}
+                              {act.endTime ? `–${act.endTime}` : ''}
+                            </span>
+                            {isNextUp && (
+                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[var(--accent-btn)] text-white">
+                                下一站
+                              </span>
+                            )}
+                            <span
+                              className={`inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full ${actVisual.pillCls}`}
+                            >
+                              <ActIcon className="w-3 h-3 shrink-0" />
+                              {actVisual.label}
+                            </span>
+                            {act.bookingStatus && (
+                              <span
+                                className={`text-[11px] font-medium px-2 py-0.5 rounded-full ${
+                                  BOOKING_STATUS_META[act.bookingStatus].cls
+                                }`}
+                              >
+                                {BOOKING_STATUS_META[act.bookingStatus].label}
+                              </span>
+                            )}
+                          </div>
+
+                          <h4
+                            className={`text-[15px] font-semibold leading-snug text-[#14181F] dark:text-[#F3F4F6] ${
+                              act.completed ? 'line-through' : ''
                             }`}
                           >
-                            {BOOKING_STATUS_META[act.bookingStatus].label}
-                          </span>
-                        )}
-                      </div>
+                            {act.title}
+                          </h4>
+                        </div>
 
-                      <h4
-                        className={`text-[15px] font-semibold leading-snug text-[#14181F] dark:text-[#F3F4F6] ${
-                          act.completed ? 'line-through' : ''
-                        }`}
-                      >
-                        {act.title}
-                      </h4>
+                        <span
+                          aria-hidden="true"
+                          className={`w-8 h-8 rounded-xl shrink-0 flex items-center justify-center ${actVisual.badgeCls}`}
+                        >
+                          <ActIcon className="w-4 h-4" />
+                        </span>
+                      </div>
 
                       <p className="text-xs leading-relaxed text-[#5B6472] dark:text-[#9CA3AF]">
                         {act.summary}
@@ -794,20 +804,25 @@ export const ItineraryTab: React.FC = () => {
           {addingCarry && (
             <form onSubmit={handleAddCarry} className="p-3 rounded-xl bg-black/[0.03] dark:bg-white/[0.05] space-y-2.5">
               <div className="flex gap-1.5 flex-wrap">
-                {CARRY_GROUPS.map((g) => (
-                  <button
-                    key={g.key}
-                    type="button"
-                    onClick={() => setCarryGroup(g.key)}
-                    className={`min-h-[44px] px-3 rounded-xl text-xs font-medium transition-colors ${
-                      carryGroup === g.key
-                        ? 'bg-[var(--accent-btn)] text-white'
-                        : 'bg-white dark:bg-[#161A22] text-[#5B6472] dark:text-[#9CA3AF]'
-                    }`}
-                  >
-                    {g.label}
-                  </button>
-                ))}
+                {CARRY_GROUP_KEYS.map((grpKey) => {
+                  const grpVisual = resolveCarryGroupVisual(grpKey);
+                  const GrpIcon = grpVisual.icon;
+                  return (
+                    <button
+                      key={grpKey}
+                      type="button"
+                      onClick={() => setCarryGroup(grpKey)}
+                      className={`min-h-[44px] px-3 rounded-xl text-xs font-medium inline-flex items-center gap-1.5 transition-colors ${
+                        carryGroup === grpKey
+                          ? 'bg-[var(--accent-btn)] text-white'
+                          : 'bg-white dark:bg-[#161A22] text-[#5B6472] dark:text-[#9CA3AF]'
+                      }`}
+                    >
+                      <GrpIcon className="w-3.5 h-3.5 shrink-0" />
+                      {grpVisual.label}
+                    </button>
+                  );
+                })}
               </div>
               <div className="flex gap-2">
                 <input
@@ -828,13 +843,18 @@ export const ItineraryTab: React.FC = () => {
           )}
 
           <div className="space-y-3">
-            {CARRY_GROUPS.map((grp) => {
-              const items = currentDay.dailyCarry.filter((c) => c.group === grp.key);
+            {CARRY_GROUP_KEYS.map((grpKey) => {
+              const items = currentDay.dailyCarry.filter((c) => c.group === grpKey);
               if (items.length === 0) return null;
+              const grpVisual = resolveCarryGroupVisual(grpKey);
+              const GrpIcon = grpVisual.icon;
               return (
-                <div key={grp.key} className="space-y-1">
-                  <span className={`inline-block text-[11px] font-semibold px-2 py-0.5 rounded-md ${grp.badgeCls}`}>
-                    {grp.label}
+                <div key={grpKey} className="space-y-1">
+                  <span
+                    className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-md ${grpVisual.pillCls}`}
+                  >
+                    <GrpIcon className="w-3 h-3 shrink-0" />
+                    {grpVisual.label}
                   </span>
                   <div className="divide-y divide-black/[0.05] dark:divide-white/[0.06]">
                     {items.map((item) => (
@@ -895,6 +915,8 @@ export const ItineraryTab: React.FC = () => {
               const isAltExpanded = Boolean(expandedAltMeals[meal.id]);
               const mealCopyKey = `meal-code-${meal.id}`;
               const mealCopied = isCopied(mealCopyKey);
+              const mealVisual = resolveMealVisual(meal.type);
+              const MealIcon = mealVisual.icon;
               return (
                 <div
                   key={meal.id}
@@ -904,11 +926,14 @@ export const ItineraryTab: React.FC = () => {
                       : 'surface-card'
                   }`}
                 >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
+                  <div className="flex items-start justify-between gap-2.5">
+                    <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-black/[0.05] dark:bg-white/[0.08] text-[#14181F] dark:text-[#E5E7EB]">
-                          {MEAL_TYPE_LABEL[meal.type]}
+                        <span
+                          className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full ${mealVisual.pillCls}`}
+                        >
+                          <MealIcon className="w-3 h-3 shrink-0" />
+                          {mealVisual.label}
                         </span>
                         <span
                           className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${
@@ -941,12 +966,18 @@ export const ItineraryTab: React.FC = () => {
                       <h4 className="text-[15px] font-semibold text-[#14181F] dark:text-[#F3F4F6] mt-1">
                         {meal.title}
                       </h4>
+                      {meal.priceRange && (
+                        <p className="text-xs font-medium text-[#5B6472] dark:text-[#9CA3AF] tabular-nums mt-0.5">
+                          {meal.priceRange}
+                        </p>
+                      )}
                     </div>
-                    {meal.priceRange && (
-                      <span className="shrink-0 text-xs font-medium text-[#5B6472] dark:text-[#9CA3AF] tabular-nums">
-                        {meal.priceRange}
-                      </span>
-                    )}
+                    <span
+                      aria-hidden="true"
+                      className={`w-8 h-8 rounded-xl shrink-0 flex items-center justify-center ${mealVisual.badgeCls}`}
+                    >
+                      <MealIcon className="w-4 h-4" />
+                    </span>
                   </div>
 
                   {meal.dressCode && (

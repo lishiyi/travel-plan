@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
+  BedDouble,
   Building2,
   Check,
   CheckCircle2,
@@ -8,6 +9,7 @@ import {
   Copy,
   ExternalLink,
   FileImage,
+  LayoutGrid,
   Mail,
   MapPin,
   Maximize2,
@@ -15,6 +17,7 @@ import {
   Phone,
   Plane,
   Plus,
+  QrCode,
   ShieldCheck,
   Sun,
   Ticket,
@@ -26,15 +29,20 @@ import { useApp, type VaultFilterMode } from '../../context/AppContext';
 import type { VaultDocument } from '../../types/trip';
 import { deleteBlob, getBlob, saveBlob } from '../../lib/db';
 import { buildMapUrl, buildTelUrl, buildWhatsAppUrl, generateId } from '../../lib/ios';
+import { resolveBookingVisual, resolveDocumentVisual } from '../../lib/icons';
 import { useCopyFeedback } from '../../lib/useCopyFeedback';
 import { BottomSheet } from '../ui/BottomSheet';
 
-const FILTER_OPTIONS: Array<{ key: VaultFilterMode; label: string }> = [
-  { key: 'all', label: '全部' },
-  { key: 'flights', label: '航班' },
-  { key: 'hotels', label: '酒店' },
-  { key: 'bookings', label: '交通与活动' },
-  { key: 'documents', label: '离线凭证图' },
+const FILTER_OPTIONS: Array<{
+  key: VaultFilterMode;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+}> = [
+  { key: 'all', label: '全部', icon: LayoutGrid },
+  { key: 'flights', label: '航班', icon: Plane },
+  { key: 'hotels', label: '酒店', icon: BedDouble },
+  { key: 'bookings', label: '交通与活动', icon: Ticket },
+  { key: 'documents', label: '离线凭证图', icon: QrCode },
 ];
 
 const DIRECTION_LABEL = {
@@ -43,21 +51,13 @@ const DIRECTION_LABEL = {
   connecting: '中转',
 };
 
-const BOOKING_TYPE_LABEL = {
-  transfer: '接送 / 交通',
-  tour: '行程 / 向导',
-  ticket: '门票 / 车票',
-  car: '租车',
-  other: '其他预订',
-};
-
-const DOC_CATEGORY_LABEL: Record<VaultDocument['category'], string> = {
-  qr: '二维码',
-  boarding: '登机牌',
-  voucher: '电子凭证',
-  insurance: '保险单',
-  other: '其他凭证',
-};
+const DOC_CATEGORIES: Array<VaultDocument['category']> = [
+  'qr',
+  'boarding',
+  'voucher',
+  'insurance',
+  'other',
+];
 
 export const VaultTab: React.FC = () => {
   const {
@@ -309,17 +309,19 @@ export const VaultTab: React.FC = () => {
           <div className="-mx-4 px-4 flex gap-2 overflow-x-auto no-scrollbar">
             {FILTER_OPTIONS.map((opt) => {
               const active = vaultFilter === opt.key;
+              const OptIcon = opt.icon;
               return (
                 <button
                   key={opt.key}
                   type="button"
                   onClick={() => setVaultFilter(opt.key)}
-                  className={`shrink-0 min-h-[44px] px-3.5 rounded-full text-xs font-semibold transition-colors ${
+                  className={`shrink-0 min-h-[44px] px-3.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
                     active
                       ? 'bg-[#14181F] text-white dark:bg-[#F3F4F6] dark:text-[#14181F]'
                       : 'bg-black/[0.05] dark:bg-white/[0.08] text-[#5B6472] dark:text-[#D1D5DB]'
                   }`}
                 >
+                  <OptIcon className="w-3.5 h-3.5 shrink-0" />
                   {opt.label}
                 </button>
               );
@@ -663,13 +665,18 @@ export const VaultTab: React.FC = () => {
             {bookings.map((bk) => {
               const bookingCodeKey = `booking-code-${bk.id}`;
               const bookingCodeCopied = isCopied(bookingCodeKey);
+              const bkVisual = resolveBookingVisual(bk);
+              const BkIcon = bkVisual.icon;
               return (
                 <article key={bk.id} className="surface-card rounded-2xl p-4 space-y-3">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
+                  <div className="flex items-start justify-between gap-2.5">
+                    <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-black/[0.05] dark:bg-white/[0.08] text-[#14181F] dark:text-[#E5E7EB]">
-                          {(BOOKING_TYPE_LABEL as Record<string, string>)[bk.type] ?? '其他预订'}
+                        <span
+                          className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full ${bkVisual.pillCls}`}
+                        >
+                          <BkIcon className="w-3 h-3 shrink-0" />
+                          {bkVisual.label}
                         </span>
                         <span className="text-xs font-semibold tabular-nums text-[#5B6472] dark:text-[#9CA3AF]">
                           {bk.date} {bk.time ?? ''}
@@ -678,12 +685,18 @@ export const VaultTab: React.FC = () => {
                       <h3 className="text-[15px] font-bold text-[#14181F] dark:text-[#F3F4F6] mt-1">
                         {bk.title}
                       </h3>
+                      {bk.paidAmount && (
+                        <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-300 tabular-nums mt-0.5">
+                          {bk.paidAmount}
+                        </p>
+                      )}
                     </div>
-                    {bk.paidAmount && (
-                      <span className="shrink-0 text-xs font-semibold text-emerald-700 dark:text-emerald-300 tabular-nums">
-                        {bk.paidAmount}
-                      </span>
-                    )}
+                    <span
+                      aria-hidden="true"
+                      className={`w-8 h-8 rounded-xl shrink-0 flex items-center justify-center ${bkVisual.badgeCls}`}
+                    >
+                      <BkIcon className="w-4 h-4" />
+                    </span>
                   </div>
 
                   {bk.pickupPoint && (
@@ -830,6 +843,8 @@ export const VaultTab: React.FC = () => {
                   <div className="grid grid-cols-2 gap-3">
                     {uploadedDocs.map((doc) => {
                       const previewUrl = blobUrls[doc.blobKey!];
+                      const docVisual = resolveDocumentVisual(doc.category);
+                      const DocIcon = docVisual.icon;
                       return (
                         <article
                           key={doc.id}
@@ -853,8 +868,9 @@ export const VaultTab: React.FC = () => {
                                 alt={doc.title}
                                 className="max-h-full max-w-full object-contain rounded"
                               />
-                              <span className="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-black/70 text-white text-[10px] font-semibold">
-                                {DOC_CATEGORY_LABEL[doc.category]}
+                              <span className="absolute top-2 left-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/75 text-white text-[10px] font-semibold">
+                                <DocIcon className="w-3 h-3 shrink-0" />
+                                {docVisual.label}
                               </span>
                               <span className="absolute bottom-2 right-2 w-6 h-6 rounded-full bg-black/70 text-white flex items-center justify-center">
                                 <Maximize2 className="w-3 h-3" />
@@ -905,42 +921,49 @@ export const VaultTab: React.FC = () => {
                         待上传凭证（{pendingDocs.length}）
                       </p>
                     )}
-                    {pendingDocs.map((doc) => (
-                      <article key={doc.id} className="surface-card rounded-2xl p-4 space-y-3">
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="min-w-0">
-                            <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-black/[0.05] dark:bg-white/[0.08] text-[#5B6472] dark:text-[#D1D5DB]">
-                              {DOC_CATEGORY_LABEL[doc.category]}
-                            </span>
-                            <h3 className="text-sm font-bold text-[#14181F] dark:text-[#F3F4F6] mt-1">
-                              {doc.title}
-                            </h3>
-                            {doc.note && (
-                              <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF] mt-0.5 leading-relaxed">
-                                {doc.note}
-                              </p>
-                            )}
+                    {pendingDocs.map((doc) => {
+                      const docVisual = resolveDocumentVisual(doc.category);
+                      const DocIcon = docVisual.icon;
+                      return (
+                        <article key={doc.id} className="surface-card rounded-2xl p-4 space-y-3">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <span
+                                className={`inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full ${docVisual.pillCls}`}
+                              >
+                                <DocIcon className="w-3 h-3 shrink-0" />
+                                {docVisual.label}
+                              </span>
+                              <h3 className="text-sm font-bold text-[#14181F] dark:text-[#F3F4F6] mt-1">
+                                {doc.title}
+                              </h3>
+                              {doc.note && (
+                                <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF] mt-0.5 leading-relaxed">
+                                  {doc.note}
+                                </p>
+                              )}
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setPendingDeleteDoc(doc)}
+                              aria-label={`删除 ${doc.title}`}
+                              className="min-w-[44px] min-h-[44px] -mr-2 flex items-center justify-center text-[#5B6472] hover:text-rose-600 shrink-0"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
                           </div>
+
                           <button
                             type="button"
-                            onClick={() => setPendingDeleteDoc(doc)}
-                            aria-label={`删除 ${doc.title}`}
-                            className="min-w-[44px] min-h-[44px] -mr-2 flex items-center justify-center text-[#5B6472] hover:text-rose-600 shrink-0"
+                            onClick={() => triggerUploadForDoc(doc.id)}
+                            className="w-full min-h-[48px] px-4 rounded-xl border border-dashed border-black/20 dark:border-white/20 bg-black/[0.02] dark:bg-white/[0.03] text-xs font-semibold text-[var(--accent-text)] flex items-center justify-center gap-2"
                           >
-                            <Trash2 className="w-4 h-4" />
+                            <Upload className="w-4 h-4" />
+                            从相册选择 / 上传离线凭证图
                           </button>
-                        </div>
-
-                        <button
-                          type="button"
-                          onClick={() => triggerUploadForDoc(doc.id)}
-                          className="w-full min-h-[48px] px-4 rounded-xl border border-dashed border-black/20 dark:border-white/20 bg-black/[0.02] dark:bg-white/[0.03] text-xs font-semibold text-[var(--accent-text)] flex items-center justify-center gap-2"
-                        >
-                          <Upload className="w-4 h-4" />
-                          从相册选择 / 上传离线凭证图
-                        </button>
-                      </article>
-                    ))}
+                        </article>
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -976,20 +999,25 @@ export const VaultTab: React.FC = () => {
               类型
             </label>
             <div className="flex flex-wrap gap-1.5">
-              {(Object.keys(DOC_CATEGORY_LABEL) as Array<VaultDocument['category']>).map((cat) => (
-                <button
-                  key={cat}
-                  type="button"
-                  onClick={() => setNewDocCategory(cat)}
-                  className={`min-h-[44px] px-3.5 rounded-xl text-xs font-semibold ${
-                    newDocCategory === cat
-                      ? 'bg-[var(--accent-btn)] text-white'
-                      : 'bg-black/[0.04] dark:bg-white/[0.08] text-[#5B6472] dark:text-[#D1D5DB]'
-                  }`}
-                >
-                  {DOC_CATEGORY_LABEL[cat]}
-                </button>
-              ))}
+              {DOC_CATEGORIES.map((cat) => {
+                const docVisual = resolveDocumentVisual(cat);
+                const DocIcon = docVisual.icon;
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setNewDocCategory(cat)}
+                    className={`min-h-[44px] px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 ${
+                      newDocCategory === cat
+                        ? 'bg-[var(--accent-btn)] text-white'
+                        : 'bg-black/[0.04] dark:bg-white/[0.08] text-[#5B6472] dark:text-[#D1D5DB]'
+                    }`}
+                  >
+                    <DocIcon className="w-3.5 h-3.5 shrink-0" />
+                    {docVisual.label}
+                  </button>
+                );
+              })}
             </div>
           </div>
 

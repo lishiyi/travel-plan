@@ -29,22 +29,23 @@ import {
   formatMoney,
   generateId,
 } from '../../lib/ios';
+import { resolveExpenseVisual } from '../../lib/icons';
 import { BottomSheet } from '../ui/BottomSheet';
 
 type ToolsSubTab = 'budget' | 'fx' | 'guide';
 type BudgetScope = 'committed' | 'spent' | 'all';
 
-const CATEGORY_META: Record<ExpenseCategory, { label: string; color: string }> = {
-  flight: { label: '机票', color: '#2563EB' },
-  hotel: { label: '酒店', color: '#0D9488' },
-  transport: { label: '交通', color: '#0284C7' },
-  food: { label: '餐饮', color: '#EA580C' },
-  activity: { label: '门票体验', color: '#C84B31' },
-  shopping: { label: '购物', color: '#D97706' },
-  tips: { label: '小费', color: '#65A30D' },
-  gear: { label: '装备', color: '#475569' },
-  other: { label: '其他', color: '#64748B' },
-};
+const EXPENSE_CATEGORIES: ExpenseCategory[] = [
+  'flight',
+  'hotel',
+  'transport',
+  'food',
+  'activity',
+  'shopping',
+  'tips',
+  'gear',
+  'other',
+];
 
 const STATUS_LABEL: Record<ExpenseStatus, { label: string; cls: string }> = {
   spent: { label: '实付', cls: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' },
@@ -655,12 +656,15 @@ export const ToolsTab: React.FC = () => {
                   {categoryTotals.map(({ cat, total }) => {
                     const pct = scopedTotal > 0 ? Math.round((total / scopedTotal) * 100) : 0;
                     const catBudget = cur.budgetByCategory?.[cat];
+                    const catVisual = resolveExpenseVisual(cat);
+                    const CatIcon = catVisual.icon;
                     return (
                       <div key={cat} className="space-y-1">
                         <div className="flex items-center justify-between text-xs tabular-nums">
-                          <span className="font-medium text-[#14181F] dark:text-[#E5E7EB]">
-                            {CATEGORY_META[cat].label}
-                            <span className="text-[#5B6472] dark:text-[#9CA3AF] ml-1.5">{pct}%</span>
+                          <span className="inline-flex items-center gap-1.5 font-medium text-[#14181F] dark:text-[#E5E7EB]">
+                            <CatIcon className={`w-3.5 h-3.5 shrink-0 ${catVisual.iconCls}`} />
+                            {catVisual.label}
+                            <span className="text-[#5B6472] dark:text-[#9CA3AF]">{pct}%</span>
                           </span>
                           <span className="font-semibold text-[#14181F] dark:text-[#F3F4F6]">
                             {formatMoney(total, baseCurrency)}
@@ -677,7 +681,7 @@ export const ToolsTab: React.FC = () => {
                             className="h-full rounded-full"
                             style={{
                               width: `${Math.max(4, pct)}%`,
-                              backgroundColor: CATEGORY_META[cat].color,
+                              backgroundColor: catVisual.color,
                             }}
                           />
                         </div>
@@ -710,9 +714,9 @@ export const ToolsTab: React.FC = () => {
                 className="min-h-[44px] px-3 rounded-xl surface-card text-[16px] font-medium outline-none"
               >
                 <option value="all">全部分类</option>
-                {(Object.keys(CATEGORY_META) as ExpenseCategory[]).map((c) => (
+                {EXPENSE_CATEGORIES.map((c) => (
                   <option key={c} value={c}>
-                    {CATEGORY_META[c].label}
+                    {resolveExpenseVisual(c).label}
                   </option>
                 ))}
               </select>
@@ -743,75 +747,86 @@ export const ToolsTab: React.FC = () => {
                   暂无符合筛选条件的支出记录
                 </div>
               ) : (
-                filteredExpenses.map((exp) => (
-                  <article key={exp.id} className="surface-card rounded-2xl p-3.5 flex items-start justify-between gap-3">
-                    <div
-                      className="min-w-0 flex-1 cursor-pointer space-y-1"
-                      onClick={() => openEditExpense(exp)}
+                filteredExpenses.map((exp) => {
+                  const catVisual = resolveExpenseVisual(exp.category);
+                  const CatIcon = catVisual.icon;
+                  return (
+                    <article
+                      key={exp.id}
+                      className="surface-card rounded-2xl p-3.5 flex items-start justify-between gap-3"
                     >
-                      <div className="flex items-center gap-1.5 flex-wrap">
+                      <div
+                        className="min-w-0 flex-1 cursor-pointer flex items-start gap-2.5"
+                        onClick={() => openEditExpense(exp)}
+                      >
                         <span
-                          className="w-2 h-2 rounded-full shrink-0"
-                          style={{ backgroundColor: CATEGORY_META[exp.category].color }}
-                        />
-                        <span className="text-[11px] font-semibold text-[#5B6472] dark:text-[#9CA3AF]">
-                          {CATEGORY_META[exp.category].label}
+                          aria-hidden="true"
+                          className={`w-9 h-9 rounded-xl shrink-0 flex items-center justify-center mt-0.5 ${catVisual.badgeCls}`}
+                        >
+                          <CatIcon className="w-4 h-4" />
                         </span>
-                        {exp.dayNumber && (
-                          <span className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF] tabular-nums">
-                            · D{exp.dayNumber}
-                          </span>
-                        )}
-                        {exp.paymentMethod && (
-                          <span className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF]">
-                            · {PAYMENT_LABEL[exp.paymentMethod]}
-                          </span>
-                        )}
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="text-[11px] font-semibold text-[#5B6472] dark:text-[#9CA3AF]">
+                              {catVisual.label}
+                            </span>
+                            {exp.dayNumber && (
+                              <span className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF] tabular-nums">
+                                · D{exp.dayNumber}
+                              </span>
+                            )}
+                            {exp.paymentMethod && (
+                              <span className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF]">
+                                · {PAYMENT_LABEL[exp.paymentMethod]}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-sm font-semibold text-[#14181F] dark:text-[#F3F4F6] truncate">
+                            {exp.title}
+                          </p>
+                          {exp.note && (
+                            <p className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF] truncate">{exp.note}</p>
+                          )}
+                        </div>
                       </div>
-                      <p className="text-sm font-semibold text-[#14181F] dark:text-[#F3F4F6] truncate">
-                        {exp.title}
-                      </p>
-                      {exp.note && (
-                        <p className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF] truncate">{exp.note}</p>
-                      )}
-                    </div>
 
-                    <div className="shrink-0 text-right space-y-1">
-                      <p className="text-sm font-bold tabular-nums text-[#14181F] dark:text-[#F3F4F6]">
-                        {formatMoney(exp.amount, exp.currency)}
-                      </p>
-                      {exp.currency !== baseCurrency && (
-                        <p className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF] tabular-nums">
-                          ≈ {formatMoney(exp.amountInBase, baseCurrency)}
+                      <div className="shrink-0 text-right space-y-1">
+                        <p className="text-sm font-bold tabular-nums text-[#14181F] dark:text-[#F3F4F6]">
+                          {formatMoney(exp.amount, exp.currency)}
                         </p>
-                      )}
-                      <div className="flex items-center justify-end gap-0.5 -mr-2 -mb-1.5">
-                        <button
-                          type="button"
-                          onClick={() => cycleExpenseStatus(exp)}
-                          aria-label={`切换 ${exp.title} 状态，当前为${STATUS_LABEL[exp.status].label}`}
-                          className="min-w-[44px] min-h-[44px] px-1 flex items-center justify-center"
-                        >
-                          <span
-                            className={`px-2.5 py-1 rounded-md text-[11px] font-semibold ${
-                              STATUS_LABEL[exp.status].cls
-                            }`}
+                        {exp.currency !== baseCurrency && (
+                          <p className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF] tabular-nums">
+                            ≈ {formatMoney(exp.amountInBase, baseCurrency)}
+                          </p>
+                        )}
+                        <div className="flex items-center justify-end gap-0.5 -mr-2 -mb-1.5">
+                          <button
+                            type="button"
+                            onClick={() => cycleExpenseStatus(exp)}
+                            aria-label={`切换 ${exp.title} 状态，当前为${STATUS_LABEL[exp.status].label}`}
+                            className="min-w-[44px] min-h-[44px] px-1 flex items-center justify-center"
                           >
-                            {STATUS_LABEL[exp.status].label}
-                          </span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteExpense(exp.id)}
-                          aria-label={`删除 ${exp.title}`}
-                          className="min-w-[44px] min-h-[44px] flex items-center justify-center text-[#5B6472] hover:text-rose-600"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                            <span
+                              className={`px-2.5 py-1 rounded-md text-[11px] font-semibold ${
+                                STATUS_LABEL[exp.status].cls
+                              }`}
+                            >
+                              {STATUS_LABEL[exp.status].label}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteExpense(exp.id)}
+                            aria-label={`删除 ${exp.title}`}
+                            className="min-w-[44px] min-h-[44px] flex items-center justify-center text-[#5B6472] hover:text-rose-600"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
                       </div>
-                    </div>
-                  </article>
-                ))
+                    </article>
+                  );
+                })
               )}
             </section>
           </>
@@ -1290,20 +1305,28 @@ export const ToolsTab: React.FC = () => {
               分类
             </label>
             <div className="flex flex-wrap gap-1.5">
-              {(Object.keys(CATEGORY_META) as ExpenseCategory[]).map((cat) => (
-                <button
-                  key={cat}
-                  type="button"
-                  onClick={() => setExpCategory(cat)}
-                  className={`min-h-[44px] px-3 rounded-xl text-xs font-semibold ${
-                    expCategory === cat
-                      ? 'bg-[var(--accent-btn)] text-white'
-                      : 'bg-black/[0.04] dark:bg-white/[0.08] text-[#5B6472] dark:text-[#D1D5DB]'
-                  }`}
-                >
-                  {CATEGORY_META[cat].label}
-                </button>
-              ))}
+              {EXPENSE_CATEGORIES.map((cat) => {
+                const catVisual = resolveExpenseVisual(cat);
+                const CatIcon = catVisual.icon;
+                const active = expCategory === cat;
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setExpCategory(cat)}
+                    className={`min-h-[44px] px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 ${
+                      active
+                        ? 'bg-[var(--accent-btn)] text-white'
+                        : 'bg-black/[0.04] dark:bg-white/[0.08] text-[#5B6472] dark:text-[#D1D5DB]'
+                    }`}
+                  >
+                    <CatIcon
+                      className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-white' : catVisual.iconCls}`}
+                    />
+                    {catVisual.label}
+                  </button>
+                );
+              })}
             </div>
           </div>
 

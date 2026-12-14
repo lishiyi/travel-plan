@@ -23,6 +23,7 @@
    - 把确认过的餐厅设为 `status: "confirmed"`（保留确认码、时间、人数、着装、电话），未预订的备选餐厅放进 `options`。
    - 酒店放入 `vault.hotels`，并用 `days[i].hotelId` 关联每晚入住酒店；可附 1–2 条实用的中/英/当地语言 `copyTemplates`（如寄存行李、给司机看地址）。
    - 接机、包车、演出、门票放入 `vault.bookings`，特别提取 `requiredItems`（核销必带物品）和 `contacts`（电话/WhatsApp/邮箱）。
+   - 涉及交通类活动（`category: "transport"`）或接送预订（`vault.bookings`）时，可按需填写可选字段 `transportMode`（`flight` / `car` / `bus` / `subway` / `train` / `ferry` / `walk`）以展示精确交通图标。
    - 为需要离线亮码的凭证（如入境码、离境税码、车票二维码、保单）在 `vault.documents` 中生成占位条目（不填 `blobKey`，由用户自己在手机端上传截图）。
    - 结合目的地语言，在 `guide.phraseCards` 中生成 4–8 张实用大字沟通卡（如饮食忌口、打车去酒店、刷卡/免税询问、紧急求助），给出当地语言 `localText`、读音 `phonetic` 与中文 `translation`。
    - 将攻略里出现的预付费用与预算估算整理进 `currency` 与 `expenses`（`amountInBase` 需按 `ratesFromBase` 准确换算为基准货币）。
@@ -35,6 +36,7 @@ export type TripStatus = 'upcoming' | 'active' | 'archived';
 export type DayPace = 'early' | 'relaxed' | 'transit';
 export type AlertLevel = 'info' | 'warning' | 'critical';
 export type ActivityCategory = 'transport' | 'sightseeing' | 'activity' | 'hotel' | 'meal' | 'shopping' | 'free' | 'tip';
+export type TransportMode = 'flight' | 'car' | 'bus' | 'subway' | 'train' | 'ferry' | 'walk';
 export type BookingStatus = 'confirmed' | 'pending' | 'planned' | 'optional' | 'info';
 export type DailyCarryGroup = 'verify' | 'wear' | 'bag' | 'optional';
 export type MealType = 'breakfast' | 'lunch' | 'dinner' | 'snack';
@@ -78,7 +80,8 @@ export interface Trip {
     alerts?: Array<{ id: string; level: AlertLevel; title: string; body: string }>;
     activities: Array<{
       id: string; time: string; endTime?: string; title: string; location?: string; mapQuery?: string;
-      category: ActivityCategory; bookingStatus?: BookingStatus; confirmationCode?: string;
+      category: ActivityCategory; transportMode?: TransportMode; // 可选：交通类活动细分图标
+      bookingStatus?: BookingStatus; confirmationCode?: string;
       costNote?: string; summary: string; details?: string[]; links?: Array<{ label: string; url: string }>;
       completed?: boolean;
     }>;
@@ -99,7 +102,7 @@ export interface Trip {
   vault: {
     flights: Array<{ id: string; direction: 'outbound' | 'inbound' | 'connecting'; date: string; airline?: string; flightNumber: string; confirmationCode: string; fromAirport: string; toAirport: string; departTime: string; arriveTime: string; terminal?: string; timeDiffNote?: string; notes?: string[] }>;
     hotels: Array<{ id: string; name: string; brandProgram?: string; checkIn: string; checkOut: string; nights: number; address: string; mapQuery?: string; confirmationCode?: string; roomType?: string; loyaltyNumber?: string; status: 'confirmed' | 'pending'; perks?: string[]; warnings?: string[]; copyTemplates?: Array<{ label: string; text: string }>; contactEmail?: string; contactPhone?: string }>;
-    bookings: Array<{ id: string; type: 'transfer' | 'tour' | 'ticket' | 'car' | 'other'; title: string; date: string; time?: string; status: BookingStatus; confirmationCode?: string; paidAmount?: string; pickupPoint?: string; instructions?: string[]; requiredItems?: string[]; contacts?: Array<{ label: string; phone?: string; whatsapp?: string; email?: string; url?: string }> }>;
+    bookings: Array<{ id: string; type: 'transfer' | 'tour' | 'ticket' | 'car' | 'other'; transportMode?: TransportMode; /* 可选：接送/交通细分图标 */ title: string; date: string; time?: string; status: BookingStatus; confirmationCode?: string; paidAmount?: string; pickupPoint?: string; instructions?: string[]; requiredItems?: string[]; contacts?: Array<{ label: string; phone?: string; whatsapp?: string; email?: string; url?: string }> }>;
     documents: Array<{ id: string; title: string; category: 'qr' | 'boarding' | 'voucher' | 'insurance' | 'other'; note?: string; mimeType?: string; blobKey?: string; createdAt?: string }>;
   };
   guide: {

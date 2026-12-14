@@ -10,6 +10,7 @@ export type ActivityCategory =
   | 'shopping'
   | 'free'
   | 'tip';
+export type TransportMode = 'flight' | 'car' | 'bus' | 'subway' | 'train' | 'ferry' | 'walk';
 export type BookingStatus = 'confirmed' | 'pending' | 'planned' | 'optional' | 'info';
 export type DailyCarryGroup = 'verify' | 'wear' | 'bag' | 'optional';
 export type MealType = 'breakfast' | 'lunch' | 'dinner' | 'snack';
@@ -73,6 +74,7 @@ export interface Trip {
       location?: string;
       mapQuery?: string;
       category: ActivityCategory;
+      transportMode?: TransportMode;
       bookingStatus?: BookingStatus;
       confirmationCode?: string;
       costNote?: string;
@@ -179,6 +181,7 @@ export interface Trip {
     bookings: Array<{
       id: string;
       type: 'transfer' | 'tour' | 'ticket' | 'car' | 'other';
+      transportMode?: TransportMode;
       title: string;
       date: string;
       time?: string;
