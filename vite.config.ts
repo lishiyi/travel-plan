@@ -5,7 +5,6 @@ import { execSync } from 'node:child_process';
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
-import { VitePWA } from 'vite-plugin-pwa';
 
 function getBuildId(): string {
   try {
@@ -45,49 +44,29 @@ function collectPublicAssetHashes(publicDir: string): Record<string, string> {
 
 const APP_BUILD_ID = getBuildId();
 
-function emitVersionManifestPlugin(base: string): Plugin {
+function emitPwaArtifactsPlugin(base: string): Plugin {
   let outDir = 'dist';
   let publicDir = 'public';
   return {
-    name: 'emit-version-manifest',
+    name: 'emit-pwa-artifacts',
     configResolved(config) {
       outDir = config.build.outDir;
       publicDir = config.publicDir;
     },
     closeBundle() {
-      const manifest = {
+      const versionManifest = {
         buildId: APP_BUILD_ID,
         builtAt: new Date().toISOString(),
         base,
         assetHashes: collectPublicAssetHashes(publicDir),
       };
-      const target = resolve(outDir, 'version.json');
-      writeFileSync(target, JSON.stringify(manifest, null, 2) + '\n', 'utf-8');
-    },
-  };
-}
+      writeFileSync(
+        resolve(outDir, 'version.json'),
+        JSON.stringify(versionManifest, null, 2) + '\n',
+        'utf-8'
+      );
 
-const base = process.env.GITHUB_ACTIONS ? '/travel-plan/' : '/';
-
-export default defineConfig({
-  base,
-  define: {
-    __APP_BUILD_ID__: JSON.stringify(APP_BUILD_ID),
-  },
-  plugins: [
-    react(),
-    tailwindcss(),
-    VitePWA({
-      strategies: 'generateSW',
-      registerType: 'autoUpdate',
-      includeAssets: [
-        'icons/apple-touch-icon.png',
-        'icons/favicon-32x32.png',
-        'icons/pwa-192x192.png',
-        'icons/pwa-512x512.png',
-        'sw-delta.js',
-      ],
-      manifest: {
+      const webManifest = {
         name: 'Travel Plan — 离线旅行助手',
         short_name: 'Travel Plan',
         description: '隐私优先、支持 iPhone 主屏幕 100% 离线运行的通用旅行助手',
@@ -111,35 +90,27 @@ export default defineConfig({
             purpose: 'any maskable',
           },
         ],
-      },
-      workbox: {
-        globPatterns: ['**/*.{js,css,html,svg,png,webp,woff2}'],
-        globIgnores: ['**/version.json'],
-        cleanupOutdatedCaches: true,
-        clientsClaim: true,
-        skipWaiting: true,
-        importScripts: ['sw-delta.js'],
-        navigateFallbackDenylist: [/version\.json$/],
-        runtimeCaching: [
-          {
-            urlPattern: /version\.json$/,
-            handler: 'NetworkOnly',
-          },
-          {
-            urlPattern: /\/icons\/.+\.(png|webp|svg|ico)$/i,
-            handler: 'CacheFirst',
-            options: {
-              cacheName: 'travel-plan-media-v1',
-              expiration: {
-                maxEntries: 64,
-                maxAgeSeconds: 60 * 60 * 24 * 365,
-              },
-            },
-          },
-        ],
-      },
-    }),
-    emitVersionManifestPlugin(base),
+      };
+      writeFileSync(
+        resolve(outDir, 'manifest.webmanifest'),
+        JSON.stringify(webManifest, null, 2) + '\n',
+        'utf-8'
+      );
+    },
+  };
+}
+
+const base = process.env.GITHUB_ACTIONS ? '/travel-plan/' : '/';
+
+export default defineConfig({
+  base,
+  define: {
+    __APP_BUILD_ID__: JSON.stringify(APP_BUILD_ID),
+  },
+  plugins: [
+    react(),
+    tailwindcss(),
+    emitPwaArtifactsPlugin(base),
   ],
   build: {
     target: 'es2022',

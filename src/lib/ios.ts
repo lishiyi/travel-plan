@@ -196,11 +196,51 @@ export interface VersionManifest {
   assetHashes: Record<string, string>;
 }
 
+export function getCurrentBuildId(): string {
+  return __APP_BUILD_ID__;
+}
+
+export function isSafeToAutoReload(): boolean {
+  if (document.visibilityState !== 'visible') return false;
+  const active = document.activeElement as HTMLElement | null;
+  if (active) {
+    const tag = active.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || active.isContentEditable) {
+      return false;
+    }
+  }
+  if (document.querySelector('[role="dialog"]')) {
+    return false;
+  }
+  return true;
+}
+
+export async function triggerServiceWorkerUpdate(): Promise<void> {
+  if (!('serviceWorker' in navigator)) return;
+  try {
+    const reg = await navigator.serviceWorker.getRegistration();
+    if (!reg) return;
+    await reg.update();
+    if (reg.waiting) {
+      reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+    }
+  } catch {
+    // Offline or transient failure
+  }
+}
+
 export async function checkForDeltaUpdate(): Promise<VersionManifest | null> {
   if (import.meta.env.DEV) return null;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return null;
+
+  // Ask iOS Safari / standalone WebApp to also check for a newer sw.js in parallel
+  void triggerServiceWorkerUpdate();
+
   try {
-    const versionUrl = new URL('version.json', document.baseURI).toString();
-    const res = await fetch(versionUrl, { cache: 'no-store' });
+    const versionUrl = new URL('version.json', document.baseURI);
+    // Append timestamp query string to bypass iOS standalone WebView & GitHub Pages CDN caching
+    versionUrl.searchParams.set('t', String(Date.now()));
+    const res = await fetch(versionUrl.toString(), { cache: 'no-store' });
     if (!res.ok) return null;
     const remote = (await res.json()) as VersionManifest;
     if (!remote?.buildId || remote.buildId === __APP_BUILD_ID__) {
@@ -212,10 +252,18 @@ export async function checkForDeltaUpdate(): Promise<VersionManifest | null> {
   }
 }
 
-export async function prewarmDeltaInServiceWorker(manifest: VersionManifest, timeoutMs = 1200): Promise<void> {
+export async function prewarmDeltaInServiceWorker(manifest: VersionManifest, timeoutMs = 1500): Promise<void> {
   if (!('serviceWorker' in navigator)) return;
-  const controller = navigator.serviceWorker.controller;
-  if (!controller) return;
+  let target = navigator.serviceWorker.controller;
+  if (!target) {
+    try {
+      const reg = await navigator.serviceWorker.getRegistration();
+      target = reg?.active ?? null;
+    } catch {
+      target = null;
+    }
+  }
+  if (!target) return;
 
   await new Promise<void>((resolve) => {
     const channel = new MessageChannel();
@@ -225,7 +273,7 @@ export async function prewarmDeltaInServiceWorker(manifest: VersionManifest, tim
       resolve();
     };
     try {
-      controller.postMessage({ type: 'SYNC_DELTA', payload: manifest }, [channel.port2]);
+      target.postMessage({ type: 'SYNC_DELTA', payload: manifest }, [channel.port2]);
     } catch {
       window.clearTimeout(timer);
       resolve();

@@ -6,6 +6,8 @@ import {
   checkForDeltaUpdate,
   copyToClipboard,
   generateId,
+  getCurrentBuildId,
+  isSafeToAutoReload,
   loadActiveTripId,
   loadPreferences,
   prewarmDeltaInServiceWorker,
@@ -23,6 +25,8 @@ export interface ToastState {
   message: string;
   tone: 'default' | 'success' | 'error';
 }
+
+export type UpdateCheckOutcome = 'updated' | 'pending' | 'up-to-date' | 'offline';
 
 interface AppContextValue {
   trips: Trip[];
@@ -51,6 +55,8 @@ interface AppContextValue {
   copyText: (text: string, label?: string) => Promise<void>;
   pendingUpdate: VersionManifest | null;
   applyPendingUpdate: () => Promise<void>;
+  checkingUpdate: boolean;
+  checkForUpdatesNow: () => Promise<UpdateCheckOutcome>;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -68,14 +74,33 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [trips, setTrips] = useState<Trip[]>([]);
   const [activeTripId, setActiveTripId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<TabKey>('itinerary');
+  const [activeTab, setActiveTab] = useState<TabKey>(() => {
+    try {
+      const saved = sessionStorage.getItem('tp_restore_tab') as TabKey | null;
+      if (saved && ['itinerary', 'checklists', 'vault', 'tools', 'trips'].includes(saved)) {
+        sessionStorage.removeItem('tp_restore_tab');
+        return saved;
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+    return 'itinerary';
+  });
   const [checklistMode, setChecklistMode] = useState<ChecklistTabMode>('preTrip');
   const [vaultFilter, setVaultFilter] = useState<VaultFilterMode>('all');
   const [focusedHotelId, setFocusedHotelId] = useState<string | null>(null);
   const [preferences, setPreferences] = useState<AppPreferences>(() => loadPreferences());
   const [toast, setToast] = useState<ToastState | null>(null);
   const [pendingUpdate, setPendingUpdate] = useState<VersionManifest | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
   const toastTimerRef = useRef<number | null>(null);
+  const activeTabRef = useRef<TabKey>(activeTab);
+  const lastAutoCheckRef = useRef<number>(0);
+  const updateInFlightRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    activeTabRef.current = activeTab;
+  }, [activeTab]);
 
   const showToast = useCallback((message: string, tone: 'default' | 'success' | 'error' = 'default') => {
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
@@ -84,6 +109,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setToast(null);
     }, 2400);
   }, []);
+
+  // Show confirmation toast right after an automatic or manual PWA update reload
+  useEffect(() => {
+    try {
+      const updatedTo = sessionStorage.getItem('tp_just_updated_to');
+      if (updatedTo && updatedTo === getCurrentBuildId()) {
+        sessionStorage.removeItem('tp_just_updated_to');
+        showToast('已同步更新至最新版本', 'success');
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, [showToast]);
 
   const copyText = useCallback(
     async (text: string, label?: string) => {
@@ -149,30 +187,121 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return () => media.removeEventListener('change', apply);
   }, [preferences.theme]);
 
-  // Background incremental delta check against version.json
-  useEffect(() => {
-    let cancelled = false;
-    const runCheck = async () => {
-      const remote = await checkForDeltaUpdate();
-      if (!remote || cancelled) return;
-      await prewarmDeltaInServiceWorker(remote, 1200);
-      if (!cancelled) {
+  const performReloadForUpdate = useCallback((buildId: string) => {
+    try {
+      sessionStorage.setItem('tp_restore_tab', activeTabRef.current);
+      sessionStorage.setItem('tp_auto_reloaded_build', buildId);
+      sessionStorage.setItem('tp_just_updated_to', buildId);
+    } catch {
+      // Ignore storage errors
+    }
+    window.location.reload();
+  }, []);
+
+  const runDeltaSyncCheck = useCallback(
+    async (options?: { manual?: boolean; allowAutoReload?: boolean }): Promise<UpdateCheckOutcome> => {
+      const manual = options?.manual ?? false;
+      const allowAutoReload = options?.allowAutoReload ?? true;
+
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        return 'offline';
+      }
+
+      const now = Date.now();
+      if (!manual && now - lastAutoCheckRef.current < 15_000) {
+        return 'up-to-date';
+      }
+      if (updateInFlightRef.current) {
+        return 'up-to-date';
+      }
+
+      lastAutoCheckRef.current = now;
+      updateInFlightRef.current = true;
+      if (manual) setCheckingUpdate(true);
+
+      try {
+        const remote = await checkForDeltaUpdate();
+        if (!remote) return 'up-to-date';
+
+        await prewarmDeltaInServiceWorker(remote, 1500);
+
+        let alreadyAutoReloaded = false;
+        try {
+          alreadyAutoReloaded = sessionStorage.getItem('tp_auto_reloaded_build') === remote.buildId;
+        } catch {
+          alreadyAutoReloaded = false;
+        }
+
+        if (allowAutoReload && !alreadyAutoReloaded && (manual || isSafeToAutoReload())) {
+          performReloadForUpdate(remote.buildId);
+          return 'updated';
+        }
+
         setPendingUpdate(remote);
+        return 'pending';
+      } finally {
+        updateInFlightRef.current = false;
+        if (manual) setCheckingUpdate(false);
+      }
+    },
+    [performReloadForUpdate]
+  );
+
+  // Automatic incremental update checks tailored for iPhone Home Screen (standalone PWA):
+  // runs on launch, foreground resume (visibilitychange / pageshow), network reconnect, and periodic interval.
+  useEffect(() => {
+    const initialTimer = window.setTimeout(() => {
+      void runDeltaSyncCheck({ manual: false, allowAutoReload: true });
+    }, 1200);
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void runDeltaSyncCheck({ manual: false, allowAutoReload: true });
       }
     };
-    const timer = window.setTimeout(runCheck, 2500);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
+
+    const onPageShow = (e: PageTransitionEvent) => {
+      if (e.persisted || document.visibilityState === 'visible') {
+        void runDeltaSyncCheck({ manual: false, allowAutoReload: true });
+      }
     };
-  }, []);
+
+    const onOnline = () => {
+      void runDeltaSyncCheck({ manual: false, allowAutoReload: true });
+    };
+
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('pageshow', onPageShow);
+    window.addEventListener('online', onOnline);
+
+    const periodicTimer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void runDeltaSyncCheck({ manual: false, allowAutoReload: true });
+      }
+    }, 5 * 60 * 1000);
+
+    return () => {
+      window.clearTimeout(initialTimer);
+      window.clearInterval(periodicTimer);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('pageshow', onPageShow);
+      window.removeEventListener('online', onOnline);
+    };
+  }, [runDeltaSyncCheck]);
+
+  const checkForUpdatesNow = useCallback(
+    () => runDeltaSyncCheck({ manual: true, allowAutoReload: true }),
+    [runDeltaSyncCheck]
+  );
 
   const applyPendingUpdate = useCallback(async () => {
     if (pendingUpdate) {
-      await prewarmDeltaInServiceWorker(pendingUpdate, 1200);
+      await prewarmDeltaInServiceWorker(pendingUpdate, 1500);
+      performReloadForUpdate(pendingUpdate.buildId);
+      return;
     }
     window.location.reload();
-  }, [pendingUpdate]);
+  }, [pendingUpdate, performReloadForUpdate]);
 
   const activeTrip = useMemo(
     () => trips.find((t) => t.id === activeTripId) ?? trips[0] ?? null,
@@ -319,6 +448,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     copyText,
     pendingUpdate,
     applyPendingUpdate,
+    checkingUpdate,
+    checkForUpdatesNow,
   };
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

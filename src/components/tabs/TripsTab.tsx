@@ -41,7 +41,7 @@ import {
   saveGitHubSyncConfig,
   testGitHubConnection,
 } from '../../lib/githubSync';
-import { exportJsonFile, isIosStandalone } from '../../lib/ios';
+import { exportJsonFile, getCurrentBuildId, isIosStandalone } from '../../lib/ios';
 import { BottomSheet } from '../ui/BottomSheet';
 
 export const TripsTab: React.FC = () => {
@@ -58,6 +58,10 @@ export const TripsTab: React.FC = () => {
     updatePreferences,
     copyText,
     showToast,
+    pendingUpdate,
+    applyPendingUpdate,
+    checkingUpdate,
+    checkForUpdatesNow,
   } = useApp();
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -791,12 +795,12 @@ export const TripsTab: React.FC = () => {
           </div>
         </section>
 
-        {/* 6. iPhone Add to Home Screen Guide */}
-        <section aria-label="iPhone 添加到主屏幕提示" className="surface-card rounded-2xl p-4 space-y-2.5">
+        {/* 6. iPhone Add to Home Screen & Auto-Sync Update */}
+        <section aria-label="iPhone 主屏幕与版本同步" className="surface-card rounded-2xl p-4 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-sm font-bold text-[#14181F] dark:text-[#F3F4F6] flex items-center gap-1.5">
               <Smartphone className="w-4 h-4 text-[var(--accent)]" />
-              iPhone 添加到主屏幕（100% 离线）
+              iPhone 主屏幕模式（自动增量同步）
             </h2>
             {standaloneMode && (
               <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 flex items-center gap-1">
@@ -805,6 +809,43 @@ export const TripsTab: React.FC = () => {
               </span>
             )}
           </div>
+
+          <div className="flex items-center justify-between gap-2 p-3 rounded-xl bg-black/[0.03] dark:bg-white/[0.05]">
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-[#14181F] dark:text-[#F3F4F6]">
+                当前版本：<span className="font-mono">{getCurrentBuildId()}</span>
+              </p>
+              <p className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF] mt-0.5">
+                {pendingUpdate
+                  ? `发现新版本 ${pendingUpdate.buildId}，已预热完毕`
+                  : '每次回到前台或联网时自动增量同步代码更新'}
+              </p>
+            </div>
+            <button
+              id="btn-check-pwa-update"
+              type="button"
+              disabled={checkingUpdate}
+              onClick={async () => {
+                if (pendingUpdate) {
+                  await applyPendingUpdate();
+                  return;
+                }
+                const outcome = await checkForUpdatesNow();
+                if (outcome === 'up-to-date') {
+                  showToast('当前已是最新版本', 'success');
+                } else if (outcome === 'offline') {
+                  showToast('当前处于离线状态，联网后将自动同步');
+                } else if (outcome === 'pending') {
+                  showToast('新版本已预热，点击顶部横幅或按钮即可刷新', 'success');
+                }
+              }}
+              className="shrink-0 min-h-[38px] px-3 rounded-xl bg-[var(--accent)] text-white text-xs font-semibold flex items-center gap-1.5 disabled:opacity-60"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${checkingUpdate ? 'animate-spin' : ''}`} />
+              {pendingUpdate ? '立即更新' : checkingUpdate ? '检查中…' : '检查更新'}
+            </button>
+          </div>
+
           <ol className="text-xs text-[#5B6472] dark:text-[#D1D5DB] space-y-1.5 list-decimal pl-4 leading-relaxed">
             <li>
               在 iPhone 上用 <strong>Safari</strong> 打开本页面。
@@ -817,7 +858,7 @@ export const TripsTab: React.FC = () => {
               向下滑动选择 <strong>「添加到主屏幕」</strong>，名称保留 <strong>Travel Plan</strong> 并点击添加。
             </li>
             <li>
-              从桌面图标启动后，所有页面、图标、行程与离线二维码均会在飞行模式下秒开。
+              从桌面图标启动后，所有页面与行程均可在飞行模式下秒开；代码更新后回到前台会自动增量同步，无需重新添加。
             </li>
           </ol>
         </section>
