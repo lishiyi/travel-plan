@@ -5,6 +5,7 @@ import { deriveThemeTokens } from '../lib/color';
 import { deleteTrip, getAllTrips, saveTrip } from '../lib/db';
 import {
   checkForDeltaUpdate,
+  clearTripDeleted,
   copyToClipboard,
   generateId,
   getCurrentBuildId,
@@ -12,8 +13,10 @@ import {
   loadActiveTripId,
   loadPreferences,
   prewarmDeltaInServiceWorker,
+  recordTripDeleted,
   saveActiveTripId,
   savePreferences,
+  touchPreferencesUpdatedAt,
   type VersionManifest,
 } from '../lib/ios';
 
@@ -63,6 +66,7 @@ interface AppContextValue {
   deleteTripById: (tripId: string) => Promise<void>;
   toggleArchiveTrip: (tripId: string) => Promise<void>;
   resetDemoTrip: () => Promise<void>;
+  reloadFromStorage: () => Promise<void>;
   toast: ToastState | null;
   showToast: (
     message: string,
@@ -363,11 +367,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       savePreferences(next);
       return next;
     });
+    touchPreferencesUpdatedAt();
   }, []);
 
   const selectTrip = useCallback((tripId: string) => {
     setActiveTripId(tripId);
     saveActiveTripId(tripId);
+    touchPreferencesUpdatedAt();
   }, []);
 
   const updateActiveTrip = useCallback(
@@ -404,6 +410,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               updatedAt: new Date().toISOString(),
             };
       await saveTrip(target);
+      clearTripDeleted(target.id);
       const refreshed = await getAllTrips();
       setTrips(refreshed);
       setActiveTripId(target.id);
@@ -415,6 +422,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const deleteTripById = useCallback(
     async (tripId: string) => {
+      const existing = (await getAllTrips()).find((t) => t.id === tripId);
+      if (existing && !existing.isDemo) {
+        recordTripDeleted(tripId);
+      }
       await deleteTrip(tripId);
       let remaining = await getAllTrips();
       if (remaining.length === 0) {
@@ -448,6 +459,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setTrips(refreshed);
     setActiveTripId(demo.id);
     saveActiveTripId(demo.id);
+  }, []);
+
+  const reloadFromStorage = useCallback(async () => {
+    let all = await getAllTrips();
+    if (all.length === 0) {
+      const demo = createDemoTrip();
+      await saveTrip(demo);
+      all = [demo];
+    }
+    setTrips(all);
+    const savedId = loadActiveTripId();
+    const chosen = all.find((t) => t.id === savedId) ?? all[0];
+    if (chosen) {
+      setActiveTripId(chosen.id);
+      saveActiveTripId(chosen.id);
+    }
+    setPreferences(loadPreferences());
   }, []);
 
   const jumpToHotelInVault = useCallback((hotelId: string) => {
@@ -486,6 +514,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     deleteTripById,
     toggleArchiveTrip,
     resetDemoTrip,
+    reloadFromStorage,
     toast,
     showToast,
     dismissToast,

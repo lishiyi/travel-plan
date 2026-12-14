@@ -1,5 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Archive,
   Check,
   ChevronDown,
@@ -13,6 +14,7 @@ import {
   FolderCheck,
   FolderOpen,
   Github,
+  HardDrive,
   KeyRound,
   Lock,
   Map,
@@ -36,9 +38,11 @@ import type {
   ThemeMode,
   ThemePaletteId,
   Trip,
+  WorkspaceBackupBundle,
+  WorkspaceSyncLocalMeta,
 } from '../../types/trip';
 import { THEME_PALETTES, deriveThemeTokens, deriveTripPreviewGradient } from '../../lib/color';
-import { decryptTrip, encryptTrip, isEncryptedEnvelope } from '../../lib/crypto';
+import { decryptPayload, encryptPayload, encryptTrip, isEncryptedEnvelope } from '../../lib/crypto';
 import { validateTripObject } from '../../lib/db';
 import {
   listGitHubTripFiles,
@@ -49,7 +53,13 @@ import {
   testGitHubConnection,
   type GitHubTripFile,
 } from '../../lib/githubSync';
-import { exportJsonFile, getCurrentBuildId, isIosStandalone } from '../../lib/ios';
+import { exportJsonFile, getCurrentBuildId, isIosStandalone, loadWorkspaceMeta } from '../../lib/ios';
+import {
+  buildWorkspaceBackupBundle,
+  isWorkspaceBackupBundle,
+  restoreWorkspaceBackupBundle,
+} from '../../lib/workspaceBackup';
+import { SyncPassphraseRequiredError, syncWorkspaceWithGitHub } from '../../lib/workspaceSync';
 import { useCopyFeedback } from '../../lib/useCopyFeedback';
 import { BottomSheet } from '../ui/BottomSheet';
 
@@ -57,6 +67,42 @@ function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function getLocalDateStamp(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function formatSyncTimestamp(iso?: string): string {
+  if (!iso) return '';
+  const ts = Date.parse(iso);
+  if (Number.isNaN(ts)) return iso;
+  const diffSec = Math.floor((Date.now() - ts) / 1000);
+  if (diffSec < 60) return '刚刚';
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)} 分钟前`;
+  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)} 小时前`;
+  const d = new Date(ts);
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mi = String(d.getMinutes()).padStart(2, '0');
+  return `${mm}-${dd} ${hh}:${mi}`;
+}
+
+function formatBackupExportTime(iso: string): string {
+  const ts = Date.parse(iso);
+  if (Number.isNaN(ts)) return iso;
+  const d = new Date(ts);
+  const y = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mi = String(d.getMinutes()).padStart(2, '0');
+  return `${y}-${mm}-${dd} ${hh}:${mi}`;
 }
 
 export const TripsTab: React.FC = () => {
@@ -68,6 +114,7 @@ export const TripsTab: React.FC = () => {
     deleteTripById,
     toggleArchiveTrip,
     resetDemoTrip,
+    reloadFromStorage,
     updateActiveTrip,
     preferences,
     resolvedDark,
@@ -92,21 +139,31 @@ export const TripsTab: React.FC = () => {
   const [decryptBusy, setDecryptBusy] = useState(false);
 
   const [pendingImportTrip, setPendingImportTrip] = useState<Trip | null>(null);
+  const [pendingBackupBundle, setPendingBackupBundle] = useState<WorkspaceBackupBundle | null>(null);
+  const [backupRestoreBusy, setBackupRestoreBusy] = useState(false);
   const [confirmDeleteTrip, setConfirmDeleteTrip] = useState<Trip | null>(null);
 
-  // Encrypted export sheet
-  const [encryptExportOpen, setEncryptExportOpen] = useState(false);
+  // Encrypted export sheet (shared by single-trip & full workspace backup)
+  const [encryptExportTarget, setEncryptExportTarget] = useState<'trip' | 'workspace' | null>(null);
   const [exportPassphrase, setExportPassphrase] = useState('');
   const [exportHint, setExportHint] = useState('');
   const [exportBusy, setExportBusy] = useState(false);
+  const [workspaceExportBusy, setWorkspaceExportBusy] = useState(false);
 
-  // GitHub Private Repo Sync
+  // GitHub Private Repo Sync (Full Workspace + Legacy Single-Trip)
   const [syncConfig, setSyncConfig] = useState<GitHubSyncConfig>(() => loadGitHubSyncConfig());
+  const [workspaceMeta, setWorkspaceMeta] = useState<WorkspaceSyncLocalMeta>(() => loadWorkspaceMeta());
   const [showToken, setShowToken] = useState(false);
   const [syncOpen, setSyncOpen] = useState(false);
+  const [advancedSyncOpen, setAdvancedSyncOpen] = useState(false);
   const [archivedOpen, setArchivedOpen] = useState(false);
-  const [syncBusy, setSyncBusy] = useState<'test' | 'push' | 'pull' | 'list' | null>(null);
+  const [syncBusy, setSyncBusy] = useState<'workspace' | 'test' | 'push' | 'pull' | 'list' | null>(null);
+  const [workspaceProgress, setWorkspaceProgress] = useState<string>('');
   const [syncStatusMsg, setSyncStatusMsg] = useState<string>('');
+  const [workspacePassOpen, setWorkspacePassOpen] = useState(false);
+  const [workspacePassphrase, setWorkspacePassphrase] = useState('');
+  const [workspacePassHint, setWorkspacePassHint] = useState('');
+  const [workspacePassError, setWorkspacePassError] = useState('');
   const [pushPassOpen, setPushPassOpen] = useState(false);
   const [pushPassphrase, setPushPassphrase] = useState('');
   const [remoteFiles, setRemoteFiles] = useState<GitHubTripFile[]>([]);
@@ -139,6 +196,11 @@ export const TripsTab: React.FC = () => {
       setPendingEnvelope(parsed);
       setDecryptPassphrase('');
       setDecryptError('');
+      return;
+    }
+
+    if (isWorkspaceBackupBundle(parsed)) {
+      setPendingBackupBundle(parsed);
       return;
     }
 
@@ -185,7 +247,14 @@ export const TripsTab: React.FC = () => {
     setDecryptBusy(true);
     setDecryptError('');
     try {
-      const decrypted = await decryptTrip(pendingEnvelope, decryptPassphrase);
+      const decrypted = await decryptPayload(pendingEnvelope, decryptPassphrase);
+      if (isWorkspaceBackupBundle(decrypted)) {
+        setPendingEnvelope(null);
+        setDecryptPassphrase('');
+        setPendingBackupBundle(decrypted);
+        return;
+      }
+
       const validation = validateTripObject(decrypted);
       if (!validation.valid) {
         setDecryptError(validation.error);
@@ -218,6 +287,27 @@ export const TripsTab: React.FC = () => {
     );
   };
 
+  const handleRestoreWorkspaceBackup = async (mode: 'merge' | 'replace') => {
+    if (!pendingBackupBundle) return;
+    setBackupRestoreBusy(true);
+    try {
+      const result = await restoreWorkspaceBackupBundle(pendingBackupBundle, mode);
+      await reloadFromStorage();
+      setWorkspaceMeta(loadWorkspaceMeta());
+      setPendingBackupBundle(null);
+      showToast(
+        mode === 'replace'
+          ? `已覆盖还原：${result.restoredTrips} 个行程、${result.restoredBlobs} 张离线凭证图`
+          : `已合并恢复：${result.restoredTrips} 个行程、${result.restoredBlobs} 张离线凭证图`,
+        'success'
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '整库恢复失败', 'error');
+    } finally {
+      setBackupRestoreBusy(false);
+    }
+  };
+
   const handleExportPlain = async () => {
     const filename = `${activeTrip.id}.trip.json`;
     const jsonText = JSON.stringify(activeTrip, null, 2);
@@ -225,26 +315,109 @@ export const TripsTab: React.FC = () => {
     showToast(res === 'shared' ? '已调起系统分享菜单' : `已下载 ${filename}`, 'success');
   };
 
+  const handleExportWorkspacePlain = async () => {
+    setWorkspaceExportBusy(true);
+    try {
+      const bundle = await buildWorkspaceBackupBundle();
+      const filename = `travel-plan-backup-${getLocalDateStamp()}.travel-backup.json`;
+      const jsonText = JSON.stringify(bundle, null, 2);
+      const res = await exportJsonFile(filename, jsonText, 'Travel Plan 整库全量备份');
+      showToast(
+        res === 'shared'
+          ? '已调起系统分享，可直接存到 Google Drive / iCloud Drive'
+          : `已下载整库备份 ${filename}`,
+        'success'
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '整库备份导出失败', 'error');
+    } finally {
+      setWorkspaceExportBusy(false);
+    }
+  };
+
   const handleExportEncrypted = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!encryptExportTarget) return;
     if (exportPassphrase.length < 4) {
       showToast('加密口令至少 4 位字符', 'error');
       return;
     }
     setExportBusy(true);
     try {
-      const envelope = await encryptTrip(activeTrip, exportPassphrase, exportHint);
-      const filename = `${activeTrip.id}.enc.json`;
-      const jsonText = JSON.stringify(envelope, null, 2);
-      const res = await exportJsonFile(filename, jsonText, `${activeTrip.title}（加密）`);
-      setEncryptExportOpen(false);
-      setExportPassphrase('');
-      setExportHint('');
-      showToast(res === 'shared' ? '加密包已调起分享' : `已导出加密包 ${filename}`, 'success');
+      if (encryptExportTarget === 'workspace') {
+        const bundle = await buildWorkspaceBackupBundle();
+        const envelope = await encryptPayload(bundle, exportPassphrase, exportHint);
+        const filename = `travel-plan-backup-${getLocalDateStamp()}.travel-backup.enc.json`;
+        const jsonText = JSON.stringify(envelope, null, 2);
+        const res = await exportJsonFile(filename, jsonText, 'Travel Plan 加密整库备份');
+        setEncryptExportTarget(null);
+        setExportPassphrase('');
+        setExportHint('');
+        showToast(
+          res === 'shared'
+            ? '加密整库备份已调起分享，可存至云盘'
+            : `已导出加密整库备份 ${filename}`,
+          'success'
+        );
+      } else {
+        const envelope = await encryptTrip(activeTrip, exportPassphrase, exportHint);
+        const filename = `${activeTrip.id}.enc.json`;
+        const jsonText = JSON.stringify(envelope, null, 2);
+        const res = await exportJsonFile(filename, jsonText, `${activeTrip.title}（加密）`);
+        setEncryptExportTarget(null);
+        setExportPassphrase('');
+        setExportHint('');
+        showToast(res === 'shared' ? '加密包已调起分享' : `已导出加密包 ${filename}`, 'success');
+      }
     } catch (err) {
       showToast(err instanceof Error ? err.message : '加密导出失败', 'error');
     } finally {
       setExportBusy(false);
+    }
+  };
+
+  const executeWorkspaceSync = async (passphrase?: string) => {
+    if (!syncConfig.owner.trim() || !syncConfig.repo.trim() || !syncConfig.token.trim()) {
+      setSyncOpen(true);
+      showToast('请先填写 Owner、Private Repo 与 Fine-grained PAT', 'error');
+      return;
+    }
+
+    setSyncBusy('workspace');
+    setWorkspaceProgress('正在扫描远端目录…');
+    setSyncStatusMsg('');
+    setWorkspacePassError('');
+
+    try {
+      const result = await syncWorkspaceWithGitHub(syncConfig, {
+        passphrase,
+        onProgress: (stage) => setWorkspaceProgress(stage),
+      });
+      await reloadFromStorage();
+      setWorkspaceMeta(loadWorkspaceMeta());
+      setWorkspacePassOpen(false);
+      setWorkspacePassphrase('');
+      setWorkspacePassHint('');
+      setWorkspacePassError('');
+      showToast(`整库同步完成：${result.summary}`, 'success');
+    } catch (err) {
+      if (err instanceof SyncPassphraseRequiredError) {
+        setWorkspacePassHint(err.hint ?? '');
+        setWorkspacePassError('');
+        setWorkspacePassphrase('');
+        setWorkspacePassOpen(true);
+        return;
+      }
+      const msg = err instanceof Error ? err.message : '整库同步失败';
+      if (workspacePassOpen && msg.includes('口令')) {
+        setWorkspacePassError(msg);
+      } else {
+        setSyncStatusMsg(msg);
+        showToast(msg, 'error');
+      }
+    } finally {
+      setSyncBusy(null);
+      setWorkspaceProgress('');
     }
   };
 
@@ -608,45 +781,148 @@ export const TripsTab: React.FC = () => {
             <button
               id="btn-export-encrypted"
               type="button"
-              onClick={() => setEncryptExportOpen(true)}
+              onClick={() => {
+                setExportPassphrase('');
+                setExportHint('');
+                setEncryptExportTarget('trip');
+              }}
               className="min-h-[46px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.08] text-xs font-semibold text-[#14181F] dark:text-[#F3F4F6] flex items-center justify-center gap-1.5"
             >
               <Lock className="w-4 h-4 text-[var(--accent-text)]" />
               加密导出 .enc.json
             </button>
           </div>
-        </section>
 
-        {/* 3. Optional GitHub Private Repo Sync */}
-        <section aria-label="GitHub 私有仓库同步" className="surface-card rounded-2xl overflow-hidden">
-          <button
-            type="button"
-            onClick={() => setSyncOpen((v) => !v)}
-            aria-expanded={syncOpen}
-            className="w-full min-h-[56px] px-4 py-3 flex items-center justify-between gap-2 text-left"
-          >
-            <div className="flex items-center gap-2.5 min-w-0">
-              <Github className="w-5 h-5 text-[#14181F] dark:text-[#F3F4F6] shrink-0" />
+          {/* Full Workspace Backup (Google Drive / iCloud / Files) */}
+          <div className="pt-3 border-t border-black/[0.06] dark:border-white/[0.08] space-y-2.5">
+            <div className="flex items-start gap-2">
+              <HardDrive className="w-4 h-4 text-[var(--accent-text)] shrink-0 mt-0.5" />
               <div className="min-w-0">
-                <p className="text-sm font-bold text-[#14181F] dark:text-[#F3F4F6]">
-                  GitHub 私有仓库同步（可选）
+                <p className="text-xs font-bold text-[#14181F] dark:text-[#F3F4F6]">
+                  整库全量备份（含全部行程、离线图片与偏好）
                 </p>
-                <p className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF] truncate">
-                  {syncConfig.owner && syncConfig.repo
-                    ? `${syncConfig.owner}/${syncConfig.repo} · ${syncConfig.filePath}`
-                    : '跨设备同步个人私有行程，PAT 仅存本机 localStorage'}
+                <p className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF] leading-relaxed mt-0.5">
+                  通过系统分享菜单一键存至 Google Drive / iCloud Drive / 文件 App（不含 GitHub PAT），导入时自动识别。
                 </p>
               </div>
             </div>
-            <span className="text-xs font-semibold text-[var(--accent-text)] shrink-0">
-              {syncOpen ? '收起' : '配置'}
-            </span>
-          </button>
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                id="btn-export-workspace-plain"
+                type="button"
+                disabled={workspaceExportBusy}
+                onClick={() => void handleExportWorkspacePlain()}
+                className="min-h-[46px] px-3 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-60"
+              >
+                <Download className="w-4 h-4 shrink-0" />
+                {workspaceExportBusy ? '打包中…' : '导出整库备份'}
+              </button>
+              <button
+                id="btn-export-workspace-encrypted"
+                type="button"
+                disabled={workspaceExportBusy}
+                onClick={() => {
+                  setExportPassphrase('');
+                  setExportHint('');
+                  setEncryptExportTarget('workspace');
+                }}
+                className="min-h-[46px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.08] text-xs font-semibold text-[#14181F] dark:text-[#F3F4F6] flex items-center justify-center gap-1.5 disabled:opacity-60"
+              >
+                <Lock className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
+                加密导出整库
+              </button>
+            </div>
+          </div>
+        </section>
+
+        {/* 3. GitHub Private Repo Full-Workspace Bidirectional Sync Center */}
+        <section aria-label="GitHub 整库双向同步中心" className="surface-card rounded-2xl overflow-hidden">
+          <div className="px-4 pt-3.5 pb-3.5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Github className="w-5 h-5 text-[#14181F] dark:text-[#F3F4F6] shrink-0" />
+                <div className="min-w-0">
+                  <h2 className="text-sm font-bold text-[#14181F] dark:text-[#F3F4F6]">
+                    GitHub 整库双向同步中心
+                  </h2>
+                  <p className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF] truncate">
+                    {syncConfig.owner && syncConfig.repo
+                      ? `${syncConfig.owner}/${syncConfig.repo} (${syncConfig.branch || 'main'})`
+                      : '跨设备双向同步，PAT 仅存本机 localStorage'}
+                  </p>
+                </div>
+              </div>
+              <button
+                id="btn-toggle-github-config"
+                type="button"
+                onClick={() => setSyncOpen((v) => !v)}
+                aria-expanded={syncOpen}
+                className="shrink-0 min-h-[44px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.08] text-xs font-semibold text-[var(--accent-text)] flex items-center gap-1"
+              >
+                <span>{syncOpen ? '收起' : '配置'}</span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 transition-transform ${syncOpen ? 'rotate-180' : ''}`}
+                />
+              </button>
+            </div>
+
+            {/* Primary Full-Workspace Sync CTA */}
+            <div className="space-y-2">
+              <button
+                id="btn-workspace-sync"
+                type="button"
+                disabled={syncBusy !== null}
+                onClick={() => void executeWorkspaceSync()}
+                className={`w-full min-h-[48px] px-4 py-2.5 rounded-xl bg-[var(--accent-btn)] text-white text-sm font-bold flex items-center justify-center gap-2 transition-all active:scale-[0.99] disabled:opacity-60 ${
+                  isVibrant ? 'shadow-[0_6px_18px_-8px_var(--accent)]' : ''
+                }`}
+              >
+                <RefreshCw
+                  className={`w-4 h-4 shrink-0 ${syncBusy === 'workspace' ? 'animate-spin' : ''}`}
+                />
+                <span>{syncBusy === 'workspace' ? '正在整库双向同步…' : '一键整库双向同步'}</span>
+              </button>
+              <p className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF] text-center leading-relaxed">
+                同步全部行程 + 离线凭证图（自动压缩）+ 主题偏好
+              </p>
+
+              {workspaceProgress && (
+                <div
+                  role="status"
+                  className="px-3 py-2 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] text-xs font-medium flex items-center gap-2"
+                >
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" />
+                  <span className="truncate">{workspaceProgress}</span>
+                </div>
+              )}
+
+              {!workspaceProgress && (workspaceMeta.lastSyncedAt || workspaceMeta.lastSyncSummary) && (
+                <div className="px-3 py-2.5 rounded-xl bg-black/[0.03] dark:bg-white/[0.05] border border-black/[0.05] dark:border-white/[0.07] space-y-0.5">
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <span className="font-semibold text-[#14181F] dark:text-[#F3F4F6] flex items-center gap-1">
+                      <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                      上次整库同步
+                    </span>
+                    {workspaceMeta.lastSyncedAt && (
+                      <span className="text-[#5B6472] dark:text-[#9CA3AF] tabular-nums shrink-0">
+                        {formatSyncTimestamp(workspaceMeta.lastSyncedAt)}
+                      </span>
+                    )}
+                  </div>
+                  {workspaceMeta.lastSyncSummary && (
+                    <p className="text-[11px] text-[#5B6472] dark:text-[#D1D5DB] leading-relaxed">
+                      {workspaceMeta.lastSyncSummary}
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
 
           {syncOpen && (
-            <div className="px-4 pb-4 pt-1 border-t border-black/[0.06] dark:border-white/[0.08] space-y-3">
+            <div className="px-4 pb-4 pt-3 border-t border-black/[0.06] dark:border-white/[0.08] space-y-3">
               <p className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF] leading-relaxed">
-                Fine-grained PAT 仅需赋予你个人私有仓库的 Contents 读写权限，绝不会随行程 JSON 导出。
+                Fine-grained PAT 仅需赋予你个人私有仓库的 Contents 读写权限，绝不会随行程或整库备份 JSON 导出。
               </p>
 
               <div className="grid grid-cols-2 gap-2">
@@ -676,7 +952,7 @@ export const TripsTab: React.FC = () => {
                 </div>
               </div>
 
-              <div className="grid grid-cols-[100px_1fr] gap-2">
+              <div className="grid grid-cols-[110px_1fr] gap-2">
                 <div>
                   <label className="block text-[11px] font-semibold text-[#5B6472] dark:text-[#9CA3AF] mb-1">
                     Branch
@@ -691,38 +967,25 @@ export const TripsTab: React.FC = () => {
                 </div>
                 <div>
                   <label className="block text-[11px] font-semibold text-[#5B6472] dark:text-[#9CA3AF] mb-1">
-                    File Path
+                    Fine-grained PAT（仅存本机）
                   </label>
-                  <input
-                    type="text"
-                    value={syncConfig.filePath}
-                    onChange={(e) => updateSyncField('filePath', e.target.value)}
-                    placeholder="trips/current.enc.json"
-                    className="w-full min-h-[44px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-[16px] font-mono outline-none"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-semibold text-[#5B6472] dark:text-[#9CA3AF] mb-1">
-                  Fine-grained PAT（仅存本机）
-                </label>
-                <div className="relative flex items-center">
-                  <input
-                    type={showToken ? 'text' : 'password'}
-                    value={syncConfig.token}
-                    onChange={(e) => updateSyncField('token', e.target.value)}
-                    placeholder="github_pat_..."
-                    className="w-full min-h-[44px] pl-3 pr-11 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-[16px] font-mono outline-none"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowToken((v) => !v)}
-                    aria-label={showToken ? '隐藏 Token' : '显示 Token'}
-                    className="absolute right-0 min-w-[44px] min-h-[44px] flex items-center justify-center text-[#5B6472]"
-                  >
-                    {showToken ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
+                  <div className="relative flex items-center">
+                    <input
+                      type={showToken ? 'text' : 'password'}
+                      value={syncConfig.token}
+                      onChange={(e) => updateSyncField('token', e.target.value)}
+                      placeholder="github_pat_..."
+                      className="w-full min-h-[44px] pl-3 pr-11 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-[16px] font-mono outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowToken((v) => !v)}
+                      aria-label={showToken ? '隐藏 Token' : '显示 Token'}
+                      className="absolute right-0 min-w-[44px] min-h-[44px] flex items-center justify-center text-[#5B6472]"
+                    >
+                      {showToken ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
                 </div>
               </div>
 
@@ -732,14 +995,14 @@ export const TripsTab: React.FC = () => {
                     type="checkbox"
                     checked={syncConfig.encryptBeforePush}
                     onChange={(e) => updateSyncField('encryptBeforePush', e.target.checked)}
-                    className="w-4 h-4 accent-[var(--accent-btn)]"
+                    className="w-4 h-4 accent-[var(--accent-btn)] shrink-0"
                   />
                   <span className="text-xs font-medium text-[#14181F] dark:text-[#E5E7EB]">
-                    Push 前使用 AES-256-GCM 加密（双重隐私保护）
+                    推送前使用 AES-256-GCM 加密（私有库可关闭，以便与 raw-md 自动转换无缝联动）
                   </span>
                 </label>
                 <p className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF] leading-relaxed pl-6">
-                  目标库为私有库时可按需取消勾选，直接读写明文 <code className="font-mono">.trip.json</code>（兼容 GitHub Action 自动生成的明文行程）。
+                  关闭后直接读写私有库明文 <code className="font-mono">trips/*.trip.json</code> 与压缩凭证图；若目标仓库为公开库请务必保持勾选。
                 </p>
               </div>
 
@@ -749,96 +1012,133 @@ export const TripsTab: React.FC = () => {
                 </p>
               )}
 
-              <div className="grid grid-cols-3 gap-2 pt-1">
-                <button
-                  type="button"
-                  disabled={syncBusy !== null}
-                  onClick={handleTestSync}
-                  className="min-h-[44px] rounded-xl bg-black/[0.05] dark:bg-white/[0.08] text-xs font-semibold disabled:opacity-50"
-                >
-                  {syncBusy === 'test' ? '测试中…' : '测试连接'}
-                </button>
-                <button
-                  type="button"
-                  disabled={syncBusy !== null}
-                  onClick={handlePushClick}
-                  className="min-h-[44px] rounded-xl bg-[var(--accent-btn)] text-white text-xs font-semibold flex items-center justify-center gap-1 disabled:opacity-50"
-                >
-                  <CloudUpload className="w-3.5 h-3.5" />
-                  {syncBusy === 'push' ? '推送中…' : 'Push'}
-                </button>
-                <button
-                  type="button"
-                  disabled={syncBusy !== null}
-                  onClick={() => void handlePullClick()}
-                  className="min-h-[44px] rounded-xl bg-[#14181F] text-white dark:bg-[#F3F4F6] dark:text-[#14181F] text-xs font-semibold flex items-center justify-center gap-1 disabled:opacity-50"
-                >
-                  <CloudDownload className="w-3.5 h-3.5" />
-                  {syncBusy === 'pull' && !pullingPath ? '拉取中…' : 'Pull'}
-                </button>
-              </div>
+              <button
+                id="btn-test-github-sync"
+                type="button"
+                disabled={syncBusy !== null}
+                onClick={handleTestSync}
+                className="w-full min-h-[44px] rounded-xl bg-black/[0.05] dark:bg-white/[0.08] text-xs font-semibold text-[#14181F] dark:text-[#F3F4F6] disabled:opacity-50"
+              >
+                {syncBusy === 'test' ? '正在测试连接…' : '测试 GitHub 连接'}
+              </button>
 
-              {/* Browse trips/ directory in private repo */}
+              {/* Advanced / Single-Trip Tools Accordion */}
               <div className="pt-2 border-t border-black/[0.06] dark:border-white/[0.08] space-y-2.5">
                 <button
-                  id="btn-refresh-remote-trips"
+                  id="btn-toggle-advanced-sync"
                   type="button"
-                  disabled={syncBusy !== null}
-                  onClick={handleListRemoteFiles}
-                  className="w-full min-h-[44px] px-3 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50"
+                  onClick={() => setAdvancedSyncOpen((v) => !v)}
+                  aria-expanded={advancedSyncOpen}
+                  className="w-full min-h-[44px] px-1 flex items-center justify-between text-xs font-semibold text-[#5B6472] dark:text-[#9CA3AF]"
                 >
-                  <FolderOpen className="w-4 h-4" />
-                  {syncBusy === 'list' ? '正在读取 trips/ 目录…' : '刷新私有库行程列表'}
+                  <span className="flex items-center gap-1.5">
+                    <FolderOpen className="w-3.5 h-3.5" />
+                    单行程精确同步 / 浏览 trips/ 文件
+                  </span>
+                  <ChevronDown
+                    className={`w-4 h-4 shrink-0 transition-transform ${
+                      advancedSyncOpen ? 'rotate-180' : ''
+                    }`}
+                  />
                 </button>
 
-                {remoteFilesLoaded && (
-                  remoteFiles.length === 0 ? (
-                    <p className="text-[11px] text-center text-[#5B6472] dark:text-[#9CA3AF] py-1">
-                      私有库 <code className="font-mono">trips/</code> 目录下暂无 <code className="font-mono">.trip.json</code> 或 <code className="font-mono">.enc.json</code> 文件
-                    </p>
-                  ) : (
-                    <ul className="space-y-2">
-                      {remoteFiles.map((file) => {
-                        const isEncrypted = file.name.endsWith('.enc.json');
-                        const isPullingThis = syncBusy === 'pull' && pullingPath === file.path;
-                        return (
-                          <li
-                            key={file.path}
-                            className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-black/[0.03] dark:bg-white/[0.05] border border-black/[0.05] dark:border-white/[0.07]"
-                          >
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-1.5">
-                                <span
-                                  className={`shrink-0 text-[10px] font-semibold px-1.5 py-0.5 rounded-md ${
-                                    isEncrypted
-                                      ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                                      : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                                  }`}
+                {advancedSyncOpen && (
+                  <div className="space-y-3 pt-1">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-[#5B6472] dark:text-[#9CA3AF] mb-1">
+                        单行程 File Path
+                      </label>
+                      <input
+                        type="text"
+                        value={syncConfig.filePath}
+                        onChange={(e) => updateSyncField('filePath', e.target.value)}
+                        placeholder="trips/current.enc.json"
+                        className="w-full min-h-[44px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-[16px] font-mono outline-none"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        disabled={syncBusy !== null}
+                        onClick={handlePushClick}
+                        className="min-h-[44px] rounded-xl bg-[var(--accent-btn)] text-white text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50"
+                      >
+                        <CloudUpload className="w-3.5 h-3.5" />
+                        {syncBusy === 'push' ? '推送中…' : 'Push 当前行程'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={syncBusy !== null}
+                        onClick={() => void handlePullClick()}
+                        className="min-h-[44px] rounded-xl bg-[#14181F] text-white dark:bg-[#F3F4F6] dark:text-[#14181F] text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50"
+                      >
+                        <CloudDownload className="w-3.5 h-3.5" />
+                        {syncBusy === 'pull' && !pullingPath ? '拉取中…' : 'Pull 指定文件'}
+                      </button>
+                    </div>
+
+                    <button
+                      id="btn-refresh-remote-trips"
+                      type="button"
+                      disabled={syncBusy !== null}
+                      onClick={handleListRemoteFiles}
+                      className="w-full min-h-[44px] px-3 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50"
+                    >
+                      <FolderOpen className="w-4 h-4" />
+                      {syncBusy === 'list' ? '正在读取 trips/ 目录…' : '刷新私有库 trips/ 列表'}
+                    </button>
+
+                    {remoteFilesLoaded && (
+                      remoteFiles.length === 0 ? (
+                        <p className="text-[11px] text-center text-[#5B6472] dark:text-[#9CA3AF] py-1">
+                          私有库 <code className="font-mono">trips/</code> 目录下暂无 <code className="font-mono">.trip.json</code> 或 <code className="font-mono">.enc.json</code> 文件
+                        </p>
+                      ) : (
+                        <ul className="space-y-2">
+                          {remoteFiles.map((file) => {
+                            const isEncrypted = file.name.endsWith('.enc.json');
+                            const isPullingThis = syncBusy === 'pull' && pullingPath === file.path;
+                            return (
+                              <li
+                                key={file.path}
+                                className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-black/[0.03] dark:bg-white/[0.05] border border-black/[0.05] dark:border-white/[0.07]"
+                              >
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-1.5">
+                                    <span
+                                      className={`shrink-0 text-[10px] font-semibold px-1.5 py-0.5 rounded-md ${
+                                        isEncrypted
+                                          ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                                          : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                      }`}
+                                    >
+                                      {isEncrypted ? '加密' : '明文'}
+                                    </span>
+                                    <p className="text-xs font-mono font-semibold text-[#14181F] dark:text-[#F3F4F6] truncate">
+                                      {file.name}
+                                    </p>
+                                  </div>
+                                  <p className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF] tabular-nums mt-0.5">
+                                    {file.path} · {formatFileSize(file.size)}
+                                  </p>
+                                </div>
+                                <button
+                                  type="button"
+                                  disabled={syncBusy !== null}
+                                  onClick={() => void handlePullClick(file.path)}
+                                  className="shrink-0 min-h-[44px] px-3 rounded-xl bg-[var(--accent-btn)] text-white text-xs font-semibold flex items-center gap-1 disabled:opacity-50"
                                 >
-                                  {isEncrypted ? '加密' : '明文'}
-                                </span>
-                                <p className="text-xs font-mono font-semibold text-[#14181F] dark:text-[#F3F4F6] truncate">
-                                  {file.name}
-                                </p>
-                              </div>
-                              <p className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF] tabular-nums mt-0.5">
-                                {file.path} · {formatFileSize(file.size)}
-                              </p>
-                            </div>
-                            <button
-                              type="button"
-                              disabled={syncBusy !== null}
-                              onClick={() => void handlePullClick(file.path)}
-                              className="shrink-0 min-h-[44px] px-3 rounded-xl bg-[var(--accent-btn)] text-white text-xs font-semibold flex items-center gap-1 disabled:opacity-50"
-                            >
-                              <CloudDownload className="w-3.5 h-3.5" />
-                              {isPullingThis ? '拉取中…' : '一键拉取'}
-                            </button>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  )
+                                  <CloudDownload className="w-3.5 h-3.5" />
+                                  {isPullingThis ? '拉取中…' : '一键拉取'}
+                                </button>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      )
+                    )}
+                  </div>
                 )}
               </div>
             </div>
@@ -1178,8 +1478,8 @@ export const TripsTab: React.FC = () => {
       <BottomSheet
         open={pasteOpen}
         onClose={() => setPasteOpen(false)}
-        title="粘贴 JSON 导入行程"
-        subtitle="支持明文 .trip.json 或加密包 .enc.json"
+        title="粘贴 JSON 导入"
+        subtitle="支持明文 .trip.json、整库备份 .travel-backup.json 或加密包 .enc.json"
       >
         <form onSubmit={handlePasteSubmit} className="space-y-3">
           <textarea
@@ -1188,7 +1488,7 @@ export const TripsTab: React.FC = () => {
             required
             value={pasteText}
             onChange={(e) => setPasteText(e.target.value)}
-            placeholder='粘贴完整的 JSON 文本（{"id": "...", "schemaVersion": "1.0.0", ...} 或加密包）'
+            placeholder='粘贴完整的 JSON 文本（单行程、整库全量备份包或加密包）'
             className="w-full p-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-[16px] font-mono outline-none focus:border-[var(--accent-btn)]"
           />
           <button
@@ -1205,7 +1505,7 @@ export const TripsTab: React.FC = () => {
       <BottomSheet
         open={Boolean(pendingEnvelope)}
         onClose={() => setPendingEnvelope(null)}
-        title="检测到加密行程包（AES-256-GCM）"
+        title="检测到加密数据包（AES-256-GCM）"
         subtitle={pendingEnvelope?.hint ? `口令提示：${pendingEnvelope.hint}` : '请输入导出时设置的解密口令'}
       >
         <form onSubmit={handleDecryptSubmit} className="space-y-3.5">
@@ -1234,17 +1534,25 @@ export const TripsTab: React.FC = () => {
             className="w-full min-h-[48px] rounded-2xl bg-[var(--accent-btn)] text-white text-sm font-semibold flex items-center justify-center gap-2 disabled:opacity-60"
           >
             <KeyRound className="w-4 h-4" />
-            {decryptBusy ? 'PBKDF2 解密中…' : '解密并导入'}
+            {decryptBusy ? 'PBKDF2 解密中…' : '解密并继续'}
           </button>
         </form>
       </BottomSheet>
 
-      {/* Encrypt Export Sheet */}
+      {/* Encrypt Export Sheet (Single Trip or Full Workspace Backup) */}
       <BottomSheet
-        open={encryptExportOpen}
-        onClose={() => setEncryptExportOpen(false)}
-        title="口令加密导出（.enc.json）"
-        subtitle="使用浏览器原生 Web Crypto PBKDF2-SHA256 + AES-256-GCM 加密"
+        open={Boolean(encryptExportTarget)}
+        onClose={() => setEncryptExportTarget(null)}
+        title={
+          encryptExportTarget === 'workspace'
+            ? '加密导出整库全量备份'
+            : '口令加密导出（.enc.json）'
+        }
+        subtitle={
+          encryptExportTarget === 'workspace'
+            ? '加密打包全部行程、离线凭证图与偏好（.travel-backup.enc.json）'
+            : '使用浏览器原生 Web Crypto PBKDF2-SHA256 + AES-256-GCM 加密'
+        }
       >
         <form onSubmit={handleExportEncrypted} className="space-y-3.5">
           <div>
@@ -1280,9 +1588,139 @@ export const TripsTab: React.FC = () => {
             disabled={exportBusy}
             className="w-full min-h-[48px] rounded-2xl bg-[var(--accent-btn)] text-white text-sm font-semibold disabled:opacity-60"
           >
-            {exportBusy ? '加密打包中…' : '生成并导出 .enc.json'}
+            {exportBusy
+              ? '加密打包中…'
+              : encryptExportTarget === 'workspace'
+                ? '生成并导出 .travel-backup.enc.json'
+                : '生成并导出 .enc.json'}
           </button>
         </form>
+      </BottomSheet>
+
+      {/* Workspace Sync Passphrase Sheet */}
+      <BottomSheet
+        open={workspacePassOpen}
+        onClose={() => {
+          setWorkspacePassOpen(false);
+          setWorkspacePassError('');
+        }}
+        title="输入整库同步口令"
+        subtitle={
+          workspacePassHint
+            ? `口令提示：${workspacePassHint}`
+            : '检测到已开启加密同步或远端包含加密文件，请输入一次口令继续'
+        }
+      >
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void executeWorkspaceSync(workspacePassphrase);
+          }}
+          className="space-y-3.5"
+        >
+          <div>
+            <label className="block text-xs font-semibold text-[#5B6472] dark:text-[#9CA3AF] mb-1">
+              同步加密口令（至少 4 位）*
+            </label>
+            <input
+              id="workspace-sync-passphrase-input"
+              type="password"
+              required
+              minLength={4}
+              autoFocus
+              value={workspacePassphrase}
+              onChange={(e) => setWorkspacePassphrase(e.target.value)}
+              placeholder="输入加密同步口令…"
+              className="w-full min-h-[46px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-[16px] outline-none focus:border-[var(--accent-btn)]"
+            />
+          </div>
+          {workspacePassError && (
+            <p className="text-xs font-medium text-rose-600 dark:text-rose-400">
+              {workspacePassError}
+            </p>
+          )}
+          <button
+            id="workspace-sync-passphrase-submit"
+            type="submit"
+            disabled={syncBusy === 'workspace'}
+            className="w-full min-h-[48px] rounded-2xl bg-[var(--accent-btn)] text-white text-sm font-semibold flex items-center justify-center gap-2 disabled:opacity-60"
+          >
+            <KeyRound className="w-4 h-4" />
+            {syncBusy === 'workspace' ? '正在整库同步…' : '确认口令并继续同步'}
+          </button>
+        </form>
+      </BottomSheet>
+
+      {/* Workspace Backup Restore Confirmation Sheet */}
+      <BottomSheet
+        open={Boolean(pendingBackupBundle)}
+        onClose={() => {
+          if (!backupRestoreBusy) setPendingBackupBundle(null);
+        }}
+        title="检测到整库全量备份包"
+        subtitle={
+          pendingBackupBundle
+            ? `${pendingBackupBundle.trips.length} 个行程 · ${pendingBackupBundle.blobs.length} 张离线凭证图`
+            : ''
+        }
+      >
+        {pendingBackupBundle && (
+          <div className="space-y-3.5">
+            <div className="p-3 rounded-xl bg-black/[0.03] dark:bg-white/[0.05] border border-black/[0.05] dark:border-white/[0.07] space-y-1.5 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[#5B6472] dark:text-[#9CA3AF]">包含行程</span>
+                <span className="font-bold text-[#14181F] dark:text-[#F3F4F6] tabular-nums">
+                  {pendingBackupBundle.trips.length} 个
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[#5B6472] dark:text-[#9CA3AF]">离线凭证图</span>
+                <span className="font-bold text-[#14181F] dark:text-[#F3F4F6] tabular-nums">
+                  {pendingBackupBundle.blobs.length} 张
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[#5B6472] dark:text-[#9CA3AF]">导出时间</span>
+                <span className="font-mono text-[#14181F] dark:text-[#F3F4F6] tabular-nums">
+                  {formatBackupExportTime(pendingBackupBundle.exportedAt)}
+                </span>
+              </div>
+            </div>
+
+            <div className="space-y-2.5">
+              <button
+                id="btn-restore-backup-merge"
+                type="button"
+                disabled={backupRestoreBusy}
+                onClick={() => void handleRestoreWorkspaceBackup('merge')}
+                className="w-full min-h-[52px] px-4 py-2.5 rounded-2xl bg-[var(--accent-btn)] text-white text-left space-y-0.5 disabled:opacity-60"
+              >
+                <p className="text-sm font-bold">
+                  {backupRestoreBusy ? '正在恢复整库数据…' : '合并恢复（推荐）'}
+                </p>
+                <p className="text-[11px] text-white/85 leading-snug">
+                  保留本机较新数据，合并备份中的行程、离线凭证图与主题偏好
+                </p>
+              </button>
+
+              <button
+                id="btn-restore-backup-replace"
+                type="button"
+                disabled={backupRestoreBusy}
+                onClick={() => void handleRestoreWorkspaceBackup('replace')}
+                className="w-full min-h-[52px] px-4 py-2.5 rounded-2xl bg-rose-500/10 text-rose-700 dark:text-rose-300 border border-rose-500/20 text-left space-y-0.5 disabled:opacity-60"
+              >
+                <p className="text-sm font-bold flex items-center gap-1.5">
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                  清空并整库覆盖
+                </p>
+                <p className="text-[11px] opacity-85 leading-snug">
+                  用备份包 1:1 完整还原（会清除本机现有行程与图片，但不清除 GitHub PAT）
+                </p>
+              </button>
+            </div>
+          </div>
+        )}
       </BottomSheet>
 
       {/* GitHub Push Passphrase Sheet */}

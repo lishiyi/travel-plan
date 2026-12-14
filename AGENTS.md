@@ -75,6 +75,9 @@ src/
     db.ts                      # IndexedDB (`trips` + `blobs` stores) & validateTripObject()
     crypto.ts                  # Web Crypto PBKDF2-SHA256 + AES-256-GCM (.enc.json)
     githubSync.ts              # Private repo trip file browser + Push/Pull via GitHub Contents API
+    imageCompress.ts           # iOS-safe voucher image auto-compression (white-bg canvas, WebP/JPEG fallback)
+    workspaceBackup.ts         # Full workspace bundle export/restore (trips + blobs + preferences)
+    workspaceSync.ts           # Bidirectional full-workspace GitHub private repo sync (incremental trips, blobs, manifest, tombstones)
     icons.ts                   # Semantic category & transport-mode icon resolution across tabs
     ios.ts                     # Clipboard, Maps/tel/WhatsApp URLs, currency, SW delta update helpers
     useCopyFeedback.ts         # In-place "Copied" button feedback hook for confirmation codes
