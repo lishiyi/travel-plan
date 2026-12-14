@@ -24,7 +24,9 @@ export const Toast: React.FC = () => {
       className="animate-toast-in fixed left-1/2 bottom-[calc(5.25rem+env(safe-area-inset-bottom))] z-[70] max-w-[92vw] pointer-events-none"
     >
       <div
-        className={`pointer-events-auto flex items-center gap-2.5 pl-4 ${
+        className={`${
+          toast.action ? 'pointer-events-auto' : 'pointer-events-none'
+        } flex items-center gap-2.5 pl-4 ${
           toast.action ? 'pr-2 py-1.5' : 'pr-4 py-2.5'
         } rounded-full shadow-lg text-sm font-medium border ${
           toast.tone === 'error'

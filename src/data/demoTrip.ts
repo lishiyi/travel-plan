@@ -247,6 +247,7 @@ export function createDemoTrip(): Trip {
             id: 'd2-act4',
             time: '14:15',
             endTime: '16:15',
+            planLabel: '晴天 · 东福寺赏枫',
             title: '东福寺 · 通天桥枫海与方丈庭园',
             location: 'Tofuku-ji Temple',
             mapQuery: 'Tofuku-ji Temple Kyoto',
@@ -255,6 +256,25 @@ export function createDemoTrip(): Trip {
             costNote: '¥1,000 联票',
             summary: '京都红叶季代表地标，从卧云桥远眺通天桥，再登桥俯瞰千株红枫谷。',
             details: ['15:30 停止售票，斜阳时分枫叶最通透。'],
+            alternatives: [
+              {
+                id: 'd2-act4-rain',
+                label: '雨天 · 京都文化博物馆',
+                title: '京都文化博物馆 & 三条通红砖町屋漫游',
+                location: 'The Museum of Kyoto',
+                mapQuery: 'The Museum of Kyoto Nakagyo Ward',
+                category: 'activity',
+                bookingStatus: 'optional',
+                costNote: '¥500 常设展（特展另计）',
+                summary:
+                  '遇雨无缝转入室内：打卡明治红砖别馆、京都历史常设展与一楼露地店铺，顺路在三条通遮雨走廊喝杯热咖啡。',
+                details: [
+                  '从乌丸御池站 5 号出口步行约 3 分钟，全程几乎不淋雨。',
+                  '每周一休馆（遇节假日顺延），常设展开放至 18:00（周五延长至 19:30）。',
+                ],
+                links: [{ label: '京都文化博物馆官网', url: 'https://www.bunpaku.or.jp/en/' }],
+              },
+            ],
             completed: false,
           },
           {

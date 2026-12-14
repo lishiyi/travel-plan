@@ -79,9 +79,11 @@ src/
     workspaceBackup.ts         # Full workspace bundle export/restore (trips + blobs + preferences)
     workspaceSync.ts           # Bidirectional full-workspace GitHub private repo sync (incremental trips, blobs, manifest, tombstones)
     icons.ts                   # Semantic category & transport-mode icon resolution across tabs
+    itinerary.ts               # Pure helpers for slot-level activity alternatives & promotion
     ios.ts                     # Clipboard, Maps/tel/WhatsApp URLs, currency, SW delta update helpers
     useCopyFeedback.ts         # In-place "Copied" button feedback hook for confirmation codes
   components/
+    itinerary/                 # ActivityEditSheet (mobile quick add/edit, reorder & Plan B editor)
     tabs/                      # ItineraryTab, ChecklistsTab, VaultTab, ToolsTab, TripsTab
     ui/                        # BottomSheet (z-[60], pull-to-dismiss), Toast (Undo support)
 docs/MD_TO_JSON_PROMPT.md      # LLM prompt spec for converting Markdown guides to .trip.json

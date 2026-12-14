@@ -15,6 +15,7 @@ import {
   Info,
   MapPin,
   NotebookPen,
+  Pencil,
   Phone,
   Plus,
   ShieldAlert,
@@ -24,11 +25,13 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import type {
+  Activity,
   BookingStatus,
   DailyCarryGroup,
   DayPace,
 } from '../../types/trip';
 import { buildMapUrl, buildTelUrl, computeTripPhase, generateId } from '../../lib/ios';
+import { insertActivityByTime, resolveActivityView } from '../../lib/itinerary';
 import {
   resolveActivityVisual,
   resolveCarryGroupVisual,
@@ -36,6 +39,7 @@ import {
   resolvePaceVisual,
 } from '../../lib/icons';
 import { useCopyFeedback } from '../../lib/useCopyFeedback';
+import { ActivityEditSheet } from '../itinerary/ActivityEditSheet';
 
 const PACE_STYLE: Record<DayPace, { dot: string; activeBg: string; vibrantActiveBg: string }> = {
   early: {
@@ -83,6 +87,8 @@ export const ItineraryTab: React.FC = () => {
   const [expandedAltMeals, setExpandedAltMeals] = useState<Record<string, boolean>>({});
   const [showOverview, setShowOverview] = useState(false);
   const [showCompactTitle, setShowCompactTitle] = useState(false);
+  const [activitySheetOpen, setActivitySheetOpen] = useState(false);
+  const [editingActivityId, setEditingActivityId] = useState<string | null>(null);
 
   const titleSentinelRef = useRef<HTMLDivElement | null>(null);
   const stickyBarRef = useRef<HTMLDivElement | null>(null);
@@ -104,6 +110,8 @@ export const ItineraryTab: React.FC = () => {
 
   // Auto-select appropriate day when trip changes
   useEffect(() => {
+    setActivitySheetOpen(false);
+    setEditingActivityId(null);
     if (!activeTrip) return;
     const p = computeTripPhase(activeTrip);
     if (p.kind === 'during') {
@@ -153,6 +161,8 @@ export const ItineraryTab: React.FC = () => {
   );
 
   const handleSelectDay = (dayNumber: number) => {
+    setActivitySheetOpen(false);
+    setEditingActivityId(null);
     setSelectedDayNum(dayNumber);
     dayPillRefs.current[dayNumber]?.scrollIntoView({
       behavior: 'smooth',
@@ -193,6 +203,124 @@ export const ItineraryTab: React.FC = () => {
             }
       ),
     }));
+  };
+
+  const selectActivityAlternative = (actId: string, optionId: string | null) => {
+    updateActiveTrip((prev) => ({
+      ...prev,
+      days: prev.days.map((d) =>
+        d.dayNumber !== currentDay.dayNumber
+          ? d
+          : {
+              ...d,
+              activities: d.activities.map((a) =>
+                a.id === actId
+                  ? { ...a, activeAlternativeId: optionId ?? undefined }
+                  : a
+              ),
+            }
+      ),
+    }));
+  };
+
+  const openCreateActivity = () => {
+    setEditingActivityId(null);
+    setActivitySheetOpen(true);
+  };
+
+  const openEditActivity = (actId: string) => {
+    setEditingActivityId(actId);
+    setActivitySheetOpen(true);
+  };
+
+  const closeActivitySheet = () => {
+    setActivitySheetOpen(false);
+    setEditingActivityId(null);
+  };
+
+  const handleSaveActivity = (savedActivity: Activity, isNew: boolean) => {
+    const targetDayNumber = currentDay.dayNumber;
+    updateActiveTrip((prev) => ({
+      ...prev,
+      days: prev.days.map((d) => {
+        if (d.dayNumber !== targetDayNumber) return d;
+        return {
+          ...d,
+          activities: isNew
+            ? insertActivityByTime(d.activities, savedActivity)
+            : d.activities.map((a) => (a.id === savedActivity.id ? savedActivity : a)),
+        };
+      }),
+    }));
+    closeActivitySheet();
+    showToast(isNew ? '已添加行程活动' : '已保存活动修改', 'success');
+  };
+
+  const handleMoveActivity = (direction: 'up' | 'down') => {
+    if (!editingActivityId) return;
+    const targetDayNumber = currentDay.dayNumber;
+    updateActiveTrip((prev) => ({
+      ...prev,
+      days: prev.days.map((d) => {
+        if (d.dayNumber !== targetDayNumber) return d;
+        const idx = d.activities.findIndex((a) => a.id === editingActivityId);
+        if (idx === -1) return d;
+        const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
+        if (swapIdx < 0 || swapIdx >= d.activities.length) return d;
+        const nextActivities = [...d.activities];
+        [nextActivities[idx], nextActivities[swapIdx]] = [
+          nextActivities[swapIdx],
+          nextActivities[idx],
+        ];
+        return { ...d, activities: nextActivities };
+      }),
+    }));
+  };
+
+  const handleDeleteActivity = (actId: string) => {
+    const targetDayNumber = currentDay.dayNumber;
+    const deletedIndex = currentDay.activities.findIndex((a) => a.id === actId);
+    if (deletedIndex === -1) return;
+    const deletedActivity = currentDay.activities[deletedIndex];
+
+    updateActiveTrip((prev) => ({
+      ...prev,
+      days: prev.days.map((d) =>
+        d.dayNumber !== targetDayNumber
+          ? d
+          : {
+              ...d,
+              activities: d.activities.filter((a) => a.id !== actId),
+            }
+      ),
+    }));
+
+    closeActivitySheet();
+    showToast(`已删除「${deletedActivity.title}」`, 'default', {
+      durationMs: 4500,
+      action: {
+        label: '撤销',
+        onClick: () => {
+          updateActiveTrip((prev) => ({
+            ...prev,
+            days: prev.days.map((d) => {
+              if (d.dayNumber !== targetDayNumber) return d;
+              if (d.activities.some((a) => a.id === deletedActivity.id)) return d;
+              const restoreAt = Math.min(deletedIndex, d.activities.length);
+              return {
+                ...d,
+                activities: [
+                  ...d.activities.slice(0, restoreAt),
+                  deletedActivity,
+                  ...d.activities.slice(restoreAt),
+                ],
+              };
+            }),
+          }));
+          showToast('已恢复该活动', 'success');
+        },
+      },
+    });
   };
 
   const toggleCarryItem = (itemId: string) => {
@@ -263,6 +391,11 @@ export const ItineraryTab: React.FC = () => {
   const carryCheckedCount = currentDay.dailyCarry.filter((c) => c.checked).length;
   const completedActsCount = currentDay.activities.filter((a) => a.completed).length;
   const nextUpActivityId = currentDay.activities.find((a) => !a.completed)?.id ?? null;
+  const editingActivityIndex = editingActivityId
+    ? currentDay.activities.findIndex((a) => a.id === editingActivityId)
+    : -1;
+  const editingActivity =
+    editingActivityIndex >= 0 ? currentDay.activities[editingActivityIndex] : null;
 
   const quickAnchors: Array<{
     id: string;
@@ -501,7 +634,7 @@ export const ItineraryTab: React.FC = () => {
             type="button"
             onClick={scrollToTop}
             aria-label="回到行程顶部"
-            className="w-full min-h-[36px] px-4 py-1 flex items-center justify-between gap-2 text-left border-b border-black/[0.04] dark:border-white/[0.06] active:opacity-75"
+            className="w-full min-h-[44px] px-4 py-1 flex items-center justify-between gap-2 text-left border-b border-black/[0.04] dark:border-white/[0.06] active:opacity-75"
           >
             <span className="text-xs font-semibold text-[#14181F] dark:text-[#F3F4F6] truncate">
               {activeTrip.title}
@@ -654,25 +787,54 @@ export const ItineraryTab: React.FC = () => {
           aria-label="当日时间轴"
           className="itinerary-anchor-target space-y-3"
         >
-          <div className="flex items-center justify-between">
-            <h3 className="text-sm font-bold text-[#14181F] dark:text-[#F3F4F6]">行程时间轴</h3>
-            <span className="text-xs text-[#5B6472] dark:text-[#9CA3AF] tabular-nums">
-              已完成 {completedActsCount}/{currentDay.activities.length}
-            </span>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <h3 className="text-sm font-bold text-[#14181F] dark:text-[#F3F4F6]">行程时间轴</h3>
+              <span className="text-xs text-[#5B6472] dark:text-[#9CA3AF] tabular-nums">
+                已完成 {completedActsCount}/{currentDay.activities.length}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={openCreateActivity}
+              className="shrink-0 min-h-[44px] px-3 rounded-xl text-xs font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] flex items-center gap-1 active:scale-[0.98] transition-transform"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              添加活动
+            </button>
           </div>
 
+          {currentDay.activities.length === 0 ? (
+            <div className="surface-card rounded-2xl p-6 text-center space-y-3">
+              <p className="text-sm font-medium text-[#5B6472] dark:text-[#9CA3AF]">
+                这一天还没有安排活动
+              </p>
+              <button
+                type="button"
+                onClick={openCreateActivity}
+                className="min-h-[44px] px-4 rounded-xl bg-[var(--accent-btn)] text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-xs active:scale-[0.98] transition-transform"
+              >
+                <Plus className="w-4 h-4" />
+                添加第一条活动
+              </button>
+            </div>
+          ) : (
           <div className="space-y-3">
             {currentDay.activities.map((act, idx) => {
+              const view = resolveActivityView(act);
               const isExpanded = Boolean(expandedActivities[act.id]);
-              const hasExtra = Boolean((act.details && act.details.length > 0) || (act.links && act.links.length > 0));
-              const mapTarget = act.mapQuery || act.location;
+              const hasAlternatives = Boolean(act.alternatives && act.alternatives.length > 0);
+              const hasExtra = Boolean(
+                (view.details && view.details.length > 0) || (view.links && view.links.length > 0)
+              );
+              const mapTarget = view.mapQuery || view.location;
               const isFirst = idx === 0;
               const isLast = idx === currentDay.activities.length - 1;
               const isNextUp = act.id === nextUpActivityId;
               const prevCompleted = idx > 0 && Boolean(currentDay.activities[idx - 1].completed);
-              const copyKey = `act-code-${act.id}`;
+              const copyKey = `act-code-${act.id}-${view.activeOptionId ?? 'primary'}`;
               const copied = isCopied(copyKey);
-              const actVisual = resolveActivityVisual(act);
+              const actVisual = resolveActivityVisual(view);
               const ActIcon = actVisual.icon;
 
               return (
@@ -710,7 +872,7 @@ export const ItineraryTab: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => toggleActivityDone(act.id)}
-                      aria-label={act.completed ? `取消完成 ${act.title}` : `标记完成 ${act.title}`}
+                      aria-label={act.completed ? `取消完成 ${view.title}` : `标记完成 ${view.title}`}
                       className="relative z-10 mt-1 min-w-[44px] min-h-[44px] -mx-2 flex items-center justify-center self-start"
                     >
                       {act.completed ? (
@@ -780,24 +942,26 @@ export const ItineraryTab: React.FC = () => {
                               <ActIcon className="w-3 h-3 shrink-0" />
                               {actVisual.label}
                             </span>
-                            {act.bookingStatus && (
+                            {view.bookingStatus && (
                               <span
                                 className={`text-[11px] font-medium px-2 py-0.5 rounded-full ${
-                                  BOOKING_STATUS_META[act.bookingStatus].cls
+                                  BOOKING_STATUS_META[view.bookingStatus].cls
                                 }`}
                               >
-                                {BOOKING_STATUS_META[act.bookingStatus].label}
+                                {BOOKING_STATUS_META[view.bookingStatus].label}
                               </span>
                             )}
                           </div>
 
-                          <h4
-                            className={`text-[15px] font-semibold leading-snug text-[#14181F] dark:text-[#F3F4F6] ${
-                              act.completed ? 'line-through' : ''
-                            }`}
-                          >
-                            {act.title}
-                          </h4>
+                          {!hasAlternatives && (
+                            <h4
+                              className={`text-[15px] font-semibold leading-snug text-[#14181F] dark:text-[#F3F4F6] ${
+                                act.completed ? 'line-through' : ''
+                              }`}
+                            >
+                              {view.title}
+                            </h4>
+                          )}
                         </div>
 
                         <span
@@ -808,23 +972,83 @@ export const ItineraryTab: React.FC = () => {
                         </span>
                       </div>
 
-                      <p className="text-xs leading-relaxed text-[#5B6472] dark:text-[#9CA3AF]">
-                        {act.summary}
-                      </p>
+                      {/* Slot-Level Alternative Plan Switcher */}
+                      {hasAlternatives && act.alternatives && (
+                        <>
+                          <div
+                            role="group"
+                            aria-label="切换该时段方案"
+                            className="flex items-center gap-1.5 overflow-x-auto no-scrollbar -my-1.5"
+                          >
+                            <button
+                              type="button"
+                              aria-pressed={view.activeOptionId === null}
+                              onClick={() => selectActivityAlternative(act.id, null)}
+                              className="shrink-0 min-h-[44px] flex items-center active:scale-[0.97] transition-transform"
+                            >
+                              <span
+                                className={`inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap transition-colors ${
+                                  view.activeOptionId === null
+                                    ? 'bg-[var(--accent-btn)] text-white shadow-xs'
+                                    : 'bg-black/[0.045] dark:bg-white/[0.08] text-[#5B6472] dark:text-[#D1D5DB] border border-black/[0.06] dark:border-white/[0.09]'
+                                }`}
+                              >
+                                {act.planLabel?.trim() || '主方案'}
+                              </span>
+                            </button>
+                            {act.alternatives.map((alt) => {
+                              const isSelectedAlt = view.activeOptionId === alt.id;
+                              return (
+                                <button
+                                  key={alt.id}
+                                  type="button"
+                                  aria-pressed={isSelectedAlt}
+                                  onClick={() => selectActivityAlternative(act.id, alt.id)}
+                                  className="shrink-0 min-h-[44px] flex items-center active:scale-[0.97] transition-transform"
+                                >
+                                  <span
+                                    className={`inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap transition-colors ${
+                                      isSelectedAlt
+                                        ? 'bg-[var(--accent-btn)] text-white shadow-xs'
+                                        : 'bg-black/[0.045] dark:bg-white/[0.08] text-[#5B6472] dark:text-[#D1D5DB] border border-black/[0.06] dark:border-white/[0.09]'
+                                    }`}
+                                  >
+                                    {alt.label.trim() || '备选方案'}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
 
-                      {act.costNote && (
+                          <h4
+                            className={`text-[15px] font-semibold leading-snug text-[#14181F] dark:text-[#F3F4F6] ${
+                              act.completed ? 'line-through' : ''
+                            }`}
+                          >
+                            {view.title}
+                          </h4>
+                        </>
+                      )}
+
+                      {view.summary && (
+                        <p className="text-xs leading-relaxed text-[#5B6472] dark:text-[#9CA3AF]">
+                          {view.summary}
+                        </p>
+                      )}
+
+                      {view.costNote && (
                         <p className="text-xs font-medium text-[#14181F]/80 dark:text-[#E5E7EB]/85">
-                          费用参考：{act.costNote}
+                          费用参考：{view.costNote}
                         </p>
                       )}
 
                       {/* Quick Action Row (>= 44px touch targets) */}
                       <div className="flex flex-wrap items-center gap-2 pt-1">
-                        {act.confirmationCode && (
+                        {view.confirmationCode && (
                           <button
                             type="button"
                             onClick={() =>
-                              void copyWithFeedback(copyKey, act.confirmationCode!, '确认码')
+                              void copyWithFeedback(copyKey, view.confirmationCode!, '确认码')
                             }
                             className={`min-h-[44px] px-3 rounded-xl text-xs font-mono font-semibold flex items-center gap-1.5 active:scale-[0.98] transition-colors ${
                               copied
@@ -840,7 +1064,7 @@ export const ItineraryTab: React.FC = () => {
                             ) : (
                               <>
                                 <Copy className="w-3.5 h-3.5 text-[var(--accent-text)]" />
-                                {act.confirmationCode}
+                                {view.confirmationCode}
                               </>
                             )}
                           </button>
@@ -876,22 +1100,31 @@ export const ItineraryTab: React.FC = () => {
                             />
                           </button>
                         )}
+                        <button
+                          type="button"
+                          onClick={() => openEditActivity(act.id)}
+                          aria-label={`编辑活动 ${view.title}`}
+                          className="min-h-[44px] px-3 rounded-xl text-xs font-medium text-[#5B6472] dark:text-[#9CA3AF] hover:text-[#14181F] dark:hover:text-[#F3F4F6] flex items-center gap-1 ml-auto active:scale-[0.98] transition-transform"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                          编辑
+                        </button>
                       </div>
 
                       {isExpanded && hasExtra && (
                         <div className="mt-2 pt-2.5 border-t border-black/[0.06] dark:border-white/[0.08] space-y-2">
-                          {act.details && act.details.length > 0 && (
+                          {view.details && view.details.length > 0 && (
                             <ul className="space-y-1.5 text-xs text-[#14181F]/90 dark:text-[#D1D5DB] list-disc pl-4">
-                              {act.details.map((line, i) => (
+                              {view.details.map((line, i) => (
                                 <li key={i} className="leading-relaxed">
                                   {line}
                                 </li>
                               ))}
                             </ul>
                           )}
-                          {act.links && act.links.length > 0 && (
+                          {view.links && view.links.length > 0 && (
                             <div className="flex flex-wrap gap-2 pt-0.5">
-                              {act.links.map((lk) => (
+                              {view.links.map((lk) => (
                                 <a
                                   key={lk.url}
                                   href={lk.url}
@@ -913,6 +1146,7 @@ export const ItineraryTab: React.FC = () => {
               );
             })}
           </div>
+          )}
         </section>
 
         {/* Embedded Daily Carry Checklist */}
@@ -1470,6 +1704,20 @@ export const ItineraryTab: React.FC = () => {
           )}
         </section>
       </div>
+
+      <ActivityEditSheet
+        open={activitySheetOpen}
+        onClose={closeActivitySheet}
+        dayNumber={currentDay.dayNumber}
+        dayDate={currentDay.date}
+        activity={editingActivity}
+        activityIndex={editingActivityIndex}
+        totalActivities={currentDay.activities.length}
+        onSave={handleSaveActivity}
+        onMove={handleMoveActivity}
+        onDelete={handleDeleteActivity}
+        onNotify={(msg, tone) => showToast(msg, tone)}
+      />
     </div>
   );
 };

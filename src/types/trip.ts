@@ -28,6 +28,43 @@ export type ExpenseCategory =
 export type PaymentMethod = 'card' | 'cash' | 'prepaid' | 'points';
 export type ExpenseStatus = 'prepaid' | 'spent' | 'planned';
 
+export interface ActivityAlternative {
+  id: string;
+  label: string;
+  title: string;
+  location?: string;
+  mapQuery?: string;
+  category?: ActivityCategory;
+  transportMode?: TransportMode;
+  bookingStatus?: BookingStatus;
+  confirmationCode?: string;
+  costNote?: string;
+  summary: string;
+  details?: string[];
+  links?: Array<{ label: string; url: string }>;
+}
+
+export interface Activity {
+  id: string;
+  time: string;
+  endTime?: string;
+  title: string;
+  location?: string;
+  mapQuery?: string;
+  category: ActivityCategory;
+  transportMode?: TransportMode;
+  bookingStatus?: BookingStatus;
+  confirmationCode?: string;
+  costNote?: string;
+  summary: string;
+  details?: string[];
+  links?: Array<{ label: string; url: string }>;
+  completed?: boolean;
+  planLabel?: string;
+  alternatives?: ActivityAlternative[];
+  activeAlternativeId?: string;
+}
+
 export interface Trip {
   id: string;
   schemaVersion: '1.0.0';
@@ -66,23 +103,7 @@ export interface Trip {
     pace: DayPace;
     departTimeLabel?: string;
     alerts?: Array<{ id: string; level: AlertLevel; title: string; body: string }>;
-    activities: Array<{
-      id: string;
-      time: string;
-      endTime?: string;
-      title: string;
-      location?: string;
-      mapQuery?: string;
-      category: ActivityCategory;
-      transportMode?: TransportMode;
-      bookingStatus?: BookingStatus;
-      confirmationCode?: string;
-      costNote?: string;
-      summary: string;
-      details?: string[];
-      links?: Array<{ label: string; url: string }>;
-      completed?: boolean;
-    }>;
+    activities: Activity[];
     dailyCarry: Array<{
       id: string;
       group: DailyCarryGroup;

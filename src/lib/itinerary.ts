@@ -1,0 +1,189 @@
+import type {
+  Activity,
+  ActivityAlternative,
+  ActivityCategory,
+  BookingStatus,
+  TransportMode,
+} from '../types/trip';
+import { inferTransportMode } from './icons';
+
+export interface ResolvedActivityView {
+  title: string;
+  location?: string;
+  mapQuery?: string;
+  category: ActivityCategory;
+  transportMode?: TransportMode;
+  bookingStatus?: BookingStatus;
+  confirmationCode?: string;
+  costNote?: string;
+  summary: string;
+  details?: string[];
+  links?: Array<{ label: string; url: string }>;
+  activeOptionId: string | null;
+  isUsingAlternative: boolean;
+  activeLabel: string;
+}
+
+const DEFAULT_PRIMARY_LABEL = '主方案';
+const DEFAULT_DEMOTED_LABEL = '原方案';
+const DEFAULT_ALT_LABEL = '备选方案';
+
+function resolveAlternativeTransportMode(
+  activity: Activity,
+  alt: ActivityAlternative,
+  resolvedCategory: ActivityCategory
+): TransportMode | undefined {
+  if (alt.transportMode) {
+    return alt.transportMode;
+  }
+  if (resolvedCategory !== 'transport') {
+    return undefined;
+  }
+  const inferred = inferTransportMode({
+    title: alt.title,
+    secondaryText: [alt.location, alt.summary].filter(Boolean).join(' '),
+  });
+  if (inferred) {
+    return inferred;
+  }
+  return activity.category === 'transport' ? activity.transportMode : undefined;
+}
+
+export function resolveActivityView(activity: Activity): ResolvedActivityView {
+  const activeAlt = activity.activeAlternativeId
+    ? activity.alternatives?.find((alt) => alt.id === activity.activeAlternativeId)
+    : undefined;
+
+  if (!activeAlt) {
+    return {
+      title: activity.title,
+      location: activity.location,
+      mapQuery: activity.mapQuery,
+      category: activity.category,
+      transportMode: activity.transportMode,
+      bookingStatus: activity.bookingStatus,
+      confirmationCode: activity.confirmationCode,
+      costNote: activity.costNote,
+      summary: activity.summary,
+      details: activity.details,
+      links: activity.links,
+      activeOptionId: null,
+      isUsingAlternative: false,
+      activeLabel: activity.planLabel?.trim() || DEFAULT_PRIMARY_LABEL,
+    };
+  }
+
+  const resolvedCategory = activeAlt.category ?? activity.category;
+  const resolvedTransportMode = resolveAlternativeTransportMode(
+    activity,
+    activeAlt,
+    resolvedCategory
+  );
+
+  return {
+    title: activeAlt.title,
+    location: activeAlt.location,
+    mapQuery: activeAlt.mapQuery,
+    category: resolvedCategory,
+    transportMode: resolvedTransportMode,
+    bookingStatus: activeAlt.bookingStatus,
+    confirmationCode: activeAlt.confirmationCode,
+    costNote: activeAlt.costNote,
+    summary: activeAlt.summary,
+    details: activeAlt.details,
+    links: activeAlt.links,
+    activeOptionId: activeAlt.id,
+    isUsingAlternative: true,
+    activeLabel: activeAlt.label.trim() || DEFAULT_ALT_LABEL,
+  };
+}
+
+export function promoteAlternativeToPrimary(activity: Activity, altId: string): Activity {
+  const alternatives = activity.alternatives;
+  if (!alternatives || alternatives.length === 0) {
+    return activity;
+  }
+
+  const altIndex = alternatives.findIndex((alt) => alt.id === altId);
+  if (altIndex === -1) {
+    return activity;
+  }
+
+  const targetAlt = alternatives[altIndex];
+  const nextCategory = targetAlt.category ?? activity.category;
+  const nextTransportMode = resolveAlternativeTransportMode(activity, targetAlt, nextCategory);
+
+  const demotedPrimary: ActivityAlternative = {
+    id: targetAlt.id,
+    label: activity.planLabel?.trim() || DEFAULT_DEMOTED_LABEL,
+    title: activity.title,
+    location: activity.location,
+    mapQuery: activity.mapQuery,
+    category: activity.category,
+    transportMode: activity.transportMode,
+    bookingStatus: activity.bookingStatus,
+    confirmationCode: activity.confirmationCode,
+    costNote: activity.costNote,
+    summary: activity.summary,
+    details: activity.details ? [...activity.details] : undefined,
+    links: activity.links ? activity.links.map((lk) => ({ ...lk })) : undefined,
+  };
+
+  const nextAlternatives = alternatives.map((item, idx) =>
+    idx === altIndex ? demotedPrimary : item
+  );
+
+  return {
+    id: activity.id,
+    time: activity.time,
+    endTime: activity.endTime,
+    completed: activity.completed,
+    planLabel: targetAlt.label.trim() || undefined,
+    title: targetAlt.title,
+    location: targetAlt.location,
+    mapQuery: targetAlt.mapQuery,
+    category: nextCategory,
+    transportMode: nextTransportMode,
+    bookingStatus: targetAlt.bookingStatus,
+    confirmationCode: targetAlt.confirmationCode,
+    costNote: targetAlt.costNote,
+    summary: targetAlt.summary,
+    details: targetAlt.details ? [...targetAlt.details] : undefined,
+    links: targetAlt.links ? targetAlt.links.map((lk) => ({ ...lk })) : undefined,
+    alternatives: nextAlternatives,
+    activeAlternativeId: undefined,
+  };
+}
+
+function parseTimeToMinutes(timeStr: string): number | null {
+  const match = timeStr.trim().match(/^(\d{1,2}):(\d{2})/);
+  if (!match) return null;
+  const hours = Number.parseInt(match[1], 10);
+  const minutes = Number.parseInt(match[2], 10);
+  if (Number.isNaN(hours) || Number.isNaN(minutes) || hours < 0 || hours > 23 || minutes < 0 || minutes > 59) {
+    return null;
+  }
+  return hours * 60 + minutes;
+}
+
+export function insertActivityByTime(activities: Activity[], nextActivity: Activity): Activity[] {
+  const targetMinutes = parseTimeToMinutes(nextActivity.time);
+  if (targetMinutes === null) {
+    return [...activities, nextActivity];
+  }
+
+  const insertIdx = activities.findIndex((item) => {
+    const itemMinutes = parseTimeToMinutes(item.time);
+    return itemMinutes !== null && itemMinutes > targetMinutes;
+  });
+
+  if (insertIdx === -1) {
+    return [...activities, nextActivity];
+  }
+
+  return [
+    ...activities.slice(0, insertIdx),
+    nextActivity,
+    ...activities.slice(insertIdx),
+  ];
+}
