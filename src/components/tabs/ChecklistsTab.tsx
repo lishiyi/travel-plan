@@ -19,6 +19,7 @@ export const ChecklistsTab: React.FC = () => {
   const {
     activeTrip,
     updateActiveTrip,
+    updateTripById,
     checklistMode,
     setChecklistMode,
     pendingNavTarget,
@@ -222,13 +223,14 @@ export const ChecklistsTab: React.FC = () => {
   };
 
   const handleDeleteItem = (sectionId: string, itemId: string) => {
+    const targetTripId = activeTrip.id;
     const mode = checklistMode;
     const section = activeTrip.checklists[mode].find((s) => s.id === sectionId);
     const removedIndex = section ? section.items.findIndex((it) => it.id === itemId) : -1;
     const removedItem = removedIndex >= 0 && section ? section.items[removedIndex] : null;
     if (!removedItem) return;
 
-    updateActiveTrip((prev) => ({
+    updateTripById(targetTripId, (prev) => ({
       ...prev,
       checklists: {
         ...prev.checklists,
@@ -245,7 +247,7 @@ export const ChecklistsTab: React.FC = () => {
       action: {
         label: '撤销',
         onClick: () => {
-          updateActiveTrip((prev) => ({
+          updateTripById(targetTripId, (prev) => ({
             ...prev,
             checklists: {
               ...prev.checklists,

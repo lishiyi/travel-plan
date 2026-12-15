@@ -131,6 +131,8 @@ export const VaultTab: React.FC = () => {
   const highlightTimerRef = useRef<number | null>(null);
   const pdfInspectorRef = useRef<PdfVoucherInspector | null>(null);
   const pdfPreviewReqRef = useRef(0);
+  const blobUrlsRef = useRef<Record<string, string>>({});
+  const pendingRevokesRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     return () => {
@@ -141,6 +143,10 @@ export const VaultTab: React.FC = () => {
         void pdfInspectorRef.current.destroy();
         pdfInspectorRef.current = null;
       }
+      Object.values(blobUrlsRef.current).forEach((u) => URL.revokeObjectURL(u));
+      blobUrlsRef.current = {};
+      pendingRevokesRef.current.forEach((u) => URL.revokeObjectURL(u));
+      pendingRevokesRef.current.clear();
     };
   }, []);
 
@@ -207,38 +213,90 @@ export const VaultTab: React.FC = () => {
     setPendingViewerDocId(null);
   }, [pendingViewerDocId, blobUrls, activeTrip]);
 
-  // Hydrate offline image blobs from IndexedDB
+  // Incrementally hydrate offline image blobs from IndexedDB by blobKey,
+  // reusing unchanged URLs and deferring revoke until after new state commits.
   useEffect(() => {
-    if (!activeTrip) return;
+    const docs = activeTrip?.vault.documents ?? [];
+    const desiredKeys = new Set<string>();
+    for (const doc of docs) {
+      if (doc.blobKey) desiredKeys.add(doc.blobKey);
+    }
+
+    const currentMap = blobUrlsRef.current;
+    const missingKeys: string[] = [];
+    for (const key of desiredKeys) {
+      if (!currentMap[key]) missingKeys.push(key);
+    }
+    const staleKeys = Object.keys(currentMap).filter((key) => !desiredKeys.has(key));
+
+    if (missingKeys.length === 0 && staleKeys.length === 0) {
+      return;
+    }
+
     let cancelled = false;
-    const createdUrls: string[] = [];
+    const newlyCreated: Record<string, string> = {};
 
     (async () => {
-      const nextUrls: Record<string, string> = {};
-      for (const doc of activeTrip.vault.documents) {
-        if (!doc.blobKey) continue;
+      for (const key of missingKeys) {
         try {
-          const rec = await getBlob(doc.blobKey);
-          if (rec && !cancelled) {
-            const url = URL.createObjectURL(rec.blob);
-            createdUrls.push(url);
-            nextUrls[doc.blobKey] = url;
-          }
+          const rec = await getBlob(key);
+          if (!rec) continue;
+          if (cancelled) return;
+          newlyCreated[key] = URL.createObjectURL(rec.blob);
         } catch {
           // ignore missing blob
         }
       }
-      if (!cancelled) {
-        setBlobUrls((prev) => {
-          Object.values(prev).forEach((u) => URL.revokeObjectURL(u));
-          return nextUrls;
-        });
+
+      if (cancelled) {
+        Object.values(newlyCreated).forEach((u) => URL.revokeObjectURL(u));
+        return;
+      }
+
+      const prevMap = blobUrlsRef.current;
+      const nextMap: Record<string, string> = {};
+      for (const key of desiredKeys) {
+        const url = prevMap[key] ?? newlyCreated[key];
+        if (url) nextMap[key] = url;
+      }
+
+      const nextUrlValues = new Set(Object.values(nextMap));
+      const urlsToRevoke: string[] = [];
+      for (const oldUrl of Object.values(prevMap)) {
+        if (!nextUrlValues.has(oldUrl)) {
+          urlsToRevoke.push(oldUrl);
+        }
+      }
+      for (const createdUrl of Object.values(newlyCreated)) {
+        if (!nextUrlValues.has(createdUrl)) {
+          urlsToRevoke.push(createdUrl);
+        }
+      }
+
+      blobUrlsRef.current = nextMap;
+      setBlobUrls(nextMap);
+
+      if (urlsToRevoke.length > 0) {
+        for (const u of urlsToRevoke) pendingRevokesRef.current.add(u);
+        window.setTimeout(() => {
+          for (const u of urlsToRevoke) {
+            if (pendingRevokesRef.current.has(u)) {
+              URL.revokeObjectURL(u);
+              pendingRevokesRef.current.delete(u);
+            }
+          }
+        }, 0);
       }
     })();
 
     return () => {
       cancelled = true;
-      createdUrls.forEach((u) => URL.revokeObjectURL(u));
+      const activeValues = new Set(Object.values(blobUrlsRef.current));
+      for (const u of Object.values(newlyCreated)) {
+        if (!activeValues.has(u)) {
+          URL.revokeObjectURL(u);
+        }
+      }
     };
   }, [activeTrip?.id, activeTrip?.vault.documents]);
 

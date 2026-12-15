@@ -3,7 +3,7 @@ import type { AppPreferences, Trip } from '../types/trip';
 import type { SearchTarget } from '../lib/search';
 import { createDemoTrip } from '../data/demoTrip';
 import { deriveThemeTokens } from '../lib/color';
-import { deleteTrip, getAllTrips, saveTrip } from '../lib/db';
+import { deleteTrip, getAllTrips, getTripById, normalizeTripObject, saveTrip } from '../lib/db';
 import { loadGitHubSyncConfig } from '../lib/githubSync';
 import {
   checkForDeltaUpdate,
@@ -73,6 +73,7 @@ interface AppContextValue {
   resolvedDark: boolean;
   updatePreferences: (patch: Partial<AppPreferences>) => void;
   selectTrip: (tripId: string) => void;
+  updateTripById: (tripId: string, updater: (prev: Trip) => Trip) => void;
   updateActiveTrip: (updater: (prev: Trip) => Trip) => void;
   importTripData: (trip: Trip, mode: 'overwrite' | 'create-new') => Promise<Trip>;
   deleteTripById: (tripId: string) => Promise<void>;
@@ -136,13 +137,34 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const toastTimerRef = useRef<number | null>(null);
   const activeTabRef = useRef<TabKey>(activeTab);
   const tripsRef = useRef<Trip[]>(trips);
+  const activeTripIdRef = useRef<string | null>(activeTripId);
+  const preferencesRef = useRef<AppPreferences>(preferences);
+  const saveQueuesRef = useRef<Map<string, Promise<void>>>(new Map());
   const lastAutoCheckRef = useRef<number>(0);
   const updateInFlightRef = useRef<boolean>(false);
+
+  const commitTrips = useCallback((nextTrips: Trip[]) => {
+    tripsRef.current = nextTrips;
+    setTrips(nextTrips);
+  }, []);
+
+  const commitActiveTripId = useCallback((id: string | null) => {
+    activeTripIdRef.current = id;
+    setActiveTripId(id);
+  }, []);
 
   useEffect(() => {
     tripsRef.current = trips;
     setUnsyncedCount(computeUnsyncedCount(trips, loadWorkspaceMeta(), hasCompleteSyncConfig()));
   }, [trips]);
+
+  useEffect(() => {
+    activeTripIdRef.current = activeTripId;
+  }, [activeTripId]);
+
+  useEffect(() => {
+    preferencesRef.current = preferences;
+  }, [preferences]);
 
   const refreshUnsyncedCount = useCallback(() => {
     setUnsyncedCount(
@@ -217,19 +239,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           all = [demo];
         }
         if (cancelled) return;
-        setTrips(all);
+        commitTrips(all);
         const savedId = loadActiveTripId();
         const chosen = all.find((t) => t.id === savedId) ?? all[0];
         if (chosen) {
-          setActiveTripId(chosen.id);
+          commitActiveTripId(chosen.id);
           saveActiveTripId(chosen.id);
         }
       } catch (err) {
         console.error('Failed to hydrate trips from IndexedDB:', err);
         const fallback = createDemoTrip();
         if (!cancelled) {
-          setTrips([fallback]);
-          setActiveTripId(fallback.id);
+          commitTrips([fallback]);
+          commitActiveTripId(fallback.id);
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -238,7 +260,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [commitActiveTripId, commitTrips]);
 
   // Theme application (system / light / dark)
   useEffect(() => {
@@ -294,7 +316,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const remote = await checkForDeltaUpdate();
         if (!remote) return 'up-to-date';
 
-        await prewarmDeltaInServiceWorker(remote, 1500);
+        await prewarmDeltaInServiceWorker(remote, 4000);
 
         let alreadyAutoReloaded = false;
         try {
@@ -367,7 +389,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const applyPendingUpdate = useCallback(async () => {
     if (pendingUpdate) {
-      await prewarmDeltaInServiceWorker(pendingUpdate, 1500);
+      await prewarmDeltaInServiceWorker(pendingUpdate, 4000);
       performReloadForUpdate(pendingUpdate.buildId);
       return;
     }
@@ -397,11 +419,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const updatePreferences = useCallback(
     (patch: Partial<AppPreferences>) => {
-      setPreferences((prev) => {
-        const next = { ...prev, ...patch };
-        savePreferences(next);
-        return next;
-      });
+      const next = { ...preferencesRef.current, ...patch };
+      preferencesRef.current = next;
+      setPreferences(next);
+      savePreferences(next);
       touchPreferencesUpdatedAt();
       refreshUnsyncedCount();
     },
@@ -410,65 +431,122 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const selectTrip = useCallback(
     (tripId: string) => {
-      setActiveTripId(tripId);
+      dismissToast();
+      commitActiveTripId(tripId);
       saveActiveTripId(tripId);
       setPendingNavTarget(null);
       setIsSearchOpen(false);
       touchPreferencesUpdatedAt();
       refreshUnsyncedCount();
     },
-    [refreshUnsyncedCount]
+    [commitActiveTripId, dismissToast, refreshUnsyncedCount]
+  );
+
+  const updateTripById = useCallback(
+    (tripId: string, updater: (prev: Trip) => Trip) => {
+      const currentTrips = tripsRef.current;
+      const idx = currentTrips.findIndex((t) => t.id === tripId);
+      if (idx === -1) return;
+
+      const current = currentTrips[idx];
+      const nextDraft = updater(current);
+      if (nextDraft === current) return;
+
+      const updated: Trip = {
+        ...nextDraft,
+        updatedAt: new Date().toISOString(),
+      };
+      const changedSections = !updated.isDemo ? detectChangedSections(current, updated) : [];
+
+      // Pure optimistic state update (zero side effects inside setState updater)
+      const nextTrips = [...currentTrips];
+      nextTrips[idx] = updated;
+      commitTrips(nextTrips);
+
+      // Enqueue serial IndexedDB write per tripId with rollback on persistence failure
+      const prevChain = saveQueuesRef.current.get(tripId) ?? Promise.resolve();
+      let wrappedTask: Promise<void>;
+      const persistTask = prevChain.then(async () => {
+        try {
+          await saveTrip(updated, { preserveUpdatedAt: true });
+          if (!updated.isDemo && changedSections.length > 0) {
+            markTripDirty(updated.id, changedSections);
+            refreshUnsyncedCount();
+          }
+        } catch (err) {
+          console.error(`Failed to persist trip ${tripId}:`, err);
+          let rollbackTrip: Trip | undefined;
+          try {
+            rollbackTrip = await getTripById(tripId);
+          } catch {
+            rollbackTrip = undefined;
+          }
+          const fallbackTrip = rollbackTrip ?? current;
+
+          // Only roll back memory if no newer mutation is queued behind this failed write
+          if (saveQueuesRef.current.get(tripId) === wrappedTask) {
+            const latestTrips = tripsRef.current;
+            if (latestTrips.some((t) => t.id === tripId)) {
+              commitTrips(latestTrips.map((t) => (t.id === tripId ? fallbackTrip : t)));
+            }
+          }
+
+          const isQuota =
+            err instanceof DOMException &&
+            (err.name === 'QuotaExceededError' || err.code === 22);
+          showToast(
+            isQuota
+              ? '保存失败，本机存储空间已满，已回滚本次修改'
+              : '保存失败，本机存储空间可能已满或不可用',
+            'error',
+            { durationMs: 4200 }
+          );
+        }
+      });
+
+      wrappedTask = persistTask.finally(() => {
+        if (saveQueuesRef.current.get(tripId) === wrappedTask) {
+          saveQueuesRef.current.delete(tripId);
+        }
+      });
+      saveQueuesRef.current.set(tripId, wrappedTask);
+    },
+    [commitTrips, refreshUnsyncedCount, showToast]
   );
 
   const updateActiveTrip = useCallback(
     (updater: (prev: Trip) => Trip) => {
-      setTrips((prevTrips) => {
-        const idx = prevTrips.findIndex((t) => t.id === (activeTripId ?? prevTrips[0]?.id));
-        if (idx === -1) return prevTrips;
-        const current = prevTrips[idx];
-        const nextDraft = updater(current);
-        const updated: Trip = {
-          ...nextDraft,
-          updatedAt: new Date().toISOString(),
-        };
-        if (!updated.isDemo) {
-          const changedSections = detectChangedSections(current, updated);
-          if (changedSections.length > 0) {
-            markTripDirty(updated.id, changedSections);
-          }
-        }
-        void saveTrip(updated);
-        const copy = [...prevTrips];
-        copy[idx] = updated;
-        return copy;
-      });
+      const targetId = activeTripIdRef.current ?? tripsRef.current[0]?.id;
+      if (!targetId) return;
+      updateTripById(targetId, updater);
     },
-    [activeTripId]
+    [updateTripById]
   );
 
   const importTripData = useCallback(
     async (incoming: Trip, mode: 'overwrite' | 'create-new'): Promise<Trip> => {
+      const normalizedIncoming = normalizeTripObject(incoming);
       const target: Trip =
         mode === 'create-new'
           ? {
-              ...incoming,
+              ...normalizedIncoming,
               id: generateId('trip'),
               isDemo: false,
               updatedAt: new Date().toISOString(),
             }
           : {
-              ...incoming,
+              ...normalizedIncoming,
               updatedAt: new Date().toISOString(),
             };
-      await saveTrip(target);
+      await saveTrip(target, { preserveUpdatedAt: true });
       clearTripDeleted(target.id);
       const refreshed = await getAllTrips();
-      setTrips(refreshed);
-      setActiveTripId(target.id);
+      commitTrips(refreshed);
+      commitActiveTripId(target.id);
       saveActiveTripId(target.id);
       return target;
     },
-    []
+    [commitActiveTripId, commitTrips]
   );
 
   const deleteTripById = useCallback(
@@ -484,36 +562,39 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         await saveTrip(demo);
         remaining = [demo];
       }
-      setTrips(remaining);
-      if (activeTripId === tripId) {
-        setActiveTripId(remaining[0].id);
+      commitTrips(remaining);
+      if (activeTripIdRef.current === tripId) {
+        commitActiveTripId(remaining[0].id);
         saveActiveTripId(remaining[0].id);
       }
     },
-    [activeTripId]
+    [commitActiveTripId, commitTrips]
   );
 
-  const toggleArchiveTrip = useCallback(async (tripId: string) => {
-    const existing = trips.find((t) => t.id === tripId);
-    if (!existing) return;
-    const nextStatus = existing.status === 'archived' ? 'upcoming' : 'archived';
-    const updated: Trip = { ...existing, status: nextStatus, updatedAt: new Date().toISOString() };
-    if (!updated.isDemo) {
-      markTripDirty(updated.id, ['meta']);
-    }
-    await saveTrip(updated);
-    const refreshed = await getAllTrips();
-    setTrips(refreshed);
-  }, [trips]);
+  const toggleArchiveTrip = useCallback(
+    async (tripId: string) => {
+      const existing = tripsRef.current.find((t) => t.id === tripId);
+      if (!existing) return;
+      const nextStatus = existing.status === 'archived' ? 'upcoming' : 'archived';
+      const updated: Trip = { ...existing, status: nextStatus, updatedAt: new Date().toISOString() };
+      await saveTrip(updated, { preserveUpdatedAt: true });
+      if (!updated.isDemo) {
+        markTripDirty(updated.id, ['meta']);
+      }
+      const refreshed = await getAllTrips();
+      commitTrips(refreshed);
+    },
+    [commitTrips]
+  );
 
   const resetDemoTrip = useCallback(async () => {
     const demo = createDemoTrip();
     await saveTrip(demo);
     const refreshed = await getAllTrips();
-    setTrips(refreshed);
-    setActiveTripId(demo.id);
+    commitTrips(refreshed);
+    commitActiveTripId(demo.id);
     saveActiveTripId(demo.id);
-  }, []);
+  }, [commitActiveTripId, commitTrips]);
 
   const reloadFromStorage = useCallback(async () => {
     let all = await getAllTrips();
@@ -522,16 +603,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       await saveTrip(demo);
       all = [demo];
     }
-    setTrips(all);
+    commitTrips(all);
     const savedId = loadActiveTripId();
     const chosen = all.find((t) => t.id === savedId) ?? all[0];
     if (chosen) {
-      setActiveTripId(chosen.id);
+      commitActiveTripId(chosen.id);
       saveActiveTripId(chosen.id);
     }
-    setPreferences(loadPreferences());
+    const loadedPrefs = loadPreferences();
+    preferencesRef.current = loadedPrefs;
+    setPreferences(loadedPrefs);
     setUnsyncedCount(computeUnsyncedCount(all, loadWorkspaceMeta(), hasCompleteSyncConfig()));
-  }, []);
+  }, [commitActiveTripId, commitTrips]);
 
   const jumpToHotelInVault = useCallback((hotelId: string) => {
     setFocusedHotelId(hotelId);
@@ -584,6 +667,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     resolvedDark,
     updatePreferences,
     selectTrip,
+    updateTripById,
     updateActiveTrip,
     importTripData,
     deleteTripById,

@@ -89,6 +89,7 @@ export const ItineraryTab: React.FC = () => {
   const {
     activeTrip,
     updateActiveTrip,
+    updateTripById,
     preferences,
     showToast,
     jumpToHotelInVault,
@@ -387,12 +388,13 @@ export const ItineraryTab: React.FC = () => {
   };
 
   const handleDeleteActivity = (actId: string) => {
+    const targetTripId = activeTrip.id;
     const targetDayNumber = currentDay.dayNumber;
     const deletedIndex = currentDay.activities.findIndex((a) => a.id === actId);
     if (deletedIndex === -1) return;
     const deletedActivity = currentDay.activities[deletedIndex];
 
-    updateActiveTrip((prev) => ({
+    updateTripById(targetTripId, (prev) => ({
       ...prev,
       days: prev.days.map((d) =>
         d.dayNumber !== targetDayNumber
@@ -410,7 +412,7 @@ export const ItineraryTab: React.FC = () => {
       action: {
         label: '撤销',
         onClick: () => {
-          updateActiveTrip((prev) => ({
+          updateTripById(targetTripId, (prev) => ({
             ...prev,
             days: prev.days.map((d) => {
               if (d.dayNumber !== targetDayNumber) return d;
@@ -531,12 +533,13 @@ export const ItineraryTab: React.FC = () => {
   };
 
   const handleDeleteMeal = (mealId: string) => {
+    const targetTripId = activeTrip.id;
     const targetDayNumber = currentDay.dayNumber;
     const deletedIndex = currentDay.meals.findIndex((m) => m.id === mealId);
     if (deletedIndex === -1) return;
     const deletedMeal = currentDay.meals[deletedIndex];
 
-    updateActiveTrip((prev) => ({
+    updateTripById(targetTripId, (prev) => ({
       ...prev,
       days: prev.days.map((d) =>
         d.dayNumber !== targetDayNumber
@@ -554,7 +557,7 @@ export const ItineraryTab: React.FC = () => {
       action: {
         label: '撤销',
         onClick: () => {
-          updateActiveTrip((prev) => ({
+          updateTripById(targetTripId, (prev) => ({
             ...prev,
             days: prev.days.map((d) => {
               if (d.dayNumber !== targetDayNumber) return d;
@@ -577,6 +580,7 @@ export const ItineraryTab: React.FC = () => {
   };
 
   const handlePromoteMealOption = (mealId: string, optionIdx: number) => {
+    const targetTripId = activeTrip.id;
     const targetDayNumber = currentDay.dayNumber;
     const prevMeal = currentDay.meals.find((m) => m.id === mealId);
     if (!prevMeal || !prevMeal.options || !prevMeal.options[optionIdx]) return;
@@ -620,7 +624,7 @@ export const ItineraryTab: React.FC = () => {
       options: nextOptions,
     };
 
-    updateActiveTrip((prev) => ({
+    updateTripById(targetTripId, (prev) => ({
       ...prev,
       days: prev.days.map((d) =>
         d.dayNumber !== targetDayNumber
@@ -637,7 +641,7 @@ export const ItineraryTab: React.FC = () => {
       action: {
         label: '撤销',
         onClick: () => {
-          updateActiveTrip((prev) => ({
+          updateTripById(targetTripId, (prev) => ({
             ...prev,
             days: prev.days.map((d) =>
               d.dayNumber !== targetDayNumber

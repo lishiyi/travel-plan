@@ -35,7 +35,7 @@ const OPTION_ITEMS: Array<{
   {
     key: 'stripCodesAndIdentity',
     label: '清除确认码、姓名与私人联系信息',
-    desc: '清除机酒/预订/活动及备选确认码、预订人、会籍号、酒店邮件模板与非报警电话',
+    desc: '清除机酒/预订/活动及备选确认码、预订人、会籍号、保单号、预订联系方式、链接查询参数、酒店邮件模板与非报警电话，并扫描清理笔记中的隐私文本',
   },
   {
     key: 'stripFinanceAndJournal',

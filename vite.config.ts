@@ -42,6 +42,45 @@ function collectPublicAssetHashes(publicDir: string): Record<string, string> {
   return hashes;
 }
 
+function collectDistAssets(outDir: string): string[] {
+  const assets: string[] = [];
+  const excludedRootFiles = new Set([
+    'version.json',
+    'sw.js',
+    'index.html',
+    'manifest.webmanifest',
+  ]);
+
+  const walk = (dir: string) => {
+    let entries: string[];
+    try {
+      entries = readdirSync(dir);
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (entry === '.DS_Store') continue;
+      const fullPath = join(dir, entry);
+      const st = statSync(fullPath);
+      if (st.isDirectory()) {
+        walk(fullPath);
+      } else {
+        const rel = relative(outDir, fullPath).replace(/\\/g, '/');
+        if (excludedRootFiles.has(rel) || rel.endsWith('.map')) continue;
+        if (
+          rel.startsWith('assets/') ||
+          /\.(js|mjs|css|png|webp|avif|svg|jpg|jpeg|ico|woff2?|ttf|otf|wasm)$/i.test(entry)
+        ) {
+          assets.push(rel);
+        }
+      }
+    }
+  };
+
+  walk(outDir);
+  return assets.sort();
+}
+
 const APP_BUILD_ID = getBuildId();
 
 function emitPwaArtifactsPlugin(base: string): Plugin {
@@ -58,6 +97,7 @@ function emitPwaArtifactsPlugin(base: string): Plugin {
         buildId: APP_BUILD_ID,
         builtAt: new Date().toISOString(),
         base,
+        assets: collectDistAssets(outDir),
         assetHashes: collectPublicAssetHashes(publicDir),
       };
       writeFileSync(

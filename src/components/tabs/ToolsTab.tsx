@@ -70,6 +70,7 @@ export const ToolsTab: React.FC = () => {
   const {
     activeTrip,
     updateActiveTrip,
+    updateTripById,
     pendingNavTarget,
     clearPendingNavTarget,
     preferences,
@@ -423,10 +424,11 @@ export const ToolsTab: React.FC = () => {
   };
 
   const handleDeleteExpense = (id: string) => {
+    const targetTripId = activeTrip.id;
     const removedIdx = activeTrip.expenses.findIndex((ex) => ex.id === id);
     if (removedIdx < 0) return;
     const removed = activeTrip.expenses[removedIdx];
-    updateActiveTrip((prev) => ({
+    updateTripById(targetTripId, (prev) => ({
       ...prev,
       expenses: prev.expenses.filter((ex) => ex.id !== id),
     }));
@@ -435,7 +437,7 @@ export const ToolsTab: React.FC = () => {
       action: {
         label: '撤销',
         onClick: () => {
-          updateActiveTrip((prev) => {
+          updateTripById(targetTripId, (prev) => {
             if (prev.expenses.some((ex) => ex.id === removed.id)) return prev;
             const next = [...prev.expenses];
             const insertAt = Math.min(removedIdx, next.length);

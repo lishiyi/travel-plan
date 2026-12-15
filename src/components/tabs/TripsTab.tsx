@@ -130,7 +130,7 @@ export const TripsTab: React.FC = () => {
     toggleArchiveTrip,
     resetDemoTrip,
     reloadFromStorage,
-    updateActiveTrip,
+    updateTripById,
     preferences,
     resolvedDark,
     updatePreferences,
@@ -581,10 +581,11 @@ export const TripsTab: React.FC = () => {
   };
 
   const handleDeleteJournal = (id: string) => {
+    const targetTripId = activeTrip.id;
     const removedIdx = activeTrip.journal.findIndex((j) => j.id === id);
     if (removedIdx < 0) return;
     const removed = activeTrip.journal[removedIdx];
-    updateActiveTrip((prev) => ({
+    updateTripById(targetTripId, (prev) => ({
       ...prev,
       journal: prev.journal.filter((j) => j.id !== id),
     }));
@@ -593,7 +594,7 @@ export const TripsTab: React.FC = () => {
       action: {
         label: '撤销',
         onClick: () => {
-          updateActiveTrip((prev) => {
+          updateTripById(targetTripId, (prev) => {
             if (prev.journal.some((j) => j.id === removed.id)) return prev;
             const next = [...prev.journal];
             const insertAt = Math.min(removedIdx, next.length);

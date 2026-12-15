@@ -1,7 +1,7 @@
 // Travel Plan — 3-Tier Isolated Incremental PWA Service Worker
 // Designed for iPhone Home Screen (standalone) mode:
-// 1. Shell cache (Network-First with cache fallback): index.html & navigation
-// 2. Immutable chunk cache (Cache-First forever): /assets/*-<hash>.(js|css)
+// 1. Shell cache (Network-First with 2.5s timeout + cache fallback): index.html, manifest & navigation
+// 2. Immutable chunk cache (Cache-First forever, full-precached & pruned): /assets/*-<hash>.(m?js|css)
 // 3. Persistent media cache (Cache-First forever, hash-delta updated): /icons/* & media
 // 4. version.json is NEVER cached (NetworkOnly) so updates are detected immediately.
 
@@ -10,6 +10,7 @@ const TP_CHUNKS_CACHE = 'travel-plan-chunks-v1';
 const TP_MEDIA_CACHE = 'travel-plan-media-v1';
 const TP_META_CACHE = 'travel-plan-meta-v1';
 const TP_HASHES_KEY = '/__tp_asset_hashes__.json';
+const NETWORK_TIMEOUT_MS = 2500;
 
 const PRESERVED_CACHES = new Set([
   TP_SHELL_CACHE,
@@ -23,6 +24,193 @@ function getBasePath() {
   return scopeUrl.pathname.endsWith('/') ? scopeUrl.pathname : `${scopeUrl.pathname}/`;
 }
 
+function normalizeBasePath(basePath) {
+  const raw = basePath || getBasePath();
+  return raw.endsWith('/') ? raw : `${raw}/`;
+}
+
+async function fetchWithTimeout(request, options = {}, timeoutMs = NETWORK_TIMEOUT_MS) {
+  if (typeof AbortController === 'undefined') {
+    let timer;
+    try {
+      return await Promise.race([
+        fetch(request, options),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error('SW_FETCH_TIMEOUT')), timeoutMs);
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(request, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchLatestVersionManifest(basePath) {
+  try {
+    const normalizedBase = normalizeBasePath(basePath);
+    const versionUrl = new URL('version.json', self.location.origin + normalizedBase);
+    versionUrl.searchParams.set('t', String(Date.now()));
+    const res = await fetch(versionUrl.toString(), { cache: 'no-store' });
+    if (!res.ok) return null;
+    const data = await res.json();
+    return data && typeof data === 'object' ? data : null;
+  } catch {
+    return null;
+  }
+}
+
+function isVersionManifest(url) {
+  return url.pathname.endsWith('/version.json') || url.pathname === '/version.json';
+}
+
+function isImmutableChunk(url) {
+  return /\/assets\/[^/]+\.(?:m?js|css|wasm)$/i.test(url.pathname);
+}
+
+function isPersistentMedia(url) {
+  return (
+    /\/icons\/.+\.(?:png|webp|avif|svg|ico)$/i.test(url.pathname) ||
+    /\.(?:png|webp|avif|jpg|jpeg|gif|svg|ico|woff2?|ttf|otf|ogg|m4a)$/i.test(url.pathname)
+  );
+}
+
+async function precacheShellAndAssets(manifest, basePath) {
+  const normalizedBase = normalizeBasePath((manifest && manifest.base) || basePath);
+  const originBase = self.location.origin + normalizedBase;
+  const shellCache = await caches.open(TP_SHELL_CACHE);
+  const chunkCache = await caches.open(TP_CHUNKS_CACHE);
+  const mediaCache = await caches.open(TP_MEDIA_CACHE);
+
+  const expectedChunkUrls = new Set();
+  const expectedMediaUrls = new Set();
+  let warmedChunks = 0;
+  let failedChunks = 0;
+
+  // 1. Pre-warm app shell (index.html, base root, and manifest.webmanifest)
+  let shellHtml = '';
+  try {
+    const shellUrl = new URL('index.html', originBase).toString();
+    const fetchUrl =
+      manifest && manifest.buildId
+        ? `${shellUrl}?v=${encodeURIComponent(manifest.buildId)}`
+        : shellUrl;
+    const shellRes = await fetch(fetchUrl, { cache: 'no-store' });
+    if (shellRes.ok) {
+      shellHtml = await shellRes.clone().text();
+      await shellCache.put(shellUrl, shellRes.clone());
+      await shellCache.put(originBase, shellRes);
+    }
+  } catch {
+    // Offline install/sync fallback safe
+  }
+
+  try {
+    const manifestUrl = new URL('manifest.webmanifest', originBase).toString();
+    const manifestRes = await fetch(manifestUrl, { cache: 'no-store' });
+    if (manifestRes.ok) {
+      await shellCache.put(manifestUrl, manifestRes);
+    }
+  } catch {
+    // Offline fallback safe
+  }
+
+  // 2. Collect full static asset list from version.json (plus HTML fallback)
+  const manifestAssets = Array.isArray(manifest && manifest.assets) ? manifest.assets : [];
+  for (const relPath of manifestAssets) {
+    if (typeof relPath !== 'string' || !relPath.trim()) continue;
+    const normalizedRel = relPath.replace(/^\/+/, '');
+    const assetUrl = new URL(normalizedRel, originBase);
+    if (assetUrl.origin !== self.location.origin) continue;
+
+    if (isImmutableChunk(assetUrl) || normalizedRel.startsWith('assets/')) {
+      expectedChunkUrls.add(assetUrl.toString());
+    } else if (isPersistentMedia(assetUrl)) {
+      expectedMediaUrls.add(assetUrl.toString());
+    }
+  }
+
+  // Belt-and-suspenders fallback: extract entry assets from index.html if version.json lacks assets[]
+  if (shellHtml) {
+    const assetRegex = /(?:src|href)="([^"]*\/assets\/[^"]+\.(?:m?js|css))"/g;
+    let match;
+    while ((match = assetRegex.exec(shellHtml)) !== null) {
+      try {
+        const assetUrl = new URL(match[1], originBase);
+        if (assetUrl.origin === self.location.origin) {
+          expectedChunkUrls.add(assetUrl.toString());
+        }
+      } catch {
+        // Ignore malformed URLs
+      }
+    }
+  }
+
+  // 3. Pre-warm all missing chunks (including lazy tabs, pdfjs & .mjs worker)
+  await Promise.all(
+    Array.from(expectedChunkUrls).map(async (chunkUrl) => {
+      try {
+        const existing = await chunkCache.match(chunkUrl);
+        if (!existing) {
+          const res = await fetch(chunkUrl, { cache: 'default' });
+          if (res.ok) {
+            await chunkCache.put(chunkUrl, res);
+            warmedChunks += 1;
+          } else {
+            failedChunks += 1;
+          }
+        }
+      } catch {
+        failedChunks += 1;
+      }
+    })
+  );
+
+  // 4. Pre-warm any missing static media assets listed in version.json
+  await Promise.all(
+    Array.from(expectedMediaUrls).map(async (mediaUrl) => {
+      try {
+        const existing = await mediaCache.match(mediaUrl);
+        if (!existing) {
+          const res = await fetch(mediaUrl, { cache: 'default' });
+          if (res.ok) {
+            await mediaCache.put(mediaUrl, res);
+          }
+        }
+      } catch {
+        // Ignore transient offline failures
+      }
+    })
+  );
+
+  // 5. Prune obsolete chunks from previous releases only when current build is fully cached
+  let prunedChunks = 0;
+  if (manifestAssets.length > 0 && expectedChunkUrls.size > 0 && failedChunks === 0) {
+    try {
+      const cachedRequests = await chunkCache.keys();
+      await Promise.all(
+        cachedRequests.map(async (req) => {
+          if (!expectedChunkUrls.has(req.url)) {
+            const deleted = await chunkCache.delete(req);
+            if (deleted) prunedChunks += 1;
+          }
+        })
+      );
+    } catch {
+      // Ignore cache pruning errors
+    }
+  }
+
+  return { warmedChunks, prunedChunks };
+}
+
 self.addEventListener('install', (event) => {
   // Activate immediately so iPhone Home Screen PWAs don't stay stuck on old SW versions
   self.skipWaiting();
@@ -30,16 +218,8 @@ self.addEventListener('install', (event) => {
     (async () => {
       try {
         const basePath = getBasePath();
-        const shellUrl = new URL('index.html', self.location.origin + basePath).toString();
-        const shellCache = await caches.open(TP_SHELL_CACHE);
-        const existing = await shellCache.match(shellUrl);
-        if (!existing) {
-          const res = await fetch(shellUrl, { cache: 'no-cache' });
-          if (res.ok) {
-            await shellCache.put(shellUrl, res.clone());
-            await shellCache.put(self.location.origin + basePath, res);
-          }
-        }
+        const manifest = await fetchLatestVersionManifest(basePath);
+        await precacheShellAndAssets(manifest, basePath);
       } catch {
         // Offline install fallback safe
       }
@@ -62,42 +242,30 @@ self.addEventListener('activate', (event) => {
   );
 });
 
-function isVersionManifest(url) {
-  return url.pathname.endsWith('/version.json') || url.pathname === '/version.json';
-}
-
-function isImmutableChunk(url) {
-  return /\/assets\/[^/]+\.(?:m?js|css)$/i.test(url.pathname);
-}
-
-function isPersistentMedia(url) {
-  return (
-    /\/icons\/.+\.(?:png|webp|avif|svg|ico)$/i.test(url.pathname) ||
-    /\.(?:png|webp|avif|jpg|jpeg|gif|svg|ico|woff2?|ogg|m4a)$/i.test(url.pathname)
-  );
-}
-
 async function handleNavigation(request) {
   const basePath = getBasePath();
   const shellUrl = new URL('index.html', self.location.origin + basePath).toString();
   const shellCache = await caches.open(TP_SHELL_CACHE);
 
+  const cached =
+    (await shellCache.match(shellUrl)) ||
+    (await shellCache.match(self.location.origin + basePath)) ||
+    (await shellCache.match(request));
+
   try {
-    // Network-First with cache: 'no-cache' to revalidate ETag against GitHub Pages CDN immediately
-    const networkRes = await fetch(request, { cache: 'no-cache' });
+    // Network-First with 2.5s timeout when cached so captive/flaky Wi-Fi never blocks cold launch
+    const networkRes = cached
+      ? await fetchWithTimeout(request, { cache: 'no-cache' }, NETWORK_TIMEOUT_MS)
+      : await fetch(request, { cache: 'no-cache' });
     if (networkRes && networkRes.ok) {
       await shellCache.put(shellUrl, networkRes.clone());
       await shellCache.put(self.location.origin + basePath, networkRes.clone());
       return networkRes;
     }
   } catch {
-    // Offline: fall back to cached shell
+    // Offline or timeout: fall back immediately to cached shell
   }
 
-  const cached =
-    (await shellCache.match(shellUrl)) ||
-    (await shellCache.match(self.location.origin + basePath)) ||
-    (await shellCache.match(request));
   if (cached) return cached;
 
   return new Response('Offline — please reconnect once to load Travel Plan.', {
@@ -120,16 +288,20 @@ async function handleCacheFirst(request, cacheName) {
 
 async function handleNetworkFirst(request, cacheName) {
   const cache = await caches.open(cacheName);
+  const cached = await cache.match(request);
+
   try {
-    const networkRes = await fetch(request, { cache: 'no-cache' });
+    const networkRes = cached
+      ? await fetchWithTimeout(request, { cache: 'no-cache' }, NETWORK_TIMEOUT_MS)
+      : await fetch(request, { cache: 'no-cache' });
     if (networkRes && networkRes.ok) {
       await cache.put(request, networkRes.clone());
       return networkRes;
     }
   } catch {
-    // Offline fallback
+    // Offline or timeout fallback
   }
-  const cached = await cache.match(request);
+
   if (cached) return cached;
   return fetch(request);
 }
@@ -147,13 +319,13 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Tier 1: Navigation / HTML shell -> Network-First
+  // Tier 1: Navigation / HTML shell -> Network-First with 2.5s timeout fallback
   if (request.mode === 'navigate' || url.pathname.endsWith('/index.html')) {
     event.respondWith(handleNavigation(request));
     return;
   }
 
-  // Tier 2: Content-hashed JS/CSS chunks -> Cache-First forever
+  // Tier 2: Content-hashed JS/MJS/CSS chunks -> Cache-First forever
   if (isImmutableChunk(url)) {
     event.respondWith(handleCacheFirst(request, TP_CHUNKS_CACHE));
     return;
@@ -165,14 +337,17 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Manifest and other lightweight metadata -> Network-First with shell cache fallback
+  // Manifest and other lightweight metadata -> Network-First with 2.5s timeout fallback
   event.respondWith(handleNetworkFirst(request, TP_SHELL_CACHE));
 });
 
 async function syncDeltaUpdate(payload) {
-  const basePath = (payload && payload.base) || getBasePath();
-  const normalizedBase = basePath.endsWith('/') ? basePath : `${basePath}/`;
-  const incomingHashes = (payload && payload.assetHashes) || {};
+  const initialBase = normalizeBasePath(payload && payload.base);
+  // Fetch latest version.json with cache: 'no-store' so assets[] is always authoritative
+  const freshManifest = await fetchLatestVersionManifest(initialBase);
+  const effectiveManifest = freshManifest || payload || {};
+  const normalizedBase = normalizeBasePath(effectiveManifest.base || initialBase);
+  const incomingHashes = effectiveManifest.assetHashes || {};
 
   // 1. Read previously synced asset hashes
   const metaCache = await caches.open(TP_META_CACHE);
@@ -212,42 +387,11 @@ async function syncDeltaUpdate(payload) {
     }),
   ]);
 
-  // 3. Pre-warm fresh shell and ONLY missing hashed entry chunks
-  let warmedChunks = 0;
-  try {
-    const shellUrl = new URL('index.html', self.location.origin + normalizedBase).toString();
-    const fetchUrl = payload && payload.buildId ? `${shellUrl}?v=${encodeURIComponent(payload.buildId)}` : shellUrl;
-    const shellRes = await fetch(fetchUrl, { cache: 'no-store' });
-    if (shellRes.ok) {
-      const html = await shellRes.clone().text();
-      const shellCache = await caches.open(TP_SHELL_CACHE);
-      await shellCache.put(shellUrl, shellRes.clone());
-      await shellCache.put(self.location.origin + normalizedBase, shellRes);
-
-      const chunkCache = await caches.open(TP_CHUNKS_CACHE);
-      const assetRegex = /(?:src|href)="([^"]*\/assets\/[^"]+\.(?:js|css))"/g;
-      const urls = new Set();
-      let match;
-      while ((match = assetRegex.exec(html)) !== null) {
-        urls.add(new URL(match[1], self.location.origin + normalizedBase).toString());
-      }
-
-      await Promise.all(
-        Array.from(urls).map(async (chunkUrl) => {
-          const existing = await chunkCache.match(chunkUrl);
-          if (!existing) {
-            const res = await fetch(chunkUrl, { cache: 'default' });
-            if (res.ok) {
-              await chunkCache.put(chunkUrl, res);
-              warmedChunks += 1;
-            }
-          }
-        })
-      );
-    }
-  } catch {
-    // Offline fallback safe
-  }
+  // 3. Pre-warm fresh shell, manifest, and ALL assets from version.json + prune old chunks
+  const { warmedChunks, prunedChunks } = await precacheShellAndAssets(
+    effectiveManifest,
+    normalizedBase
+  );
 
   // 4. Persist synced hashes map
   await metaCache.put(
@@ -261,6 +405,7 @@ async function syncDeltaUpdate(payload) {
     changedMedia: changedMedia.length,
     removedMedia: removedMedia.length,
     warmedChunks,
+    prunedChunks,
   };
 }
 

@@ -48,6 +48,35 @@ function scrubKnownSecretsInString(text: string, patterns: RegExp[]): string {
   return out;
 }
 
+function containsKnownSecret(text: string, patterns: RegExp[]): boolean {
+  for (const re of patterns) {
+    re.lastIndex = 0;
+    if (re.test(text)) {
+      re.lastIndex = 0;
+      return true;
+    }
+  }
+  return false;
+}
+
+function stripUrlQueryParams(rawUrl: string): { url: string; stripped: boolean } {
+  const trimmed = rawUrl.trim();
+  if (!trimmed || !trimmed.includes('?')) {
+    return { url: rawUrl, stripped: false };
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (!parsed.search) {
+      return { url: rawUrl, stripped: false };
+    }
+    parsed.search = '';
+    return { url: parsed.toString(), stripped: true };
+  } catch {
+    const stripped = trimmed.replace(/\?[^#]*/, '');
+    return { url: stripped, stripped: stripped !== trimmed };
+  }
+}
+
 export function buildSharedTripSlug(trip: Trip): string {
   const base = (trip.id || trip.title || 'trip')
     .trim()
@@ -141,6 +170,39 @@ export function sanitizeTripForSharing(
         stats.removedIdentityFields += 1;
         delete booking.paidAmount;
       }
+      if (booking.contacts && booking.contacts.length > 0) {
+        const cleanedContacts: NonNullable<typeof booking.contacts> = [];
+        for (const contact of booking.contacts) {
+          if (contact.phone && contact.phone.trim()) {
+            collectSecret(contact.phone);
+            stats.removedIdentityFields += 1;
+            delete contact.phone;
+          }
+          if (contact.whatsapp && contact.whatsapp.trim()) {
+            collectSecret(contact.whatsapp);
+            stats.removedIdentityFields += 1;
+            delete contact.whatsapp;
+          }
+          if (contact.email && contact.email.trim()) {
+            collectSecret(contact.email);
+            stats.removedIdentityFields += 1;
+            delete contact.email;
+          }
+          if (contact.url && contact.url.trim()) {
+            const { url: cleanedUrl, stripped } = stripUrlQueryParams(contact.url);
+            if (stripped) {
+              stats.removedIdentityFields += 1;
+            }
+            contact.url = cleanedUrl;
+            cleanedContacts.push(contact);
+          }
+        }
+        if (cleanedContacts.length > 0) {
+          booking.contacts = cleanedContacts;
+        } else {
+          delete booking.contacts;
+        }
+      }
     }
 
     // Days -> Activities (+ alternatives) & Meals
@@ -151,12 +213,26 @@ export function sanitizeTripForSharing(
           stats.removedCodes += 1;
           delete act.confirmationCode;
         }
+        if (act.links && act.links.length > 0) {
+          act.links = act.links.map((link) => {
+            const { url: cleanedUrl, stripped } = stripUrlQueryParams(link.url);
+            if (stripped) stats.removedIdentityFields += 1;
+            return { ...link, url: cleanedUrl };
+          });
+        }
         if (act.alternatives && act.alternatives.length > 0) {
           for (const alt of act.alternatives) {
             if (alt.confirmationCode && alt.confirmationCode.trim()) {
               collectSecret(alt.confirmationCode);
               stats.removedCodes += 1;
               delete alt.confirmationCode;
+            }
+            if (alt.links && alt.links.length > 0) {
+              alt.links = alt.links.map((link) => {
+                const { url: cleanedUrl, stripped } = stripUrlQueryParams(link.url);
+                if (stripped) stats.removedIdentityFields += 1;
+                return { ...link, url: cleanedUrl };
+              });
             }
           }
         }
@@ -169,10 +245,18 @@ export function sanitizeTripForSharing(
           delete meal.confirmationCode;
         }
         if (meal.bookedUnder && meal.bookedUnder.trim()) {
+          collectSecret(meal.bookedUnder);
           stats.removedIdentityFields += 1;
           delete meal.bookedUnder;
         }
       }
+    }
+
+    // Insurance policy number belongs under codes & identity
+    if (sanitizedTrip.guide.emergency.insurance?.policyInfo?.trim()) {
+      collectSecret(sanitizedTrip.guide.emergency.insurance.policyInfo);
+      stats.removedIdentityFields += 1;
+      delete sanitizedTrip.guide.emergency.insurance.policyInfo;
     }
 
     // Emergency contacts: keep only universal short emergency numbers (e.g., 911 / 110 / 119)
@@ -186,33 +270,101 @@ export function sanitizeTripForSharing(
     }
     sanitizedTrip.guide.emergency.contacts = filteredContacts;
 
-    // Scrub any exact collected confirmation codes / loyalty numbers echoed inside free-text notes
+    // Scrub any exact collected confirmation codes / loyalty numbers / contacts / policy numbers echoed inside free-text fields
     if (collectedSecrets.size > 0) {
       const patterns = Array.from(collectedSecrets)
         .sort((a, b) => b.length - a.length)
         .map((s) => new RegExp(escapeRegExp(s), 'g'));
 
+      if (sanitizedTrip.overview) {
+        if (sanitizedTrip.overview.strategy) {
+          sanitizedTrip.overview.strategy = scrubKnownSecretsInString(
+            sanitizedTrip.overview.strategy,
+            patterns
+          );
+        }
+        if (sanitizedTrip.overview.pacingNote) {
+          sanitizedTrip.overview.pacingNote = scrubKnownSecretsInString(
+            sanitizedTrip.overview.pacingNote,
+            patterns
+          );
+        }
+        if (sanitizedTrip.overview.highlights) {
+          sanitizedTrip.overview.highlights = sanitizedTrip.overview.highlights.map((h) =>
+            scrubKnownSecretsInString(h, patterns)
+          );
+        }
+      }
+
       for (const day of sanitizedTrip.days) {
+        if (day.dayNotes) {
+          day.dayNotes = scrubKnownSecretsInString(day.dayNotes, patterns);
+        }
+        if (day.alerts) {
+          for (const alert of day.alerts) {
+            alert.title = scrubKnownSecretsInString(alert.title, patterns);
+            alert.body = scrubKnownSecretsInString(alert.body, patterns);
+          }
+        }
         for (const carry of day.dailyCarry) {
           carry.text = scrubKnownSecretsInString(carry.text, patterns);
           if (carry.note) carry.note = scrubKnownSecretsInString(carry.note, patterns);
         }
         for (const act of day.activities) {
           act.summary = scrubKnownSecretsInString(act.summary, patterns);
+          if (act.costNote) {
+            act.costNote = scrubKnownSecretsInString(act.costNote, patterns);
+          }
           if (act.details) {
             act.details = act.details.map((d) => scrubKnownSecretsInString(d, patterns));
+          }
+          if (act.links) {
+            const safeLinks = [];
+            for (const link of act.links) {
+              if (containsKnownSecret(link.url, patterns)) {
+                stats.removedIdentityFields += 1;
+                continue;
+              }
+              safeLinks.push({
+                ...link,
+                label: scrubKnownSecretsInString(link.label, patterns),
+              });
+            }
+            act.links = safeLinks;
           }
           if (act.alternatives) {
             for (const alt of act.alternatives) {
               alt.summary = scrubKnownSecretsInString(alt.summary, patterns);
+              if (alt.costNote) {
+                alt.costNote = scrubKnownSecretsInString(alt.costNote, patterns);
+              }
               if (alt.details) {
                 alt.details = alt.details.map((d) => scrubKnownSecretsInString(d, patterns));
+              }
+              if (alt.links) {
+                const safeLinks = [];
+                for (const link of alt.links) {
+                  if (containsKnownSecret(link.url, patterns)) {
+                    stats.removedIdentityFields += 1;
+                    continue;
+                  }
+                  safeLinks.push({
+                    ...link,
+                    label: scrubKnownSecretsInString(link.label, patterns),
+                  });
+                }
+                alt.links = safeLinks;
               }
             }
           }
         }
         for (const meal of day.meals) {
           if (meal.notes) meal.notes = scrubKnownSecretsInString(meal.notes, patterns);
+          if (meal.options) {
+            for (const opt of meal.options) {
+              opt.description = scrubKnownSecretsInString(opt.description, patterns);
+            }
+          }
         }
       }
 
@@ -221,11 +373,51 @@ export function sanitizeTripForSharing(
           flight.notes = flight.notes.map((n) => scrubKnownSecretsInString(n, patterns));
         }
       }
+      for (const hotel of sanitizedTrip.vault.hotels) {
+        if (hotel.perks) {
+          hotel.perks = hotel.perks.map((p) => scrubKnownSecretsInString(p, patterns));
+        }
+        if (hotel.warnings) {
+          hotel.warnings = hotel.warnings.map((w) => scrubKnownSecretsInString(w, patterns));
+        }
+      }
       for (const booking of sanitizedTrip.vault.bookings) {
+        if (booking.pickupPoint) {
+          booking.pickupPoint = scrubKnownSecretsInString(booking.pickupPoint, patterns);
+        }
         if (booking.instructions) {
           booking.instructions = booking.instructions.map((n) =>
             scrubKnownSecretsInString(n, patterns)
           );
+        }
+        if (booking.requiredItems) {
+          booking.requiredItems = booking.requiredItems.map((r) =>
+            scrubKnownSecretsInString(r, patterns)
+          );
+        }
+        if (booking.contacts) {
+          const safeContacts = [];
+          for (const contact of booking.contacts) {
+            if (contact.url && containsKnownSecret(contact.url, patterns)) {
+              stats.removedIdentityFields += 1;
+              continue;
+            }
+            safeContacts.push({
+              ...contact,
+              label: scrubKnownSecretsInString(contact.label, patterns),
+            });
+          }
+          if (safeContacts.length > 0) {
+            booking.contacts = safeContacts;
+          } else {
+            delete booking.contacts;
+          }
+        }
+      }
+      for (const doc of sanitizedTrip.vault.documents) {
+        doc.title = scrubKnownSecretsInString(doc.title, patterns);
+        if (doc.note) {
+          doc.note = scrubKnownSecretsInString(doc.note, patterns);
         }
       }
       for (const sec of [...sanitizedTrip.checklists.preTrip, ...sanitizedTrip.checklists.packing]) {
@@ -233,6 +425,19 @@ export function sanitizeTripForSharing(
           item.text = scrubKnownSecretsInString(item.text, patterns);
           if (item.note) item.note = scrubKnownSecretsInString(item.note, patterns);
         }
+      }
+      for (const tip of sanitizedTrip.guide.tips) {
+        if (tip.points) {
+          tip.points = tip.points.map((pt) => scrubKnownSecretsInString(pt, patterns));
+        }
+      }
+      for (const exp of sanitizedTrip.expenses) {
+        exp.title = scrubKnownSecretsInString(exp.title, patterns);
+        if (exp.note) exp.note = scrubKnownSecretsInString(exp.note, patterns);
+      }
+      for (const entry of sanitizedTrip.journal) {
+        if (entry.title) entry.title = scrubKnownSecretsInString(entry.title, patterns);
+        entry.content = scrubKnownSecretsInString(entry.content, patterns);
       }
     }
   }

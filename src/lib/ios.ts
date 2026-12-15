@@ -445,6 +445,7 @@ export interface VersionManifest {
   buildId: string;
   builtAt: string;
   base: string;
+  assets?: string[];
   assetHashes: Record<string, string>;
 }
 
