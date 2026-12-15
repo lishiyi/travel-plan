@@ -70,6 +70,20 @@ export interface GitHubTripFile {
   size: number;
 }
 
+export class GitHubFileExistsError extends Error {
+  readonly code = 'GITHUB_FILE_EXISTS' as const;
+  readonly path: string;
+
+  constructor(path: string, message?: string) {
+    super(
+      message ??
+        `远端文件 ${path} 已存在且未提供已知 SHA，已拒绝盲目覆盖以避免数据丢失，请重新同步后再试`
+    );
+    this.name = 'GitHubFileExistsError';
+    this.path = path;
+  }
+}
+
 function validateRepoConfig(config: GitHubSyncConfig): void {
   if (!config.owner.trim() || !config.repo.trim() || !config.token.trim()) {
     throw new Error('请填写完整的 Owner、Repo 与 Fine-grained PAT');
@@ -340,19 +354,7 @@ export async function putGitHubFileBase64(
   const branch = config.branch.trim() || 'main';
   const baseUrl = contentsUrlForPath(config, targetPath);
 
-  let existingSha = knownSha;
-  if (!existingSha) {
-    const checkRes = await fetch(`${baseUrl}?ref=${encodeURIComponent(branch)}`, {
-      headers: buildHeaders(config.token),
-      cache: 'no-store',
-    });
-    if (checkRes.ok) {
-      const existing = (await checkRes.json()) as { sha?: string };
-      existingSha = existing.sha;
-    } else if (checkRes.status !== 404) {
-      throw new Error(`读取远端文件状态失败（HTTP ${checkRes.status}）`);
-    }
-  }
+  const existingSha = knownSha?.trim() || undefined;
 
   const body: Record<string, unknown> = {
     message: commitMessage,
@@ -370,6 +372,13 @@ export async function putGitHubFileBase64(
   });
   if (putRes.status === 409) {
     throw new Error(`远端文件 ${targetPath} 已被其他设备更新（冲突 HTTP 409），请重新同步重试`);
+  }
+  if (!existingSha && putRes.status === 422) {
+    const errText = await putRes.text().catch(() => '');
+    if (!errText || /sha|exist/i.test(errText)) {
+      throw new GitHubFileExistsError(targetPath);
+    }
+    throw new Error(`写入远端文件 ${targetPath} 失败（HTTP 422）: ${errText.slice(0, 120)}`);
   }
   if (!putRes.ok) {
     const errText = await putRes.text().catch(() => '');

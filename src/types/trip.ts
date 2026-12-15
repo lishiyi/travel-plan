@@ -404,6 +404,8 @@ export interface WorkspaceSyncLocalMeta {
   syncedTripUpdatedAt?: Record<string, string>;
   lastSyncedPreferencesAt?: string;
   dirtySections?: Record<string, TripDirtySection[]>;
+  lastMigratedPlaintextCount?: number;
+  hasEverSyncedPlaintext?: boolean;
 }
 
 export interface WorkspaceSyncResult {
@@ -414,6 +416,9 @@ export interface WorkspaceSyncResult {
   deletedRemoteTrips: number;
   uploadedBlobs: number;
   downloadedBlobs: number;
+  migratedPlaintextCount?: number;
+  skippedUnwritableCount?: number;
+  casRemergedTrips?: number;
   prefsDirection: 'pushed' | 'pulled' | 'unchanged';
   syncedAt: string;
   summary: string;

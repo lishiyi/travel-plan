@@ -138,6 +138,16 @@ export function loadWorkspaceMeta(): WorkspaceSyncLocalMeta {
           ? parsed.lastSyncedPreferencesAt
           : undefined,
       dirtySections: sanitizeDirtySectionsRecord(parsed.dirtySections),
+      lastMigratedPlaintextCount:
+        typeof parsed.lastMigratedPlaintextCount === 'number' &&
+        Number.isFinite(parsed.lastMigratedPlaintextCount) &&
+        parsed.lastMigratedPlaintextCount >= 0
+          ? Math.floor(parsed.lastMigratedPlaintextCount)
+          : undefined,
+      hasEverSyncedPlaintext:
+        typeof parsed.hasEverSyncedPlaintext === 'boolean'
+          ? parsed.hasEverSyncedPlaintext
+          : undefined,
     };
   } catch {
     return fallback;
@@ -162,8 +172,102 @@ export function saveWorkspaceMeta(meta: WorkspaceSyncLocalMeta): void {
     ...(Object.keys(safeDirtySections).length > 0
       ? { dirtySections: safeDirtySections }
       : {}),
+    ...(typeof meta.lastMigratedPlaintextCount === 'number' &&
+    Number.isFinite(meta.lastMigratedPlaintextCount) &&
+    meta.lastMigratedPlaintextCount > 0
+      ? { lastMigratedPlaintextCount: Math.floor(meta.lastMigratedPlaintextCount) }
+      : {}),
+    ...(meta.hasEverSyncedPlaintext ? { hasEverSyncedPlaintext: true } : {}),
   };
   localStorage.setItem(WORKSPACE_META_KEY, JSON.stringify(safePayload));
+}
+
+// Global workspace sync lock shared between AppContext and workspaceSync (keeps main bundle lean).
+let workspaceSyncLocked = false;
+const workspaceSyncListeners = new Set<(syncing: boolean) => void>();
+
+export function isWorkspaceSyncRunning(): boolean {
+  return workspaceSyncLocked;
+}
+
+export function subscribeWorkspaceSyncState(listener: (syncing: boolean) => void): () => void {
+  workspaceSyncListeners.add(listener);
+  return () => {
+    workspaceSyncListeners.delete(listener);
+  };
+}
+
+export function tryAcquireWorkspaceSyncLock(): (() => void) | null {
+  if (workspaceSyncLocked) return null;
+  workspaceSyncLocked = true;
+  for (const listener of workspaceSyncListeners) {
+    try {
+      listener(true);
+    } catch {
+      // Ignore subscriber errors
+    }
+  }
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    workspaceSyncLocked = false;
+    for (const listener of workspaceSyncListeners) {
+      try {
+        listener(false);
+      } catch {
+        // Ignore subscriber errors
+      }
+    }
+  };
+}
+
+/**
+ * Computes the next dirtySections map after a sync round finishes.
+ * Strictly removes only dirty markers that were already present at sync start for trips
+ * that synced successfully AND whose local updatedAt did not advance during sync.
+ * Any dirty sections added mid-sync (or for skipped/re-merged trips) are preserved intact.
+ */
+export function computeNextDirtySectionsAfterSync(params: {
+  latestDirtySections: Record<string, TripDirtySection[]>;
+  startDirtySections: Record<string, TripDirtySection[]>;
+  syncedTripIds: ReadonlySet<string>;
+  syncedFinalUpdatedAt: Record<string, string>;
+  latestUpdatedAt: Record<string, string>;
+}): Record<string, TripDirtySection[]> {
+  const next: Record<string, TripDirtySection[]> = {};
+
+  for (const [tripId, latestList] of Object.entries(params.latestDirtySections)) {
+    if (!latestList || latestList.length === 0) continue;
+
+    // Trip was not synced this round (e.g. skipped unwritable or created locally mid-sync) -> preserve all
+    if (!params.syncedTripIds.has(tripId)) {
+      next[tripId] = Array.from(new Set(latestList));
+      continue;
+    }
+
+    const currentLocalTs = params.latestUpdatedAt[tripId];
+    // Trip was cleanly deleted locally and no longer exists -> drop dirty entry
+    if (!currentLocalTs) {
+      continue;
+    }
+
+    const expectedSyncedTs = params.syncedFinalUpdatedAt[tripId];
+    // Trip was edited again locally during sync -> preserve all dirty sections
+    if (!expectedSyncedTs || currentLocalTs !== expectedSyncedTs) {
+      next[tripId] = Array.from(new Set(latestList));
+      continue;
+    }
+
+    // Remove only sections that were already marked dirty when sync started
+    const startSet = new Set<TripDirtySection>(params.startDirtySections[tripId] ?? []);
+    const remaining = latestList.filter((sec) => !startSet.has(sec));
+    if (remaining.length > 0) {
+      next[tripId] = Array.from(new Set(remaining));
+    }
+  }
+
+  return next;
 }
 
 export function markTripDirty(tripId: string, sections: TripDirtySection[]): void {

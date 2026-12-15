@@ -3,7 +3,15 @@ import type { AppPreferences, Trip } from '../types/trip';
 import type { SearchTarget } from '../lib/search';
 import { createDemoTrip } from '../data/demoTrip';
 import { deriveThemeTokens } from '../lib/color';
-import { deleteTrip, getAllTrips, getTripById, normalizeTripObject, saveTrip } from '../lib/db';
+import {
+  deleteTrip,
+  enqueueTripWrite,
+  getAllTrips,
+  getTripById,
+  normalizeTripObject,
+  saveTrip,
+  waitForPendingTripWrites,
+} from '../lib/db';
 import { loadGitHubSyncConfig } from '../lib/githubSync';
 import {
   checkForDeltaUpdate,
@@ -13,6 +21,7 @@ import {
   generateId,
   getCurrentBuildId,
   isSafeToAutoReload,
+  isWorkspaceSyncRunning,
   loadActiveTripId,
   loadPreferences,
   loadWorkspaceMeta,
@@ -21,6 +30,7 @@ import {
   recordTripDeleted,
   saveActiveTripId,
   savePreferences,
+  subscribeWorkspaceSyncState,
   touchPreferencesUpdatedAt,
   type VersionManifest,
 } from '../lib/ios';
@@ -94,6 +104,7 @@ interface AppContextValue {
   checkForUpdatesNow: () => Promise<UpdateCheckOutcome>;
   unsyncedCount: number;
   refreshUnsyncedCount: () => void;
+  isSyncing: boolean;
 }
 
 function hasCompleteSyncConfig(): boolean {
@@ -134,14 +145,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [pendingUpdate, setPendingUpdate] = useState<VersionManifest | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [unsyncedCount, setUnsyncedCount] = useState(0);
+  const [isSyncing, setIsSyncing] = useState<boolean>(() => isWorkspaceSyncRunning());
   const toastTimerRef = useRef<number | null>(null);
   const activeTabRef = useRef<TabKey>(activeTab);
   const tripsRef = useRef<Trip[]>(trips);
   const activeTripIdRef = useRef<string | null>(activeTripId);
   const preferencesRef = useRef<AppPreferences>(preferences);
-  const saveQueuesRef = useRef<Map<string, Promise<void>>>(new Map());
+  const latestMutationSeqRef = useRef<Map<string, number>>(new Map());
   const lastAutoCheckRef = useRef<number>(0);
   const updateInFlightRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    setIsSyncing(isWorkspaceSyncRunning());
+    return subscribeWorkspaceSyncState(setIsSyncing);
+  }, []);
 
   const commitTrips = useCallback((nextTrips: Trip[]) => {
     tripsRef.current = nextTrips;
@@ -463,10 +480,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       nextTrips[idx] = updated;
       commitTrips(nextTrips);
 
-      // Enqueue serial IndexedDB write per tripId with rollback on persistence failure
-      const prevChain = saveQueuesRef.current.get(tripId) ?? Promise.resolve();
-      let wrappedTask: Promise<void>;
-      const persistTask = prevChain.then(async () => {
+      // Enqueue serial IndexedDB write per tripId (shared with workspaceSync) with rollback on failure
+      const nextSeq = (latestMutationSeqRef.current.get(tripId) ?? 0) + 1;
+      latestMutationSeqRef.current.set(tripId, nextSeq);
+
+      void enqueueTripWrite(tripId, async () => {
         try {
           await saveTrip(updated, { preserveUpdatedAt: true });
           if (!updated.isDemo && changedSections.length > 0) {
@@ -484,7 +502,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           const fallbackTrip = rollbackTrip ?? current;
 
           // Only roll back memory if no newer mutation is queued behind this failed write
-          if (saveQueuesRef.current.get(tripId) === wrappedTask) {
+          if (latestMutationSeqRef.current.get(tripId) === nextSeq) {
             const latestTrips = tripsRef.current;
             if (latestTrips.some((t) => t.id === tripId)) {
               commitTrips(latestTrips.map((t) => (t.id === tripId ? fallbackTrip : t)));
@@ -503,13 +521,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           );
         }
       });
-
-      wrappedTask = persistTask.finally(() => {
-        if (saveQueuesRef.current.get(tripId) === wrappedTask) {
-          saveQueuesRef.current.delete(tripId);
-        }
-      });
-      saveQueuesRef.current.set(tripId, wrappedTask);
     },
     [commitTrips, refreshUnsyncedCount, showToast]
   );
@@ -597,6 +608,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [commitActiveTripId, commitTrips]);
 
   const reloadFromStorage = useCallback(async () => {
+    await waitForPendingTripWrites();
     let all = await getAllTrips();
     if (all.length === 0) {
       const demo = createDemoTrip();
@@ -684,6 +696,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     checkForUpdatesNow,
     unsyncedCount,
     refreshUnsyncedCount,
+    isSyncing,
   };
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

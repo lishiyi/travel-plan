@@ -11,9 +11,41 @@ import type {
 } from '../types/trip';
 
 const DB_NAME = 'travel-plan-db';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE_TRIPS = 'trips';
 const STORE_BLOBS = 'blobs';
+const STORE_SYNC_BASES = 'syncBases';
+
+// Shared per-trip write serializer so UI mutations and workspace sync never interleave writes.
+const tripWriteQueues = new Map<string, Promise<void>>();
+
+export function enqueueTripWrite<T>(tripId: string, task: () => Promise<T>): Promise<T> {
+  const prev = tripWriteQueues.get(tripId) ?? Promise.resolve();
+  const resultPromise = prev.then(task);
+  const tail = resultPromise.then(
+    () => undefined,
+    () => undefined
+  );
+  const wrappedTail = tail.finally(() => {
+    if (tripWriteQueues.get(tripId) === wrappedTail) {
+      tripWriteQueues.delete(tripId);
+    }
+  });
+  tripWriteQueues.set(tripId, wrappedTail);
+  return resultPromise;
+}
+
+export async function waitForPendingTripWrites(tripId?: string): Promise<void> {
+  if (tripId) {
+    const pending = tripWriteQueues.get(tripId);
+    if (pending) await pending;
+    return;
+  }
+  while (tripWriteQueues.size > 0) {
+    const snapshot = Array.from(tripWriteQueues.values());
+    await Promise.all(snapshot);
+  }
+}
 
 export interface StoredBlobRecord {
   key: string;
@@ -36,6 +68,9 @@ function openDB(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains(STORE_BLOBS)) {
         db.createObjectStore(STORE_BLOBS, { keyPath: 'key' });
+      }
+      if (!db.objectStoreNames.contains(STORE_SYNC_BASES)) {
+        db.createObjectStore(STORE_SYNC_BASES, { keyPath: 'id' });
       }
     };
     request.onsuccess = () => resolve(request.result);
@@ -137,11 +172,46 @@ export async function deleteBlob(key: string): Promise<void> {
   });
 }
 
+export async function getSyncBase(tripId: string): Promise<Trip | null> {
+  if (!tripId) return null;
+  const db = await openDB();
+  const tx = db.transaction(STORE_SYNC_BASES, 'readonly');
+  const raw = await reqToPromise<unknown>(tx.objectStore(STORE_SYNC_BASES).get(tripId));
+  if (!isPlainObject(raw)) return null;
+  return normalizeTripObject(raw);
+}
+
+export async function saveSyncBase(trip: Trip): Promise<void> {
+  const db = await openDB();
+  const tx = db.transaction(STORE_SYNC_BASES, 'readwrite');
+  const normalized = normalizeTripObject(trip);
+  tx.objectStore(STORE_SYNC_BASES).put({
+    ...normalized,
+    updatedAt: trip.updatedAt || normalized.updatedAt,
+  });
+  await new Promise<void>((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error('Failed to save sync base'));
+  });
+}
+
+export async function deleteSyncBase(tripId: string): Promise<void> {
+  if (!tripId) return;
+  const db = await openDB();
+  const tx = db.transaction(STORE_SYNC_BASES, 'readwrite');
+  tx.objectStore(STORE_SYNC_BASES).delete(tripId);
+  await new Promise<void>((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error('Failed to delete sync base'));
+  });
+}
+
 export async function clearAllTripsAndBlobs(): Promise<void> {
   const db = await openDB();
-  const tx = db.transaction([STORE_TRIPS, STORE_BLOBS], 'readwrite');
+  const tx = db.transaction([STORE_TRIPS, STORE_BLOBS, STORE_SYNC_BASES], 'readwrite');
   tx.objectStore(STORE_TRIPS).clear();
   tx.objectStore(STORE_BLOBS).clear();
+  tx.objectStore(STORE_SYNC_BASES).clear();
   await new Promise<void>((resolve, reject) => {
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error ?? new Error('Failed to clear trips and blobs'));

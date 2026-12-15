@@ -141,6 +141,7 @@ export const TripsTab: React.FC = () => {
     checkForUpdatesNow,
     unsyncedCount,
     refreshUnsyncedCount,
+    isSyncing,
   } = useApp();
   const { isCopied, copyWithFeedback } = useCopyFeedback();
 
@@ -426,7 +427,13 @@ export const TripsTab: React.FC = () => {
       setWorkspacePassphrase('');
       setWorkspacePassHint('');
       setWorkspacePassError('');
-      showToast(`整库同步完成：${result.summary}`, 'success');
+      const hasNotableNotice =
+        (result.migratedPlaintextCount ?? 0) > 0 ||
+        (result.skippedUnwritableCount ?? 0) > 0 ||
+        (result.casRemergedTrips ?? 0) > 0;
+      showToast(`整库同步完成：${result.summary}`, 'success', {
+        durationMs: hasNotableNotice ? 5000 : 2800,
+      });
     } catch (err) {
       if (err instanceof SyncPassphraseRequiredError) {
         setWorkspacePassHint(err.hint ?? '');
@@ -496,7 +503,7 @@ export const TripsTab: React.FC = () => {
       const res = await pushToGitHub(
         syncConfig,
         payloadText,
-        `sync: update ${activeTrip.id} (${new Date().toISOString().slice(0, 16)})`
+        `sync: update ${activeTrip.id} (${new Date().toISOString().slice(0, 16)}) [skip ci]`
       );
       if (!activeTrip.isDemo) {
         clearTripDirty(activeTrip.id, activeTrip.updatedAt);
@@ -951,16 +958,18 @@ export const TripsTab: React.FC = () => {
               <button
                 id="btn-workspace-sync"
                 type="button"
-                disabled={syncBusy !== null}
+                disabled={syncBusy !== null || isSyncing}
                 onClick={() => void executeWorkspaceSync()}
                 className={`w-full min-h-[48px] px-4 py-2.5 rounded-xl bg-[var(--accent-btn)] text-white text-sm font-bold flex items-center justify-center gap-2 transition-all active:scale-[0.99] disabled:opacity-60 ${
                   isVibrant ? 'shadow-[0_6px_18px_-8px_var(--accent)]' : ''
                 }`}
               >
                 <RefreshCw
-                  className={`w-4 h-4 shrink-0 ${syncBusy === 'workspace' ? 'animate-spin' : ''}`}
+                  className={`w-4 h-4 shrink-0 ${syncBusy === 'workspace' || isSyncing ? 'animate-spin' : ''}`}
                 />
-                <span>{syncBusy === 'workspace' ? '正在整库双向同步…' : '一键整库双向同步'}</span>
+                <span>
+                  {syncBusy === 'workspace' || isSyncing ? '正在整库双向同步…' : '一键整库双向同步'}
+                </span>
               </button>
               <p className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF] text-center leading-relaxed">
                 同步全部行程 + 离线凭证图（自动压缩）+ 主题偏好
@@ -994,6 +1003,29 @@ export const TripsTab: React.FC = () => {
                       {workspaceMeta.lastSyncSummary}
                     </p>
                   )}
+                </div>
+              )}
+
+              {/* Git History Plaintext Residue Warning */}
+              {((workspaceMeta.lastMigratedPlaintextCount ?? 0) > 0 ||
+                (syncConfig.encryptBeforePush &&
+                  Boolean(workspaceMeta.lastSyncedAt || workspaceMeta.hasEverSyncedPlaintext))) && (
+                <div
+                  id="git-history-plaintext-warning"
+                  role="note"
+                  className="px-3 py-2.5 rounded-xl bg-amber-500/12 border border-amber-500/25 text-amber-900 dark:text-amber-200 space-y-1"
+                >
+                  <p className="text-xs font-bold flex items-center gap-1.5">
+                    <AlertTriangle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+                    {(workspaceMeta.lastMigratedPlaintextCount ?? 0) > 0
+                      ? `已替换并删除 ${workspaceMeta.lastMigratedPlaintextCount} 个远端明文文件（注意 Git 历史残留）`
+                      : '加密同步提醒：注意 Git 历史可能保留旧明文'}
+                  </p>
+                  <p className="text-[11px] leading-relaxed opacity-90">
+                    {(workspaceMeta.lastMigratedPlaintextCount ?? 0) > 0
+                      ? '当前分支的明文文件已全部替换为 AES-256-GCM 加密版并删除了明文文件，但 Git 历史提交记录中仍可能保留旧明文。如需彻底抹除，请新建私有仓库重新同步或清理 Git 历史。'
+                      : '同步时会自动将当前分支的明文文件替换为加密版并删除明文文件；但若此前曾明文同步过，Git 历史提交记录中仍可能保留旧明文，如需彻底抹除请重建私有仓库或清理 Git 历史。'}
+                  </p>
                 </div>
               )}
             </div>

@@ -8,18 +8,25 @@ import type {
   ThemePaletteId,
   Trip,
   TripConflictItem,
+  TripDirtySection,
   WorkspaceBlobMeta,
   WorkspaceManifest,
   WorkspaceSyncResult,
 } from '../types/trip';
 import { decryptPayload, encryptPayload, isEncryptedEnvelope } from './crypto';
 import {
+  deleteSyncBase,
   deleteTrip,
+  enqueueTripWrite,
   getAllBlobs,
   getAllTrips,
+  getSyncBase,
+  getTripById,
   saveBlob,
+  saveSyncBase,
   saveTrip,
   validateTripObject,
+  waitForPendingTripWrites,
   type StoredBlobRecord,
 } from './db';
 import {
@@ -33,14 +40,20 @@ import {
 } from './githubSync';
 import { base64ToBlob, blobToBase64, compressVoucherImage } from './imageCompress';
 import {
+  computeNextDirtySectionsAfterSync,
+  isWorkspaceSyncRunning,
   loadActiveTripId,
   loadPreferences,
   loadWorkspaceMeta,
   saveActiveTripId,
   savePreferences,
   saveWorkspaceMeta,
+  subscribeWorkspaceSyncState,
+  tryAcquireWorkspaceSyncLock,
 } from './ios';
 import { hasSubstantiveTripDiff, mergeTripsSmart } from './tripMerge';
+
+export { isWorkspaceSyncRunning, subscribeWorkspaceSyncState };
 
 const PLAIN_MANIFEST_PATH = 'sync/workspace.json';
 const ENCRYPTED_MANIFEST_PATH = 'sync/workspace.enc.json';
@@ -54,6 +67,15 @@ const VALID_PALETTE_IDS: ReadonlySet<string> = new Set<ThemePaletteId>([
   'rainforest',
   'aurora',
 ]);
+
+export class SyncAlreadyInProgressError extends Error {
+  readonly code = 'SYNC_IN_PROGRESS' as const;
+
+  constructor(message = '正在进行整库同步，请等待当前同步完成后再试') {
+    super(message);
+    this.name = 'SyncAlreadyInProgressError';
+  }
+}
 
 export class SyncPassphraseRequiredError extends Error {
   readonly code = 'SYNC_PASSPHRASE_REQUIRED' as const;
@@ -84,6 +106,13 @@ interface EncryptedBlobPayload {
   name?: string;
   createdAt: string;
   dataBase64: string;
+}
+
+interface RemoteTripEntry {
+  trip: Trip;
+  path: string;
+  sha: string;
+  isEncrypted: boolean;
 }
 
 function recordsEqual(a: Record<string, string>, b: Record<string, string>): boolean {
@@ -122,6 +151,18 @@ function sanitizePathSegment(raw: string): string {
     .replace(/^[-.]+|[-.]+$/g, '')
     .slice(0, 80);
   return cleaned || 'trip';
+}
+
+function extractTripFileStem(fileName: string): string | null {
+  if (fileName.endsWith('.enc.json')) {
+    const stem = fileName.slice(0, -'.enc.json'.length);
+    return stem || null;
+  }
+  if (fileName.endsWith('.trip.json')) {
+    const stem = fileName.slice(0, -'.trip.json'.length);
+    return stem || null;
+  }
+  return null;
 }
 
 function extensionForMime(mimeType: string): string {
@@ -204,7 +245,10 @@ function isWorkspaceManifest(data: unknown): data is WorkspaceManifest {
   );
 }
 
-async function decodeJsonOrDecrypt(rawText: string, passphrase?: string): Promise<unknown> {
+async function decodeJsonOrDecryptWithMeta(
+  rawText: string,
+  passphrase?: string
+): Promise<{ data: unknown; wasEncrypted: boolean }> {
   const parsed: unknown = JSON.parse(rawText);
   if (isEncryptedEnvelope(parsed)) {
     if (!passphrase) {
@@ -213,9 +257,15 @@ async function decodeJsonOrDecrypt(rawText: string, passphrase?: string): Promis
         parsed.hint
       );
     }
-    return decryptPayload(parsed, passphrase);
+    return {
+      data: await decryptPayload(parsed, passphrase),
+      wasEncrypted: true,
+    };
   }
-  return parsed;
+  return {
+    data: parsed,
+    wasEncrypted: false,
+  };
 }
 
 function resolveRemoteTripTargetPath(
@@ -240,6 +290,9 @@ function formatSyncSummary(counts: {
   deletedRemoteTrips: number;
   uploadedBlobs: number;
   downloadedBlobs: number;
+  migratedPlaintextCount: number;
+  skippedUnwritableCount: number;
+  casRemergedTrips: number;
   prefsDirection: 'pushed' | 'pulled' | 'unchanged';
 }): string {
   const parts: string[] = [];
@@ -250,12 +303,58 @@ function formatSyncSummary(counts: {
   if (counts.deletedRemoteTrips > 0) parts.push(`清理远端 ${counts.deletedRemoteTrips} 份已删行程`);
   if (counts.uploadedBlobs > 0) parts.push(`上传 ${counts.uploadedBlobs} 张凭证图`);
   if (counts.downloadedBlobs > 0) parts.push(`下载 ${counts.downloadedBlobs} 张凭证图`);
+  if (counts.migratedPlaintextCount > 0) {
+    parts.push(`加密迁移并清理 ${counts.migratedPlaintextCount} 个远端明文文件`);
+  }
   if (counts.prefsDirection === 'pushed') parts.push('推送偏好设置');
   if (counts.prefsDirection === 'pulled') parts.push('拉取偏好设置');
+  if (counts.casRemergedTrips > 0) {
+    parts.push(`${counts.casRemergedTrips} 份行程在同步期间有本机新编辑，已保留并本地三方合并，请再次同步上传`);
+  }
+  if (counts.skippedUnwritableCount > 0) {
+    parts.push(`跳过 ${counts.skippedUnwritableCount} 个远端无法解析的高版本/损坏文件，避免误覆盖`);
+  }
   return parts.length > 0 ? parts.join('，') : '已是最新，无变更';
 }
 
+function cloneDirtySections(
+  input?: Record<string, TripDirtySection[]>
+): Record<string, TripDirtySection[]> {
+  const out: Record<string, TripDirtySection[]> = {};
+  if (!input) return out;
+  for (const [k, list] of Object.entries(input)) {
+    if (Array.isArray(list) && list.length > 0) {
+      out[k] = [...list];
+    }
+  }
+  return out;
+}
+
 export async function syncWorkspaceWithGitHub(
+  config: GitHubSyncConfig,
+  options?: {
+    passphrase?: string;
+    resolutions?: Record<string, ConflictResolutionChoice>;
+    onProgress?: (stage: string) => void;
+  }
+): Promise<WorkspaceSyncResult> {
+  if (!config.owner.trim() || !config.repo.trim() || !config.token.trim()) {
+    throw new Error('请填写完整的 Owner、Repo 与 Fine-grained PAT');
+  }
+
+  const releaseLock = tryAcquireWorkspaceSyncLock();
+  if (!releaseLock) {
+    throw new SyncAlreadyInProgressError();
+  }
+
+  try {
+    return await runWorkspaceSyncLocked(config, options);
+  } finally {
+    releaseLock();
+  }
+}
+
+async function runWorkspaceSyncLocked(
   config: GitHubSyncConfig,
   options?: {
     passphrase?: string;
@@ -267,9 +366,8 @@ export async function syncWorkspaceWithGitHub(
   const passphrase = options?.passphrase?.trim() || undefined;
   const resolutions = options?.resolutions;
 
-  if (!config.owner.trim() || !config.repo.trim() || !config.token.trim()) {
-    throw new Error('请填写完整的 Owner、Repo 与 Fine-grained PAT');
-  }
+  // Flush any pending UI IndexedDB writes before taking start snapshots
+  await waitForPendingTripWrites();
 
   // 1. Pre-flight check & fetch remote index + directory listings in parallel
   onProgress?.('正在读取远端工作区索引…');
@@ -300,9 +398,21 @@ export async function syncWorkspaceWithGitHub(
     remoteManifestPath = preferredManifestEntry.path;
     remoteManifestSha = preferredManifestEntry.raw.sha;
     const text = decodeContentBase64(preferredManifestEntry.raw.base64);
-    const decoded = await decodeJsonOrDecrypt(text, passphrase);
+    const { data: decoded } = await decodeJsonOrDecryptWithMeta(text, passphrase);
     if (isWorkspaceManifest(decoded)) {
       remoteManifest = decoded;
+    } else if (
+      decoded &&
+      typeof decoded === 'object' &&
+      !Array.isArray(decoded) &&
+      (decoded as Record<string, unknown>).format === 'travel-plan-workspace' &&
+      (decoded as Record<string, unknown>).version !== 1
+    ) {
+      throw new Error(
+        `远端工作区索引版本不兼容（version=${String((decoded as Record<string, unknown>).version)}），已中止同步以避免覆盖`
+      );
+    } else {
+      throw new Error(`远端工作区索引 ${remoteManifestPath} 格式无效，已中止同步以避免误覆盖`);
     }
   }
 
@@ -315,11 +425,13 @@ export async function syncWorkspaceWithGitHub(
     (f) => f.name.endsWith('.trip.json') || f.name.endsWith('.enc.json')
   );
 
-  // 2. Merge tombstones & preferences
+  // 2. Snapshot local meta & merge tombstones + preferences
   onProgress?.('正在合并偏好设置与删除记录…');
   const nowIso = new Date().toISOString();
   const localMeta = loadWorkspaceMeta();
   const localPrefs = loadPreferences();
+  const startDirtySections = cloneDirtySections(localMeta.dirtySections);
+  const startPreferencesUpdatedAt = localMeta.preferencesUpdatedAt;
 
   const mergedDeletedTrips: Record<string, string> = {};
   const remoteDeletedTrips = remoteManifest?.deletedTrips ?? {};
@@ -364,49 +476,133 @@ export async function syncWorkspaceWithGitHub(
     mergedPrefsUpdatedAt = remotePrefTs || localPrefTs || nowIso;
   }
 
-  // 3. Bidirectional sync for all non-demo trips
+  // 3. Snapshot local non-demo trips & scan remote trips (tracking unwritable files)
   onProgress?.('正在双向同步全部行程…');
   const allLocalTrips = await getAllTrips();
   const localTripMap = new Map<string, Trip>();
+  const startUpdatedAt: Record<string, string> = {};
+  const stemToLocalTripId = new Map<string, string>();
   for (const trip of allLocalTrips) {
     if (!trip.isDemo) {
       localTripMap.set(trip.id, trip);
+      startUpdatedAt[trip.id] = trip.updatedAt;
+      stemToLocalTripId.set(sanitizePathSegment(trip.id), trip.id);
     }
   }
 
-  const remoteTripMap = new Map<string, { trip: Trip; path: string; sha: string }>();
+  const pathToTripId = new Map<string, string>();
+  for (const [tid, p] of Object.entries(remoteManifest?.tripPaths ?? {})) {
+    if (p) pathToTripId.set(p, tid);
+  }
+  for (const [tid, p] of Object.entries(localMeta.tripPaths ?? {})) {
+    if (p && !pathToTripId.has(p)) pathToTripId.set(p, tid);
+  }
+
+  const unwritableRemotePaths = new Set<string>();
+  const unwritableTripIds = new Set<string>();
+  const unwritableReasons: Array<{ path: string; tripId?: string; reason: string }> = [];
+
+  const markRemoteFileUnwritable = (
+    file: GitHubTripFile,
+    reason: string,
+    explicitTripId?: string
+  ) => {
+    unwritableRemotePaths.add(file.path);
+    const stem = extractTripFileStem(file.name);
+    const inferredIds = new Set<string>();
+    if (explicitTripId && explicitTripId.trim()) inferredIds.add(explicitTripId.trim());
+    const fromManifest = pathToTripId.get(file.path);
+    if (fromManifest) inferredIds.add(fromManifest);
+    if (stem) {
+      const fromLocalStem = stemToLocalTripId.get(stem);
+      if (fromLocalStem) inferredIds.add(fromLocalStem);
+      inferredIds.add(stem);
+    }
+    for (const tid of inferredIds) {
+      unwritableTripIds.add(tid);
+    }
+    unwritableReasons.push({
+      path: file.path,
+      tripId: explicitTripId ?? fromManifest ?? (stem ? stemToLocalTripId.get(stem) ?? stem : undefined),
+      reason,
+    });
+  };
+
+  const remoteTripMap = new Map<string, RemoteTripEntry>();
+  const readableTripFilesByPath = new Map<
+    string,
+    { tripId: string; sha: string; isEncrypted: boolean }
+  >();
+  const extraPlaintextFilesByTripId = new Map<string, Array<{ path: string; sha: string }>>();
+
   for (const file of remoteTripFiles) {
     const raw = await getGitHubFileRaw(config, file.path);
     if (!raw) continue;
     let parsed: unknown;
+    let wasEncrypted = false;
     try {
       const text = decodeContentBase64(raw.base64);
-      parsed = await decodeJsonOrDecrypt(text, passphrase);
+      const decodedRes = await decodeJsonOrDecryptWithMeta(text, passphrase);
+      parsed = decodedRes.data;
+      wasEncrypted = decodedRes.wasEncrypted;
     } catch (err) {
       if (err instanceof SyncPassphraseRequiredError) {
         throw err;
       }
-      // Re-throw wrong passphrase errors; skip non-JSON stray files
+      // Re-throw wrong passphrase errors so user can re-enter passphrase
       if (err instanceof Error && err.message.includes('口令')) {
         throw err;
       }
+      markRemoteFileUnwritable(
+        file,
+        err instanceof Error ? err.message : '远端行程文件解析或解密失败'
+      );
       continue;
     }
 
     const validated = validateTripObject(parsed);
-    if (!validated.valid || validated.trip.isDemo) {
+    if (!validated.valid) {
+      const explicitId =
+        parsed &&
+        typeof parsed === 'object' &&
+        !Array.isArray(parsed) &&
+        typeof (parsed as Record<string, unknown>).id === 'string'
+          ? ((parsed as Record<string, unknown>).id as string)
+          : undefined;
+      markRemoteFileUnwritable(file, validated.error, explicitId);
       continue;
+    }
+    if (validated.trip.isDemo) {
+      continue;
+    }
+
+    const isFileEncrypted = wasEncrypted && file.path.endsWith('.enc.json');
+    readableTripFilesByPath.set(file.path, {
+      tripId: validated.trip.id,
+      sha: raw.sha,
+      isEncrypted: isFileEncrypted,
+    });
+
+    if (!isFileEncrypted) {
+      const list = extraPlaintextFilesByTripId.get(validated.trip.id) ?? [];
+      list.push({ path: file.path, sha: raw.sha });
+      extraPlaintextFilesByTripId.set(validated.trip.id, list);
     }
 
     const existingRemote = remoteTripMap.get(validated.trip.id);
     if (
       !existingRemote ||
-      compareIso(validated.trip.updatedAt, existingRemote.trip.updatedAt) > 0
+      compareIso(validated.trip.updatedAt, existingRemote.trip.updatedAt) > 0 ||
+      (compareIso(validated.trip.updatedAt, existingRemote.trip.updatedAt) === 0 &&
+        config.encryptBeforePush &&
+        isFileEncrypted &&
+        !existingRemote.isEncrypted)
     ) {
       remoteTripMap.set(validated.trip.id, {
         trip: validated.trip,
         path: file.path,
         sha: raw.sha,
+        isEncrypted: isFileEncrypted,
       });
     }
   }
@@ -416,11 +612,53 @@ export async function syncWorkspaceWithGitHub(
   let mergedTrips = 0;
   let deletedLocalTrips = 0;
   let deletedRemoteTrips = 0;
+  let migratedPlaintextCount = 0;
+  let casRemergedTrips = 0;
+
+  // Track trips that synced cleanly and their expected post-sync local/remote baseline timestamps
+  const syncedTripIds = new Set<string>();
+  const syncedFinalUpdatedAt: Record<string, string> = {};
+  const syncedTripBaselineUpdatedAt: Record<string, string> = {};
+
+  const isTripBlockedByUnwritable = (tripId: string, remote?: RemoteTripEntry): boolean => {
+    if (unwritableTripIds.has(tripId)) return true;
+    const mappedPath = mergedTripPaths[tripId];
+    if (mappedPath && unwritableRemotePaths.has(mappedPath)) return true;
+    const candidateTarget = resolveRemoteTripTargetPath(
+      tripId,
+      mappedPath ?? remote?.path,
+      config.encryptBeforePush
+    );
+    if (unwritableRemotePaths.has(candidateTarget)) return true;
+    return false;
+  };
+
+  const cleanupExtraPlaintextTripFiles = async (
+    tripId: string,
+    keepPath: string,
+    alreadyDeletedPath?: string
+  ): Promise<void> => {
+    if (!config.encryptBeforePush) return;
+    const extras = extraPlaintextFilesByTripId.get(tripId);
+    if (!extras || extras.length === 0) return;
+    for (const extra of extras) {
+      if (extra.path === keepPath || extra.path === alreadyDeletedPath) continue;
+      if (unwritableRemotePaths.has(extra.path)) continue;
+      await deleteGitHubFile(
+        config,
+        extra.path,
+        buildCommitMessage(`sync: remove plaintext trip ${tripId}`),
+        extra.sha
+      );
+      migratedPlaintextCount += 1;
+      manifestDirty = true;
+    }
+  };
 
   const pushTripToRemote = async (
     tripId: string,
     tripToPush: Trip,
-    remote?: { trip: Trip; path: string; sha: string }
+    remote?: RemoteTripEntry
   ): Promise<void> => {
     const targetPath = resolveRemoteTripTargetPath(
       tripId,
@@ -428,29 +666,98 @@ export async function syncWorkspaceWithGitHub(
       config.encryptBeforePush
     );
 
+    if (unwritableTripIds.has(tripId) || unwritableRemotePaths.has(targetPath)) {
+      throw new Error(`远端文件 ${targetPath} 无法解析，已禁止覆盖写入`);
+    }
+
     const contentText = config.encryptBeforePush
       ? JSON.stringify(await encryptPayload(tripToPush, passphrase!), null, 2)
       : JSON.stringify(tripToPush, null, 2);
 
-    await putGitHubFileBase64(
+    // Only supply knownSha when updating a file we already read and verified belongs to this tripId
+    let knownSha: string | undefined;
+    if (targetPath === remote?.path) {
+      knownSha = remote.sha;
+    } else {
+      const readableAtTarget = readableTripFilesByPath.get(targetPath);
+      if (readableAtTarget && readableAtTarget.tripId === tripId) {
+        knownSha = readableAtTarget.sha;
+      }
+    }
+
+    const putRes = await putGitHubFileBase64(
       config,
       targetPath,
       encodeContentBase64(contentText),
       buildCommitMessage(`sync: update trip ${tripId}`),
-      targetPath === remote?.path ? remote.sha : undefined
+      knownSha
     );
 
+    readableTripFilesByPath.set(targetPath, {
+      tripId,
+      sha: putRes.sha,
+      isEncrypted: config.encryptBeforePush,
+    });
+
+    let deletedOldPath: string | undefined;
     if (remote && remote.path !== targetPath) {
-      await deleteGitHubFile(
-        config,
-        remote.path,
-        buildCommitMessage(`sync: replace trip file ${tripId}`),
-        remote.sha
-      ).catch(() => {});
+      const isPlaintextMigration =
+        config.encryptBeforePush && (!remote.isEncrypted || !remote.path.endsWith('.enc.json'));
+      if (isPlaintextMigration) {
+        await deleteGitHubFile(
+          config,
+          remote.path,
+          buildCommitMessage(`sync: remove plaintext trip ${tripId}`),
+          remote.sha
+        );
+        migratedPlaintextCount += 1;
+        deletedOldPath = remote.path;
+      } else {
+        await deleteGitHubFile(
+          config,
+          remote.path,
+          buildCommitMessage(`sync: replace trip file ${tripId}`),
+          remote.sha
+        ).catch(() => {});
+        deletedOldPath = remote.path;
+      }
+    } else if (remote && remote.path === targetPath && config.encryptBeforePush && !remote.isEncrypted) {
+      // Replaced plaintext JSON stored inside an .enc.json path with real encrypted payload
+      migratedPlaintextCount += 1;
     }
+
+    await cleanupExtraPlaintextTripFiles(tripId, targetPath, deletedOldPath);
 
     mergedTripPaths[tripId] = targetPath;
     manifestDirty = true;
+  };
+
+  // CAS-protected local save for pull operations: never overwrite mid-sync user edits!
+  const savePulledTripWithCas = async (
+    tripId: string,
+    remoteTrip: Trip
+  ): Promise<{ casRemerged: boolean; localTripAfter: Trip }> => {
+    return enqueueTripWrite(tripId, async () => {
+      const latestLocal = await getTripById(tripId);
+      const expectedStart = startUpdatedAt[tripId];
+
+      const changedMidSync = expectedStart
+        ? Boolean(latestLocal && latestLocal.updatedAt !== expectedStart)
+        : Boolean(latestLocal);
+
+      if (changedMidSync && latestLocal) {
+        const baseTrip = await getSyncBase(tripId);
+        const latestDirty = loadWorkspaceMeta().dirtySections?.[tripId];
+        const remerged = mergeTripsSmart(latestLocal, remoteTrip, latestDirty, baseTrip);
+        await saveTrip(remerged.mergedTrip, { preserveUpdatedAt: true });
+        await saveSyncBase(remoteTrip);
+        return { casRemerged: true, localTripAfter: remerged.mergedTrip };
+      }
+
+      await saveTrip(remoteTrip, { preserveUpdatedAt: true });
+      await saveSyncBase(remoteTrip);
+      return { casRemerged: false, localTripAfter: remoteTrip };
+    });
   };
 
   // 3a. Pre-scan all non-demo trips for concurrent offline edits before mutating anything
@@ -462,6 +769,7 @@ export async function syncWorkspaceWithGitHub(
     const local = localTripMap.get(tripId);
     const remote = remoteTripMap.get(tripId);
     if (!local || !remote) continue;
+    if (isTripBlockedByUnwritable(tripId, remote)) continue;
 
     const deletedAt = mergedDeletedTrips[tripId];
     if (
@@ -497,7 +805,13 @@ export async function syncWorkspaceWithGitHub(
     const unbaselinedDiff = !baseTs && hasSubstantiveTripDiff(local, remote.trip);
 
     if (bothAdvancedPastBase || unbaselinedDiff) {
-      const smart = mergeTripsSmart(local, remote.trip, localMeta.dirtySections?.[tripId]);
+      const baseTrip = await getSyncBase(tripId);
+      const smart = mergeTripsSmart(
+        local,
+        remote.trip,
+        localMeta.dirtySections?.[tripId],
+        baseTrip
+      );
       const choice = resolutions?.[tripId];
       if (!choice) {
         conflicts.push({
@@ -528,10 +842,15 @@ export async function syncWorkspaceWithGitHub(
     savePreferences(finalPreferences);
   }
 
-  // 3b. Execute tombstones, fast-forwards, and confirmed conflict resolutions
+  // 3b. Execute tombstones, fast-forwards, encryption migrations, and confirmed conflict resolutions
   for (const tripId of allTripIds) {
     let local = localTripMap.get(tripId);
     let remote = remoteTripMap.get(tripId);
+
+    if (isTripBlockedByUnwritable(tripId, remote)) {
+      continue;
+    }
+
     const deletedAt = mergedDeletedTrips[tripId];
 
     // Check remote deletion tombstone
@@ -549,12 +868,29 @@ export async function syncWorkspaceWithGitHub(
       manifestDirty = true;
     }
 
-    // Check local deletion tombstone
+    // Check local deletion tombstone (CAS-protected: never delete if edited mid-sync)
     if (local && deletedAt && compareIso(deletedAt, local.updatedAt) > 0) {
-      await deleteTrip(tripId);
-      localTripMap.delete(tripId);
-      local = undefined;
-      deletedLocalTrips++;
+      const deleteOutcome = await enqueueTripWrite(tripId, async () => {
+        const latestLocal = await getTripById(tripId);
+        if (
+          latestLocal &&
+          startUpdatedAt[tripId] &&
+          latestLocal.updatedAt !== startUpdatedAt[tripId]
+        ) {
+          return { aborted: true as const, latestLocal };
+        }
+        await deleteTrip(tripId);
+        return { aborted: false as const };
+      });
+      if (deleteOutcome.aborted) {
+        local = deleteOutcome.latestLocal;
+        localTripMap.set(tripId, local);
+        casRemergedTrips++;
+      } else {
+        localTripMap.delete(tripId);
+        local = undefined;
+        deletedLocalTrips++;
+      }
     }
 
     // Clear stale tombstone if surviving copy is newer than deletion
@@ -572,29 +908,55 @@ export async function syncWorkspaceWithGitHub(
     }
 
     if (!local && !remote) {
+      await deleteSyncBase(tripId);
+      syncedTripIds.add(tripId);
       continue;
     }
 
     if (!local && remote) {
-      await saveTrip(remote.trip, { preserveUpdatedAt: true });
-      localTripMap.set(tripId, remote.trip);
+      const casRes = await savePulledTripWithCas(tripId, remote.trip);
+      localTripMap.set(tripId, casRes.localTripAfter);
       if (mergedTripPaths[tripId] !== remote.path) {
         mergedTripPaths[tripId] = remote.path;
         manifestDirty = true;
       }
-      pulledTrips++;
+
+      if (casRes.casRemerged) {
+        casRemergedTrips++;
+        syncedTripBaselineUpdatedAt[tripId] = remote.trip.updatedAt;
+      } else {
+        pulledTrips++;
+        syncedTripIds.add(tripId);
+        syncedFinalUpdatedAt[tripId] = remote.trip.updatedAt;
+        syncedTripBaselineUpdatedAt[tripId] = remote.trip.updatedAt;
+      }
+
+      // If encryption mode is enabled and remote file is still plaintext, migrate remote file now
+      if (config.encryptBeforePush && (!remote.isEncrypted || !remote.path.endsWith('.enc.json'))) {
+        await pushTripToRemote(tripId, remote.trip, remote);
+      } else {
+        await cleanupExtraPlaintextTripFiles(tripId, remote.path);
+      }
       continue;
     }
 
     if (local && !remote) {
       await pushTripToRemote(tripId, local, undefined);
+      await saveSyncBase(local);
       pushedTrips++;
+      syncedTripIds.add(tripId);
+      syncedFinalUpdatedAt[tripId] = local.updatedAt;
+      syncedTripBaselineUpdatedAt[tripId] = local.updatedAt;
       continue;
     }
 
     // Both local and remote exist
     const currentLocal = local!;
     const currentRemote = remote!;
+    const remoteNeedsEncryptMigration =
+      config.encryptBeforePush &&
+      (!currentRemote.isEncrypted || !currentRemote.path.endsWith('.enc.json'));
+
     if (mergedTripPaths[tripId] !== currentRemote.path) {
       mergedTripPaths[tripId] = currentRemote.path;
       manifestDirty = true;
@@ -603,23 +965,77 @@ export async function syncWorkspaceWithGitHub(
     const resolved = resolvedMerges.get(tripId);
     if (resolved) {
       if (resolved.choice === 'merge') {
-        await saveTrip(resolved.mergedTrip, { preserveUpdatedAt: true });
-        localTripMap.set(tripId, resolved.mergedTrip);
-        await pushTripToRemote(tripId, resolved.mergedTrip, currentRemote);
+        const finalMerged = await enqueueTripWrite(tripId, async () => {
+          const latestLocal = await getTripById(tripId);
+          let tripToSave = resolved.mergedTrip;
+          if (
+            latestLocal &&
+            startUpdatedAt[tripId] &&
+            latestLocal.updatedAt !== startUpdatedAt[tripId]
+          ) {
+            const baseTrip = await getSyncBase(tripId);
+            const latestDirty = loadWorkspaceMeta().dirtySections?.[tripId];
+            tripToSave = mergeTripsSmart(
+              latestLocal,
+              currentRemote.trip,
+              latestDirty,
+              baseTrip
+            ).mergedTrip;
+          }
+          await saveTrip(tripToSave, { preserveUpdatedAt: true });
+          return tripToSave;
+        });
+        localTripMap.set(tripId, finalMerged);
+        await pushTripToRemote(tripId, finalMerged, currentRemote);
+        await saveSyncBase(finalMerged);
         mergedTrips++;
+        syncedTripIds.add(tripId);
+        syncedFinalUpdatedAt[tripId] = finalMerged.updatedAt;
+        syncedTripBaselineUpdatedAt[tripId] = finalMerged.updatedAt;
       } else if (resolved.choice === 'local') {
         await pushTripToRemote(tripId, currentLocal, currentRemote);
+        await saveSyncBase(currentLocal);
         pushedTrips++;
+        syncedTripIds.add(tripId);
+        syncedFinalUpdatedAt[tripId] = currentLocal.updatedAt;
+        syncedTripBaselineUpdatedAt[tripId] = currentLocal.updatedAt;
       } else {
-        await saveTrip(currentRemote.trip, { preserveUpdatedAt: true });
-        localTripMap.set(tripId, currentRemote.trip);
-        pulledTrips++;
+        const casRes = await savePulledTripWithCas(tripId, currentRemote.trip);
+        localTripMap.set(tripId, casRes.localTripAfter);
+        if (casRes.casRemerged) {
+          casRemergedTrips++;
+          syncedTripBaselineUpdatedAt[tripId] = currentRemote.trip.updatedAt;
+        } else {
+          pulledTrips++;
+          syncedTripIds.add(tripId);
+          syncedFinalUpdatedAt[tripId] = currentRemote.trip.updatedAt;
+          syncedTripBaselineUpdatedAt[tripId] = currentRemote.trip.updatedAt;
+        }
+        if (remoteNeedsEncryptMigration) {
+          await pushTripToRemote(tripId, currentRemote.trip, currentRemote);
+        } else {
+          await cleanupExtraPlaintextTripFiles(tripId, currentRemote.path);
+        }
       }
       continue;
     }
 
     const cmp = compareIso(currentLocal.updatedAt, currentRemote.trip.updatedAt);
     if (cmp === 0) {
+      // Force migration even when timestamps are identical if encryption mode is on & remote is plaintext
+      if (remoteNeedsEncryptMigration) {
+        await pushTripToRemote(tripId, currentLocal, currentRemote);
+      } else {
+        await cleanupExtraPlaintextTripFiles(tripId, currentRemote.path);
+      }
+      // Seed syncBase on first upgrade if missing or outdated
+      const existingBase = await getSyncBase(tripId);
+      if (!existingBase || existingBase.updatedAt !== currentLocal.updatedAt) {
+        await saveSyncBase(currentLocal);
+      }
+      syncedTripIds.add(tripId);
+      syncedFinalUpdatedAt[tripId] = currentLocal.updatedAt;
+      syncedTripBaselineUpdatedAt[tripId] = currentLocal.updatedAt;
       continue;
     }
 
@@ -635,17 +1051,38 @@ export async function syncWorkspaceWithGitHub(
 
     if (isFastForwardPush || (!isFastForwardPull && cmp > 0)) {
       await pushTripToRemote(tripId, currentLocal, currentRemote);
+      await saveSyncBase(currentLocal);
       pushedTrips++;
+      syncedTripIds.add(tripId);
+      syncedFinalUpdatedAt[tripId] = currentLocal.updatedAt;
+      syncedTripBaselineUpdatedAt[tripId] = currentLocal.updatedAt;
     } else {
-      await saveTrip(currentRemote.trip, { preserveUpdatedAt: true });
-      localTripMap.set(tripId, currentRemote.trip);
-      pulledTrips++;
+      const casRes = await savePulledTripWithCas(tripId, currentRemote.trip);
+      localTripMap.set(tripId, casRes.localTripAfter);
+      if (casRes.casRemerged) {
+        casRemergedTrips++;
+        syncedTripBaselineUpdatedAt[tripId] = currentRemote.trip.updatedAt;
+      } else {
+        pulledTrips++;
+        syncedTripIds.add(tripId);
+        syncedFinalUpdatedAt[tripId] = currentRemote.trip.updatedAt;
+        syncedTripBaselineUpdatedAt[tripId] = currentRemote.trip.updatedAt;
+      }
+      if (remoteNeedsEncryptMigration) {
+        await pushTripToRemote(tripId, currentRemote.trip, currentRemote);
+      } else {
+        await cleanupExtraPlaintextTripFiles(tripId, currentRemote.path);
+      }
     }
   }
 
-  // Prune stale tripPaths for trips that no longer exist
+  // Prune stale tripPaths for trips that no longer exist (never prune unwritable remote mappings)
   for (const tripId of Object.keys(mergedTripPaths)) {
-    if (!localTripMap.has(tripId)) {
+    if (
+      !localTripMap.has(tripId) &&
+      !unwritableTripIds.has(tripId) &&
+      !unwritableRemotePaths.has(mergedTripPaths[tripId])
+    ) {
       delete mergedTripPaths[tripId];
       manifestDirty = true;
     }
@@ -665,6 +1102,7 @@ export async function syncWorkspaceWithGitHub(
   const remoteBlobFileByPath = new Map<string, GitHubTripFile>(
     blobsDirFiles.map((f) => [f.path, f])
   );
+  const remotePlaintextBlobFilesByKey = new Map<string, GitHubTripFile[]>();
   const remoteBlobByKey = new Map<string, WorkspaceBlobMeta>();
   const nextManifestBlobs: Record<string, WorkspaceBlobMeta> = {};
 
@@ -682,16 +1120,26 @@ export async function syncWorkspaceWithGitHub(
   for (const file of blobsDirFiles) {
     const parsed = parseBlobKeyFromFileName(file.name);
     if (!parsed) continue;
-    if (!remoteBlobByKey.has(parsed.key)) {
+    if (!parsed.encrypted) {
+      const list = remotePlaintextBlobFilesByKey.get(parsed.key) ?? [];
+      list.push(file);
+      remotePlaintextBlobFilesByKey.set(parsed.key, list);
+    }
+    const existing = remoteBlobByKey.get(parsed.key);
+    if (!existing || (config.encryptBeforePush && parsed.encrypted && !existing.encrypted)) {
       const inferredMeta: WorkspaceBlobMeta = {
         path: file.path,
-        mimeType: parsed.encrypted ? 'application/octet-stream' : mimeForPath(file.path),
-        createdAt: nowIso,
+        mimeType: parsed.encrypted
+          ? existing?.mimeType || 'application/octet-stream'
+          : mimeForPath(file.path),
+        name: existing?.name,
+        createdAt: existing?.createdAt || nowIso,
         size: file.size,
         encrypted: parsed.encrypted,
       };
       remoteBlobByKey.set(parsed.key, inferredMeta);
       nextManifestBlobs[parsed.key] = inferredMeta;
+      if (existing) manifestDirty = true;
     }
   }
 
@@ -701,13 +1149,11 @@ export async function syncWorkspaceWithGitHub(
   let uploadedBlobs = 0;
   let downloadedBlobs = 0;
 
-  // 4a. Upload local referenced blobs missing on remote
-  for (const blobKey of referencedKeys) {
-    const localRec = localBlobMap.get(blobKey);
-    if (!localRec || remoteBlobByKey.has(blobKey)) {
-      continue;
-    }
-
+  const uploadBlobRecord = async (
+    blobKey: string,
+    localRec: StoredBlobRecord,
+    commitPrefix: string
+  ): Promise<WorkspaceBlobMeta> => {
     let activeRecord = localRec;
     if (
       activeRecord.blob.size > RECOMPRESS_THRESHOLD_BYTES &&
@@ -738,12 +1184,23 @@ export async function syncWorkspaceWithGitHub(
         dataBase64,
       };
       const envelope = await encryptPayload(payload, passphrase!);
-      await putGitHubFileBase64(
+      const existingAtPath = remoteBlobFileByPath.get(blobPath);
+      const parsedAtPath = existingAtPath ? parseBlobKeyFromFileName(existingAtPath.name) : null;
+      const knownSha =
+        existingAtPath && parsedAtPath?.key === blobKey ? existingAtPath.sha : undefined;
+      const putRes = await putGitHubFileBase64(
         config,
         blobPath,
         encodeContentBase64(JSON.stringify(envelope)),
-        buildCommitMessage(`sync: upload encrypted voucher ${blobKey}`)
+        buildCommitMessage(`${commitPrefix} ${blobKey}`),
+        knownSha
       );
+      remoteBlobFileByPath.set(blobPath, {
+        name: blobPath.slice('blobs/'.length),
+        path: blobPath,
+        sha: putRes.sha,
+        size: activeRecord.blob.size,
+      });
       const meta: WorkspaceBlobMeta = {
         path: blobPath,
         mimeType: payload.mimeType,
@@ -754,15 +1211,27 @@ export async function syncWorkspaceWithGitHub(
       };
       nextManifestBlobs[blobKey] = meta;
       remoteBlobByKey.set(blobKey, meta);
+      return meta;
     } else {
       const ext = extensionForMime(activeRecord.mimeType || 'application/octet-stream');
       const blobPath = `blobs/${sanitizePathSegment(blobKey)}.${ext}`;
-      await putGitHubFileBase64(
+      const existingAtPath = remoteBlobFileByPath.get(blobPath);
+      const parsedAtPath = existingAtPath ? parseBlobKeyFromFileName(existingAtPath.name) : null;
+      const knownSha =
+        existingAtPath && parsedAtPath?.key === blobKey ? existingAtPath.sha : undefined;
+      const putRes = await putGitHubFileBase64(
         config,
         blobPath,
         dataBase64,
-        buildCommitMessage(`sync: upload voucher ${blobKey}`)
+        buildCommitMessage(`${commitPrefix} ${blobKey}`),
+        knownSha
       );
+      remoteBlobFileByPath.set(blobPath, {
+        name: blobPath.slice('blobs/'.length),
+        path: blobPath,
+        sha: putRes.sha,
+        size: activeRecord.blob.size,
+      });
       const meta: WorkspaceBlobMeta = {
         path: blobPath,
         mimeType: activeRecord.mimeType || mimeForPath(blobPath),
@@ -773,8 +1242,21 @@ export async function syncWorkspaceWithGitHub(
       };
       nextManifestBlobs[blobKey] = meta;
       remoteBlobByKey.set(blobKey, meta);
+      return meta;
     }
+  };
 
+  // 4a. Upload local referenced blobs missing on remote
+  for (const blobKey of referencedKeys) {
+    const localRec = localBlobMap.get(blobKey);
+    if (!localRec || remoteBlobByKey.has(blobKey)) {
+      continue;
+    }
+    await uploadBlobRecord(
+      blobKey,
+      localRec,
+      config.encryptBeforePush ? 'sync: upload encrypted voucher' : 'sync: upload voucher'
+    );
     uploadedBlobs++;
     manifestDirty = true;
   }
@@ -796,7 +1278,8 @@ export async function syncWorkspaceWithGitHub(
 
     if (remoteMeta.encrypted || remoteMeta.path.endsWith('.enc.json')) {
       const text = decodeContentBase64(raw.base64);
-      const decoded = (await decodeJsonOrDecrypt(text, passphrase)) as Partial<EncryptedBlobPayload>;
+      const { data: decodedRaw } = await decodeJsonOrDecryptWithMeta(text, passphrase);
+      const decoded = decodedRaw as Partial<EncryptedBlobPayload>;
       if (!decoded || typeof decoded.dataBase64 !== 'string') {
         continue;
       }
@@ -831,6 +1314,77 @@ export async function syncWorkspaceWithGitHub(
     downloadedBlobs++;
   }
 
+  // 4c. Enforce plaintext -> encrypted migration for referenced blobs when encryptBeforePush is enabled
+  if (config.encryptBeforePush) {
+    for (const blobKey of referencedKeys) {
+      const remoteMeta = remoteBlobByKey.get(blobKey);
+      const plaintextFiles = remotePlaintextBlobFilesByKey.get(blobKey) ?? [];
+      const metaIsPlaintext = Boolean(
+        remoteMeta && (!remoteMeta.encrypted || !remoteMeta.path.endsWith('.enc.json'))
+      );
+
+      if (!metaIsPlaintext && plaintextFiles.length === 0) {
+        continue;
+      }
+
+      if (metaIsPlaintext && remoteMeta) {
+        const localRec = localBlobMap.get(blobKey);
+        if (!localRec) continue;
+
+        const oldPath = remoteMeta.path;
+        const oldFileSha = remoteBlobFileByPath.get(oldPath)?.sha;
+
+        const newMeta = await uploadBlobRecord(
+          blobKey,
+          localRec,
+          'sync: migrate encrypted voucher'
+        );
+        uploadedBlobs++;
+        manifestDirty = true;
+
+        if (oldPath !== newMeta.path) {
+          await deleteGitHubFile(
+            config,
+            oldPath,
+            buildCommitMessage(`sync: remove plaintext voucher ${blobKey}`),
+            oldFileSha
+          );
+          remoteBlobFileByPath.delete(oldPath);
+          migratedPlaintextCount++;
+        } else {
+          migratedPlaintextCount++;
+        }
+
+        // Remove any other leftover plaintext variants for the same blobKey
+        for (const extra of plaintextFiles) {
+          if (extra.path === oldPath || extra.path === newMeta.path) continue;
+          await deleteGitHubFile(
+            config,
+            extra.path,
+            buildCommitMessage(`sync: remove plaintext voucher ${blobKey}`),
+            extra.sha
+          );
+          remoteBlobFileByPath.delete(extra.path);
+          migratedPlaintextCount++;
+        }
+      } else if (plaintextFiles.length > 0 && remoteMeta?.encrypted && remoteMeta.path.endsWith('.enc.json')) {
+        // Encrypted blob already exists; clean up leftover plaintext files for this key
+        for (const extra of plaintextFiles) {
+          if (extra.path === remoteMeta.path) continue;
+          await deleteGitHubFile(
+            config,
+            extra.path,
+            buildCommitMessage(`sync: remove plaintext voucher ${blobKey}`),
+            extra.sha
+          );
+          remoteBlobFileByPath.delete(extra.path);
+          migratedPlaintextCount++;
+          manifestDirty = true;
+        }
+      }
+    }
+  }
+
   // 5. Reconcile activeTripId & write back workspace manifest only when needed
   if (
     prefsDirection === 'pulled' &&
@@ -850,6 +1404,8 @@ export async function syncWorkspaceWithGitHub(
   const targetManifestPath = config.encryptBeforePush
     ? ENCRYPTED_MANIFEST_PATH
     : PLAIN_MANIFEST_PATH;
+  const leftoverPlainManifest =
+    config.encryptBeforePush && Boolean(plainManifestRaw) ? plainManifestRaw : null;
 
   const shouldWriteManifest =
     !remoteManifest ||
@@ -858,8 +1414,10 @@ export async function syncWorkspaceWithGitHub(
     mergedTrips > 0 ||
     deletedRemoteTrips > 0 ||
     uploadedBlobs > 0 ||
+    migratedPlaintextCount > 0 ||
     prefsDirection === 'pushed' ||
-    remoteManifestPath !== targetManifestPath;
+    remoteManifestPath !== targetManifestPath ||
+    Boolean(leftoverPlainManifest);
 
   if (shouldWriteManifest) {
     onProgress?.('正在更新远端同步索引…');
@@ -890,7 +1448,15 @@ export async function syncWorkspaceWithGitHub(
       knownManifestSha
     );
 
-    if (remoteManifestPath && remoteManifestPath !== targetManifestPath) {
+    if (leftoverPlainManifest && targetManifestPath === ENCRYPTED_MANIFEST_PATH) {
+      await deleteGitHubFile(
+        config,
+        PLAIN_MANIFEST_PATH,
+        buildCommitMessage('sync: remove plaintext workspace manifest'),
+        leftoverPlainManifest.sha
+      );
+      migratedPlaintextCount += 1;
+    } else if (remoteManifestPath && remoteManifestPath !== targetManifestPath) {
       await deleteGitHubFile(
         config,
         remoteManifestPath,
@@ -900,6 +1466,7 @@ export async function syncWorkspaceWithGitHub(
     }
   }
 
+  const skippedUnwritableCount = unwritableReasons.length;
   const summary = formatSyncSummary({
     pushedTrips,
     pulledTrips,
@@ -908,23 +1475,75 @@ export async function syncWorkspaceWithGitHub(
     deletedRemoteTrips,
     uploadedBlobs,
     downloadedBlobs,
+    migratedPlaintextCount,
+    skippedUnwritableCount,
+    casRemergedTrips,
     prefsDirection,
   });
 
-  const nextSyncedTripUpdatedAt: Record<string, string> = {};
-  for (const [tripId, trip] of localTripMap.entries()) {
-    nextSyncedTripUpdatedAt[tripId] = trip.updatedAt;
+  // 6. Re-read latest local state & precisely clear only synced, un-mutated dirty sections
+  await waitForPendingTripWrites();
+  const latestLocalTrips = await getAllTrips();
+  const latestUpdatedAt: Record<string, string> = {};
+  for (const trip of latestLocalTrips) {
+    if (!trip.isDemo) {
+      latestUpdatedAt[trip.id] = trip.updatedAt;
+    }
   }
 
+  const latestLocalMeta = loadWorkspaceMeta();
+  const nextDirtySections = computeNextDirtySectionsAfterSync({
+    latestDirtySections: latestLocalMeta.dirtySections ?? {},
+    startDirtySections,
+    syncedTripIds,
+    syncedFinalUpdatedAt,
+    latestUpdatedAt,
+  });
+
+  // Preserve baselines for skipped/un-synced trips; update baselines for synced/CAS-remerged trips
+  const nextSyncedTripUpdatedAt: Record<string, string> = {
+    ...(latestLocalMeta.syncedTripUpdatedAt ?? {}),
+  };
+  for (const [tripId, ts] of Object.entries(syncedTripBaselineUpdatedAt)) {
+    nextSyncedTripUpdatedAt[tripId] = ts;
+  }
+  for (const tripId of Object.keys(nextSyncedTripUpdatedAt)) {
+    if (!latestUpdatedAt[tripId] && syncedTripIds.has(tripId)) {
+      delete nextSyncedTripUpdatedAt[tripId];
+    }
+  }
+
+  // Preserve any local deletions or preference changes recorded during sync
+  const finalDeletedTrips: Record<string, string> = { ...mergedDeletedTrips };
+  for (const [tripId, delTs] of Object.entries(latestLocalMeta.deletedTrips)) {
+    if (!finalDeletedTrips[tripId] || compareIso(delTs, finalDeletedTrips[tripId]) > 0) {
+      finalDeletedTrips[tripId] = delTs;
+    }
+  }
+
+  const finalPrefsUpdatedAt =
+    compareIso(latestLocalMeta.preferencesUpdatedAt, startPreferencesUpdatedAt) > 0 &&
+    compareIso(latestLocalMeta.preferencesUpdatedAt, mergedPrefsUpdatedAt) > 0
+      ? latestLocalMeta.preferencesUpdatedAt
+      : mergedPrefsUpdatedAt;
+
+  const hasEverSyncedPlaintext = Boolean(
+    latestLocalMeta.hasEverSyncedPlaintext ||
+      !config.encryptBeforePush ||
+      migratedPlaintextCount > 0
+  );
+
   saveWorkspaceMeta({
-    preferencesUpdatedAt: mergedPrefsUpdatedAt,
+    preferencesUpdatedAt: finalPrefsUpdatedAt,
     lastSyncedPreferencesAt: mergedPrefsUpdatedAt,
-    deletedTrips: mergedDeletedTrips,
+    deletedTrips: finalDeletedTrips,
     tripPaths: mergedTripPaths,
     syncedTripUpdatedAt: nextSyncedTripUpdatedAt,
-    dirtySections: {},
+    dirtySections: nextDirtySections,
     lastSyncedAt: syncedAt,
     lastSyncSummary: summary,
+    lastMigratedPlaintextCount: migratedPlaintextCount > 0 ? migratedPlaintextCount : undefined,
+    hasEverSyncedPlaintext,
   });
 
   return {
@@ -935,6 +1554,9 @@ export async function syncWorkspaceWithGitHub(
     deletedRemoteTrips,
     uploadedBlobs,
     downloadedBlobs,
+    migratedPlaintextCount,
+    skippedUnwritableCount,
+    casRemergedTrips,
     prefsDirection,
     syncedAt,
     summary,
