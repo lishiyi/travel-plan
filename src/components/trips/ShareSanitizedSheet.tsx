@@ -3,10 +3,10 @@ import {
   Check,
   ChevronDown,
   Copy,
-  Download,
   FileText,
   Share2,
   ShieldCheck,
+  Upload,
 } from 'lucide-react';
 import type { Trip } from '../../types/trip';
 import { useApp } from '../../context/AppContext';
@@ -230,7 +230,7 @@ export const ShareSanitizedSheet: React.FC<ShareSanitizedSheetProps> = ({
             onClick={() => void handleExportSanitizedJson()}
             className="w-full min-h-[48px] px-4 rounded-2xl bg-[var(--accent-btn)] text-white text-sm font-bold flex items-center justify-center gap-2 transition-transform active:scale-[0.99] disabled:opacity-60"
           >
-            <Download className="w-4 h-4 shrink-0" />
+            <Upload className="w-4 h-4 shrink-0" />
             {exporting ? '正在生成脱敏文件…' : '导出脱敏 .trip.json'}
           </button>
 

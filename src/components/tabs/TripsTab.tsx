@@ -794,7 +794,7 @@ export const TripsTab: React.FC = () => {
               onClick={() => fileInputRef.current?.click()}
               className="min-h-[46px] px-3 rounded-xl bg-[var(--accent-btn)] text-white text-xs font-semibold flex items-center justify-center gap-1.5"
             >
-              <Upload className="w-4 h-4" />
+              <Download className="w-4 h-4" />
               选择文件导入
             </button>
             <button
@@ -812,7 +812,7 @@ export const TripsTab: React.FC = () => {
               onClick={handleExportPlain}
               className="min-h-[46px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.08] text-xs font-semibold text-[#14181F] dark:text-[#F3F4F6] flex items-center justify-center gap-1.5"
             >
-              <Download className="w-4 h-4" />
+              <Upload className="w-4 h-4" />
               导出 .trip.json
             </button>
             <button
@@ -866,7 +866,7 @@ export const TripsTab: React.FC = () => {
                 onClick={() => void handleExportWorkspacePlain()}
                 className="min-h-[46px] px-3 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-60"
               >
-                <Download className="w-4 h-4 shrink-0" />
+                <Upload className="w-4 h-4 shrink-0" />
                 {workspaceExportBusy ? '打包中…' : '导出整库备份'}
               </button>
               <button
