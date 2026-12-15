@@ -67,7 +67,7 @@ function isVersionManifest(url) {
 }
 
 function isImmutableChunk(url) {
-  return /\/assets\/[^/]+\.(?:js|css)$/i.test(url.pathname);
+  return /\/assets\/[^/]+\.(?:m?js|css)$/i.test(url.pathname);
 }
 
 function isPersistentMedia(url) {

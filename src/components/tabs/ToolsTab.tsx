@@ -12,6 +12,7 @@ import {
   Receipt,
   Shield,
   SlidersHorizontal,
+  Sun,
   Trash2,
   X,
 } from 'lucide-react';
@@ -31,6 +32,7 @@ import {
   generateId,
 } from '../../lib/ios';
 import { resolveExpenseVisual } from '../../lib/icons';
+import { useWakeLock } from '../../lib/useWakeLock';
 import { BottomSheet } from '../ui/BottomSheet';
 import { BudgetEditSheet, type BudgetEditResult } from '../tools/BudgetEditSheet';
 
@@ -111,6 +113,7 @@ export const ToolsTab: React.FC = () => {
   const [openTipIds, setOpenTipIds] = useState<Record<string, boolean>>({});
   const [activePhrase, setActivePhrase] = useState<PhraseCard | null>(null);
   const [phraseDarkBg, setPhraseDarkBg] = useState(false);
+  const { isActive: isPhraseWakeLockActive } = useWakeLock(Boolean(activePhrase));
   const phraseTouchStartRef = useRef<{ x: number; y: number } | null>(null);
   const [phraseSheetOpen, setPhraseSheetOpen] = useState(false);
   const [newPhraseLabel, setNewPhraseLabel] = useState('');
@@ -1819,20 +1822,37 @@ export const ToolsTab: React.FC = () => {
             phraseDarkBg ? 'bg-[#090B0E] text-white' : 'bg-white text-[#0D1015]'
           }`}
         >
-          <div className="flex items-center justify-between gap-2 pt-2">
-            <div className="flex items-center gap-2 min-w-0">
-              {activePhrase.urgent && (
-                <span className="shrink-0 px-2.5 py-1 rounded-full bg-rose-600 text-white text-xs font-bold">
-                  IMPORTANT
-                </span>
+          <div className="flex items-start justify-between gap-2 pt-2">
+            <div className="min-w-0 flex-1 space-y-1">
+              {(activePhrase.urgent || isPhraseWakeLockActive) && (
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {activePhrase.urgent && (
+                    <span className="shrink-0 px-2 py-0.5 rounded-full bg-rose-600 text-white text-[11px] font-bold">
+                      IMPORTANT
+                    </span>
+                  )}
+                  {isPhraseWakeLockActive && (
+                    <span
+                      id="phrase-wakelock-pill"
+                      className={`shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border ${
+                        phraseDarkBg
+                          ? 'bg-amber-400/15 border-amber-300/35 text-amber-200'
+                          : 'bg-amber-500/12 border-amber-600/25 text-amber-800'
+                      }`}
+                    >
+                      <Sun className="w-3 h-3 shrink-0" />
+                      屏幕常亮
+                    </span>
+                  )}
+                </div>
               )}
-              <span className="text-sm font-bold opacity-75 truncate">{activePhrase.label}</span>
+              <p className="text-sm font-bold opacity-80 truncate">{activePhrase.label}</p>
             </div>
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
                 onClick={() => setPhraseDarkBg((v) => !v)}
-                className={`min-h-[44px] px-3.5 rounded-full text-xs font-semibold border ${
+                className={`min-h-[44px] px-3 rounded-full text-xs font-semibold border ${
                   phraseDarkBg ? 'border-white/25 text-white' : 'border-black/15 text-[#14181F]'
                 }`}
               >

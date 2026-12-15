@@ -5,11 +5,15 @@ import {
   Building2,
   Check,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   Copy,
   ExternalLink,
   FileImage,
+  FileText,
   LayoutGrid,
+  Loader2,
   Mail,
   MapPin,
   Maximize2,
@@ -19,20 +23,24 @@ import {
   Plus,
   QrCode,
   ShieldCheck,
-  Sun,
   Ticket,
   Trash2,
   Upload,
-  X,
 } from 'lucide-react';
 import { useApp, type VaultFilterMode } from '../../context/AppContext';
 import type { VaultDocument } from '../../types/trip';
 import { deleteBlob, getBlob, saveBlob } from '../../lib/db';
-import { compressVoucherImage, formatByteSize } from '../../lib/imageCompress';
+import {
+  compressVoucherImage,
+  formatByteSize,
+  type CompressedImageResult,
+} from '../../lib/imageCompress';
+import { inspectPdfFile, isPdfFile, type PdfVoucherInspector } from '../../lib/pdfToImage';
 import { buildMapUrl, buildTelUrl, buildWhatsAppUrl, generateId } from '../../lib/ios';
 import { resolveBookingVisual, resolveDocumentVisual } from '../../lib/icons';
 import { useCopyFeedback } from '../../lib/useCopyFeedback';
 import { BottomSheet } from '../ui/BottomSheet';
+import { VoucherZoomViewer } from '../vault/VoucherZoomViewer';
 
 const FILTER_OPTIONS: Array<{
   key: VaultFilterMode;
@@ -59,6 +67,26 @@ const DOC_CATEGORIES: Array<VaultDocument['category']> = [
   'insurance',
   'other',
 ];
+
+type VoucherCommitTarget =
+  | { kind: 'replace'; docId: string }
+  | {
+      kind: 'create';
+      title: string;
+      category: VaultDocument['category'];
+      note?: string;
+    };
+
+interface PdfPickerState {
+  inspector: PdfVoucherInspector;
+  fileName: string;
+  pageCount: number;
+  currentPage: number;
+  previewUrl: string | null;
+  loadingPreview: boolean;
+  converting: boolean;
+  target: VoucherCommitTarget;
+}
 
 export const VaultTab: React.FC = () => {
   const {
@@ -95,15 +123,23 @@ export const VaultTab: React.FC = () => {
   const [newDocCategory, setNewDocCategory] = useState<VaultDocument['category']>('qr');
   const [newDocNote, setNewDocNote] = useState('');
   const [newDocFile, setNewDocFile] = useState<File | null>(null);
+  const [isProcessingFile, setIsProcessingFile] = useState(false);
+  const [pdfPicker, setPdfPicker] = useState<PdfPickerState | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const uploadTargetDocIdRef = useRef<string | null>(null);
   const highlightTimerRef = useRef<number | null>(null);
+  const pdfInspectorRef = useRef<PdfVoucherInspector | null>(null);
+  const pdfPreviewReqRef = useRef(0);
 
   useEffect(() => {
     return () => {
       if (highlightTimerRef.current) {
         window.clearTimeout(highlightTimerRef.current);
+      }
+      if (pdfInspectorRef.current) {
+        void pdfInspectorRef.current.destroy();
+        pdfInspectorRef.current = null;
       }
     };
   }, []);
@@ -231,25 +267,52 @@ export const VaultTab: React.FC = () => {
     }
   };
 
-  const handleFileInputChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    const targetDocId = uploadTargetDocIdRef.current;
-    if (!file || !targetDocId) return;
+  const closePdfPicker = () => {
+    pdfPreviewReqRef.current += 1;
+    const inspector = pdfInspectorRef.current;
+    pdfInspectorRef.current = null;
+    setPdfPicker(null);
+    if (inspector) {
+      void inspector.destroy();
+    }
+  };
 
-    const existingDoc = documents.find((d) => d.id === targetDocId);
-    const oldBlobKey = existingDoc?.blobKey;
-    const blobKey = generateId('blob');
-
+  const loadPdfPickerPreview = async (inspector: PdfVoucherInspector, pageNumber: number) => {
+    const reqId = ++pdfPreviewReqRef.current;
+    setPdfPicker((prev) =>
+      prev ? { ...prev, currentPage: pageNumber, loadingPreview: true } : prev
+    );
     try {
-      const compressed = await compressVoucherImage(file, file.name);
-      const savedMimeType = compressed.mimeType || 'image/png';
-      await saveBlob({
-        key: blobKey,
-        blob: compressed.blob,
-        mimeType: savedMimeType,
-        name: compressed.name,
-        createdAt: new Date().toISOString(),
-      });
+      const previewUrl = await inspector.renderPreviewDataUrl(pageNumber);
+      if (pdfPreviewReqRef.current !== reqId) return;
+      setPdfPicker((prev) =>
+        prev ? { ...prev, previewUrl, loadingPreview: false } : prev
+      );
+    } catch (err) {
+      if (pdfPreviewReqRef.current !== reqId) return;
+      setPdfPicker((prev) => (prev ? { ...prev, loadingPreview: false } : prev));
+      showToast(err instanceof Error ? err.message : 'PDF 预览渲染失败', 'error');
+    }
+  };
+
+  const commitVoucherBlob = async (
+    compressed: CompressedImageResult,
+    target: VoucherCommitTarget,
+    fromPdf: boolean
+  ) => {
+    const blobKey = generateId('blob');
+    const savedMimeType = compressed.mimeType || 'image/png';
+    await saveBlob({
+      key: blobKey,
+      blob: compressed.blob,
+      mimeType: savedMimeType,
+      name: compressed.name,
+      createdAt: new Date().toISOString(),
+    });
+
+    if (target.kind === 'replace') {
+      const existingDoc = documents.find((d) => d.id === target.docId);
+      const oldBlobKey = existingDoc?.blobKey;
       if (oldBlobKey) {
         await deleteBlob(oldBlobKey).catch(() => {});
       }
@@ -258,7 +321,7 @@ export const VaultTab: React.FC = () => {
         vault: {
           ...prev.vault,
           documents: prev.vault.documents.map((d) =>
-            d.id === targetDocId
+            d.id === target.docId
               ? {
                   ...d,
                   blobKey,
@@ -269,50 +332,135 @@ export const VaultTab: React.FC = () => {
           ),
         },
       }));
-      if (
-        compressed.originalSize > 0 &&
-        compressed.compressedSize < compressed.originalSize * 0.8
-      ) {
-        showToast(
-          `已压缩并存入离线票夹（${formatByteSize(compressed.originalSize)} → ${formatByteSize(compressed.compressedSize)}）`,
-          'success'
-        );
-      } else {
-        showToast('已存入本机离线凭证库', 'success');
-      }
-    } catch {
-      showToast('图片保存失败，请重试', 'error');
+    } else {
+      updateActiveTrip((prev) => ({
+        ...prev,
+        vault: {
+          ...prev.vault,
+          documents: [
+            {
+              id: generateId('doc'),
+              title: target.title,
+              category: target.category,
+              note: target.note,
+              blobKey,
+              mimeType: savedMimeType,
+              createdAt: new Date().toISOString(),
+            },
+            ...prev.vault.documents,
+          ],
+        },
+      }));
+      setNewDocTitle('');
+      setNewDocNote('');
+      setNewDocCategory('qr');
+      setNewDocFile(null);
+      setNewDocOpen(false);
     }
+
+    if (fromPdf) {
+      showToast(
+        `已将 PDF 转为离线凭证图并压缩（${formatByteSize(compressed.compressedSize)}）`,
+        'success'
+      );
+    } else if (
+      compressed.originalSize > 0 &&
+      compressed.compressedSize < compressed.originalSize * 0.8
+    ) {
+      showToast(
+        `已压缩并存入离线票夹（${formatByteSize(compressed.originalSize)} → ${formatByteSize(compressed.compressedSize)}）`,
+        'success'
+      );
+    } else {
+      showToast(target.kind === 'create' ? '已添加离线凭证条目' : '已存入本机离线凭证库', 'success');
+    }
+  };
+
+  const processVoucherFile = async (file: File, target: VoucherCommitTarget) => {
+    setIsProcessingFile(true);
+    try {
+      if (isPdfFile(file)) {
+        const inspector = await inspectPdfFile(file);
+        if (inspector.pageCount === 1) {
+          try {
+            const compressed = await inspector.renderPageToVoucherBlob(1);
+            await commitVoucherBlob(compressed, target, true);
+          } finally {
+            await inspector.destroy();
+          }
+          return;
+        }
+
+        // Multi-page PDF: close overlapping modals and open page-selection BottomSheet
+        if (pdfInspectorRef.current) {
+          void pdfInspectorRef.current.destroy();
+        }
+        pdfInspectorRef.current = inspector;
+        if (target.kind === 'create') {
+          setNewDocOpen(false);
+        }
+        setViewerDoc(null);
+        setPdfPicker({
+          inspector,
+          fileName: file.name,
+          pageCount: inspector.pageCount,
+          currentPage: 1,
+          previewUrl: null,
+          loadingPreview: true,
+          converting: false,
+          target,
+        });
+        void loadPdfPickerPreview(inspector, 1);
+        return;
+      }
+
+      const compressed = await compressVoucherImage(file, file.name);
+      await commitVoucherBlob(compressed, target, false);
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : '凭证处理失败，请重试',
+        'error'
+      );
+    } finally {
+      setIsProcessingFile(false);
+    }
+  };
+
+  const handleConfirmPdfPage = async () => {
+    if (!pdfPicker || pdfPicker.converting) return;
+    const { inspector, currentPage, target } = pdfPicker;
+    setPdfPicker((prev) => (prev ? { ...prev, converting: true } : prev));
+    try {
+      const compressed = await inspector.renderPageToVoucherBlob(currentPage);
+      await commitVoucherBlob(compressed, target, true);
+      closePdfPicker();
+    } catch (err) {
+      setPdfPicker((prev) => (prev ? { ...prev, converting: false } : prev));
+      showToast(err instanceof Error ? err.message : 'PDF 转图失败，请重试', 'error');
+    }
+  };
+
+  const handleFileInputChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    const targetDocId = uploadTargetDocIdRef.current;
+    if (!file || !targetDocId) return;
+    await processVoucherFile(file, { kind: 'replace', docId: targetDocId });
   };
 
   const handleCreateDoc = async (e: React.FormEvent) => {
     e.preventDefault();
     const title = newDocTitle.trim();
-    if (!title) return;
+    if (!title || isProcessingFile) return;
 
-    let blobKey: string | undefined;
-    let mimeType: string | undefined;
-    let compressedInfo: { originalSize: number; compressedSize: number } | null = null;
+    const note = newDocNote.trim() || undefined;
     if (newDocFile) {
-      try {
-        const compressed = await compressVoucherImage(newDocFile, newDocFile.name);
-        blobKey = generateId('blob');
-        mimeType = compressed.mimeType || 'image/png';
-        compressedInfo = {
-          originalSize: compressed.originalSize,
-          compressedSize: compressed.compressedSize,
-        };
-        await saveBlob({
-          key: blobKey,
-          blob: compressed.blob,
-          mimeType,
-          name: compressed.name,
-          createdAt: new Date().toISOString(),
-        });
-      } catch {
-        showToast('图片保存失败，请重试', 'error');
-        return;
-      }
+      await processVoucherFile(newDocFile, {
+        kind: 'create',
+        title,
+        category: newDocCategory,
+        note,
+      });
+      return;
     }
 
     updateActiveTrip((prev) => ({
@@ -324,9 +472,7 @@ export const VaultTab: React.FC = () => {
             id: generateId('doc'),
             title,
             category: newDocCategory,
-            note: newDocNote.trim() || undefined,
-            blobKey,
-            mimeType,
+            note,
             createdAt: new Date().toISOString(),
           },
           ...prev.vault.documents,
@@ -339,18 +485,7 @@ export const VaultTab: React.FC = () => {
     setNewDocCategory('qr');
     setNewDocFile(null);
     setNewDocOpen(false);
-    if (
-      compressedInfo &&
-      compressedInfo.originalSize > 0 &&
-      compressedInfo.compressedSize < compressedInfo.originalSize * 0.8
-    ) {
-      showToast(
-        `已压缩并存入离线票夹（${formatByteSize(compressedInfo.originalSize)} → ${formatByteSize(compressedInfo.compressedSize)}）`,
-        'success'
-      );
-    } else {
-      showToast('已添加离线凭证条目', 'success');
-    }
+    showToast('已添加离线凭证条目', 'success');
   };
 
   const handleDeleteDoc = async (doc: VaultDocument) => {
@@ -374,11 +509,11 @@ export const VaultTab: React.FC = () => {
 
   return (
     <div className="w-full">
-      {/* Hidden native image uploader */}
+      {/* Hidden native image & PDF uploader */}
       <input
         ref={fileInputRef}
         type="file"
-        accept="image/*"
+        accept="image/*,application/pdf,.pdf"
         onChange={handleFileInputChange}
         className="hidden"
       />
@@ -1039,7 +1174,7 @@ export const VaultTab: React.FC = () => {
               <div className="surface-card rounded-2xl p-6 text-center space-y-2">
                 <p className="text-sm font-medium">还没有离线凭证图片</p>
                 <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF]">
-                  上传入境二维码、离境税凭证或电子保单截图，飞机上/入关无信号秒开。
+                  上传入境二维码、离境税凭证或电子保单图片 / PDF，飞机上/入关无信号秒开。
                 </p>
               </div>
             ) : (
@@ -1176,11 +1311,21 @@ export const VaultTab: React.FC = () => {
 
                           <button
                             type="button"
+                            disabled={isProcessingFile}
                             onClick={() => triggerUploadForDoc(doc.id)}
-                            className="w-full min-h-[48px] px-4 rounded-xl border border-dashed border-black/20 dark:border-white/20 bg-black/[0.02] dark:bg-white/[0.03] text-xs font-semibold text-[var(--accent-text)] flex items-center justify-center gap-2"
+                            className="w-full min-h-[48px] px-4 rounded-xl border border-dashed border-black/20 dark:border-white/20 bg-black/[0.02] dark:bg-white/[0.03] text-xs font-semibold text-[var(--accent-text)] flex items-center justify-center gap-2 disabled:opacity-50"
                           >
-                            <Upload className="w-4 h-4" />
-                            从相册选择 / 上传离线凭证图
+                            {isProcessingFile ? (
+                              <>
+                                <Loader2 className="w-4 h-4 animate-spin" />
+                                正在离线处理凭证...
+                              </>
+                            ) : (
+                              <>
+                                <Upload className="w-4 h-4" />
+                                选择图片或 PDF 存入离线票夹
+                              </>
+                            )}
                           </button>
                         </article>
                       );
@@ -1196,9 +1341,11 @@ export const VaultTab: React.FC = () => {
       {/* Add New Document BottomSheet */}
       <BottomSheet
         open={newDocOpen}
-        onClose={() => setNewDocOpen(false)}
+        onClose={() => {
+          if (!isProcessingFile) setNewDocOpen(false);
+        }}
         title="添加离线凭证图"
-        subtitle="图片仅保存在本机 IndexedDB，不随 JSON 导出"
+        subtitle="支持图片或 PDF（离线转图压缩），仅保存在本机 IndexedDB"
       >
         <form onSubmit={handleCreateDoc} className="space-y-3.5">
           <div>
@@ -1257,21 +1404,36 @@ export const VaultTab: React.FC = () => {
 
           <div>
             <label className="block text-xs font-semibold text-[#5B6472] dark:text-[#9CA3AF] mb-1">
-              选择图片（可选，也可稍后上传）
+              选择图片或 PDF（可选，也可稍后上传）
             </label>
             <input
+              id="new-doc-file-input"
               type="file"
-              accept="image/*"
+              accept="image/*,application/pdf,.pdf"
               onChange={(e) => setNewDocFile(e.target.files?.[0] ?? null)}
               className="w-full text-[16px] file:mr-3 file:min-h-[44px] file:px-3.5 file:rounded-xl file:border-0 file:bg-[var(--accent-soft)] file:text-[var(--accent-text)] file:text-xs file:font-semibold"
             />
+            {newDocFile && isPdfFile(newDocFile) && (
+              <p className="mt-1.5 text-[11px] text-[var(--accent-text)] flex items-center gap-1">
+                <FileText className="w-3.5 h-3.5 shrink-0" />
+                将离线把 PDF 渲染压缩为清晰凭证图（多页可自由选页）
+              </p>
+            )}
           </div>
 
           <button
             type="submit"
-            className="w-full min-h-[48px] rounded-2xl bg-[var(--accent-btn)] text-white text-sm font-semibold"
+            disabled={isProcessingFile}
+            className="w-full min-h-[48px] rounded-2xl bg-[var(--accent-btn)] text-white text-sm font-semibold disabled:opacity-60 flex items-center justify-center gap-2"
           >
-            保存到离线票夹
+            {isProcessingFile ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin" />
+                正在离线转图并保存...
+              </>
+            ) : (
+              '保存到离线票夹'
+            )}
           </button>
         </form>
       </BottomSheet>
@@ -1312,53 +1474,90 @@ export const VaultTab: React.FC = () => {
         </div>
       </BottomSheet>
 
-      {/* Fullscreen High-Contrast Bright QR / Voucher Viewer */}
-      {viewerDoc && (
-        <div
-          className="fixed inset-0 z-[80] bg-white text-[#14181F] flex flex-col safe-top safe-bottom"
-          role="dialog"
-          aria-modal="true"
-          aria-label={viewerDoc.title}
-        >
-          <div className="px-4 py-3 flex items-center justify-between gap-2 border-b border-black/10">
-            <div className="min-w-0 pr-1">
-              <p className="text-sm font-bold truncate">{viewerDoc.title}</p>
-              <p className="text-[11px] text-amber-700 flex items-center gap-1 mt-0.5">
-                <Sun className="w-3.5 h-3.5 shrink-0" />
-                高对比度纯白底模式 · 建议调高手机屏幕亮度方便扫码
-              </p>
+      {/* Multi-Page PDF Page Picker BottomSheet */}
+      <BottomSheet
+        open={Boolean(pdfPicker)}
+        onClose={() => {
+          if (!pdfPicker?.converting) closePdfPicker();
+        }}
+        title="选择要转存的 PDF 页面"
+        subtitle={
+          pdfPicker ? `${pdfPicker.fileName} · 共 ${pdfPicker.pageCount} 页` : undefined
+        }
+      >
+        {pdfPicker && (
+          <div className="space-y-4">
+            <div className="w-full min-h-[240px] max-h-[44dvh] rounded-2xl bg-white border border-black/10 p-3 flex items-center justify-center overflow-hidden">
+              {pdfPicker.loadingPreview || !pdfPicker.previewUrl ? (
+                <div className="flex flex-col items-center gap-2 text-[#5B6472]">
+                  <Loader2 className="w-6 h-6 animate-spin text-[var(--accent-text)]" />
+                  <span className="text-xs font-medium">正在离线渲染第 {pdfPicker.currentPage} 页预览...</span>
+                </div>
+              ) : (
+                <img
+                  src={pdfPicker.previewUrl}
+                  alt={`PDF 第 ${pdfPicker.currentPage} 页预览`}
+                  className="max-h-[40dvh] max-w-full object-contain rounded"
+                />
+              )}
             </div>
-            <div className="flex items-center gap-1.5 shrink-0">
+
+            <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2">
               <button
                 type="button"
-                onClick={() => triggerUploadForDoc(viewerDoc.id)}
-                className="min-h-[44px] px-3 rounded-full bg-black/[0.05] text-xs font-semibold text-[#14181F] flex items-center gap-1"
+                disabled={pdfPicker.currentPage <= 1 || pdfPicker.converting}
+                onClick={() =>
+                  void loadPdfPickerPreview(pdfPicker.inspector, pdfPicker.currentPage - 1)
+                }
+                className="min-h-[44px] px-3 rounded-xl bg-black/[0.05] dark:bg-white/[0.08] text-xs font-semibold text-[#14181F] dark:text-[#F3F4F6] flex items-center justify-center gap-1 disabled:opacity-35"
               >
-                <Upload className="w-3.5 h-3.5" />
-                换图
+                <ChevronLeft className="w-4 h-4 shrink-0" />
+                上一页
               </button>
+              <span className="px-2 text-xs font-bold tabular-nums text-[#14181F] dark:text-[#F3F4F6] text-center">
+                第 {pdfPicker.currentPage} / {pdfPicker.pageCount} 页
+              </span>
               <button
                 type="button"
-                onClick={() => setViewerDoc(null)}
-                aria-label="关闭全屏凭证"
-                className="min-w-[44px] min-h-[44px] rounded-full bg-black/5 flex items-center justify-center shrink-0"
+                disabled={pdfPicker.currentPage >= pdfPicker.pageCount || pdfPicker.converting}
+                onClick={() =>
+                  void loadPdfPickerPreview(pdfPicker.inspector, pdfPicker.currentPage + 1)
+                }
+                className="min-h-[44px] px-3 rounded-xl bg-black/[0.05] dark:bg-white/[0.08] text-xs font-semibold text-[#14181F] dark:text-[#F3F4F6] flex items-center justify-center gap-1 disabled:opacity-35"
               >
-                <X className="w-5 h-5" />
+                下一页
+                <ChevronRight className="w-4 h-4 shrink-0" />
               </button>
             </div>
+
+            <button
+              type="button"
+              disabled={pdfPicker.converting || pdfPicker.loadingPreview}
+              onClick={handleConfirmPdfPage}
+              className="w-full min-h-[48px] rounded-2xl bg-[var(--accent-btn)] text-white text-sm font-semibold disabled:opacity-60 flex items-center justify-center gap-2"
+            >
+              {pdfPicker.converting ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  正在高清转图并压缩...
+                </>
+              ) : (
+                '转存此页为离线凭证图'
+              )}
+            </button>
           </div>
-          <div className="flex-1 p-4 flex flex-col items-center justify-center overflow-auto bg-white">
-            <img
-              src={viewerDoc.url}
-              alt={viewerDoc.title}
-              className="max-w-full max-h-[75dvh] object-contain"
-            />
-            {viewerDoc.note && (
-              <p className="mt-4 text-xs text-center text-[#5B6472] max-w-sm">{viewerDoc.note}</p>
-            )}
-          </div>
-        </div>
-      )}
+        )}
+      </BottomSheet>
+
+      {/* Fullscreen High-Contrast Pinch-to-Zoom & Wake-Lock Voucher Viewer */}
+      <VoucherZoomViewer
+        open={Boolean(viewerDoc)}
+        title={viewerDoc?.title ?? ''}
+        note={viewerDoc?.note}
+        imageUrl={viewerDoc?.url ?? ''}
+        onClose={() => setViewerDoc(null)}
+        onReplace={viewerDoc ? () => triggerUploadForDoc(viewerDoc.id) : undefined}
+      />
     </div>
   );
 };

@@ -76,18 +76,24 @@ src/
     crypto.ts                  # Web Crypto PBKDF2-SHA256 + AES-256-GCM (.enc.json)
     githubSync.ts              # Private repo trip file browser + Push/Pull via GitHub Contents API
     imageCompress.ts           # iOS-safe voucher image auto-compression (white-bg canvas, WebP/JPEG fallback)
+    pdfToImage.ts              # Lazy offline pdfjs-dist (local worker) PDF-to-voucher-image converter
     workspaceBackup.ts         # Full workspace bundle export/restore (trips + blobs + preferences)
     workspaceSync.ts           # Bidirectional full-workspace GitHub private repo sync (incremental trips, blobs, manifest, tombstones)
+    tripMerge.ts               # Sub-item ID-based trip merge & dirty section detection for conflict-safe sync
+    sanitizeTrip.ts            # Deterministic PII stripping, audit stats & plain-text/Markdown itinerary export
     icons.ts                   # Semantic category & transport-mode icon resolution across tabs
     itinerary.ts               # Pure helpers for slot-level activity alternatives & promotion
     time.ts                    # Offline Intl.DateTimeFormat dual-timezone clock & next-up countdown helpers
     search.ts                  # Offline full-trip Spotlight search engine (including activity alternatives & meal options)
     ios.ts                     # Clipboard, Maps/tel/WhatsApp URLs, currency, SW delta update helpers
     useCopyFeedback.ts         # In-place "Copied" button feedback hook for confirmation codes
+    useWakeLock.ts             # Screen Wake Lock hook with visibilitychange re-acquisition
   components/
     itinerary/                 # ActivityEditSheet & MealEditSheet (mobile quick editing, reorder & Plan B editor)
     search/                    # GlobalSearchSheet (global search BottomSheet with quick filters & cross-tab jump)
     tools/                     # BudgetEditSheet (mobile quick editing for total & category budgets)
+    trips/                     # ConflictResolutionSheet & ShareSanitizedSheet (merge resolver & privacy-safe share)
+    vault/                     # VoucherZoomViewer (fullscreen pinch/double-tap zoom, pan & Wake Lock viewer)
     tabs/                      # ItineraryTab, ChecklistsTab, VaultTab, ToolsTab, TripsTab
     ui/                        # BottomSheet (z-[60], pull-to-dismiss), Toast (Undo support)
 docs/MD_TO_JSON_PROMPT.md      # LLM prompt spec for converting Markdown guides to .trip.json
