@@ -23,6 +23,7 @@ import {
   Palette,
   RefreshCw,
   Share,
+  Share2,
   ShieldCheck,
   Smartphone,
   Sun,
@@ -32,12 +33,14 @@ import {
 import { useApp } from '../../context/AppContext';
 import type {
   ColorStyleMode,
+  ConflictResolutionChoice,
   EncryptedTripEnvelope,
   GitHubSyncConfig,
   MapAppPreference,
   ThemeMode,
   ThemePaletteId,
   Trip,
+  TripConflictItem,
   WorkspaceBackupBundle,
   WorkspaceSyncLocalMeta,
 } from '../../types/trip';
@@ -53,15 +56,27 @@ import {
   testGitHubConnection,
   type GitHubTripFile,
 } from '../../lib/githubSync';
-import { exportJsonFile, getCurrentBuildId, isIosStandalone, loadWorkspaceMeta } from '../../lib/ios';
+import {
+  clearTripDirty,
+  exportJsonFile,
+  getCurrentBuildId,
+  isIosStandalone,
+  loadWorkspaceMeta,
+} from '../../lib/ios';
 import {
   buildWorkspaceBackupBundle,
   isWorkspaceBackupBundle,
   restoreWorkspaceBackupBundle,
 } from '../../lib/workspaceBackup';
-import { SyncPassphraseRequiredError, syncWorkspaceWithGitHub } from '../../lib/workspaceSync';
+import {
+  SyncConflictError,
+  SyncPassphraseRequiredError,
+  syncWorkspaceWithGitHub,
+} from '../../lib/workspaceSync';
 import { useCopyFeedback } from '../../lib/useCopyFeedback';
 import { BottomSheet } from '../ui/BottomSheet';
+import { ConflictResolutionSheet } from '../trips/ConflictResolutionSheet';
+import { ShareSanitizedSheet } from '../trips/ShareSanitizedSheet';
 
 function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -124,6 +139,8 @@ export const TripsTab: React.FC = () => {
     applyPendingUpdate,
     checkingUpdate,
     checkForUpdatesNow,
+    unsyncedCount,
+    refreshUnsyncedCount,
   } = useApp();
   const { isCopied, copyWithFeedback } = useCopyFeedback();
 
@@ -149,10 +166,13 @@ export const TripsTab: React.FC = () => {
   const [exportHint, setExportHint] = useState('');
   const [exportBusy, setExportBusy] = useState(false);
   const [workspaceExportBusy, setWorkspaceExportBusy] = useState(false);
+  const [shareSheetOpen, setShareSheetOpen] = useState(false);
 
   // GitHub Private Repo Sync (Full Workspace + Legacy Single-Trip)
   const [syncConfig, setSyncConfig] = useState<GitHubSyncConfig>(() => loadGitHubSyncConfig());
   const [workspaceMeta, setWorkspaceMeta] = useState<WorkspaceSyncLocalMeta>(() => loadWorkspaceMeta());
+  const [pendingConflicts, setPendingConflicts] = useState<TripConflictItem[]>([]);
+  const [conflictPassphrase, setConflictPassphrase] = useState<string | undefined>(undefined);
   const [showToken, setShowToken] = useState(false);
   const [syncOpen, setSyncOpen] = useState(false);
   const [advancedSyncOpen, setAdvancedSyncOpen] = useState(false);
@@ -376,7 +396,10 @@ export const TripsTab: React.FC = () => {
     }
   };
 
-  const executeWorkspaceSync = async (passphrase?: string) => {
+  const executeWorkspaceSync = async (
+    passphrase?: string,
+    resolutions?: Record<string, ConflictResolutionChoice>
+  ) => {
     if (!syncConfig.owner.trim() || !syncConfig.repo.trim() || !syncConfig.token.trim()) {
       setSyncOpen(true);
       showToast('请先填写 Owner、Private Repo 与 Fine-grained PAT', 'error');
@@ -391,10 +414,14 @@ export const TripsTab: React.FC = () => {
     try {
       const result = await syncWorkspaceWithGitHub(syncConfig, {
         passphrase,
+        resolutions,
         onProgress: (stage) => setWorkspaceProgress(stage),
       });
       await reloadFromStorage();
       setWorkspaceMeta(loadWorkspaceMeta());
+      refreshUnsyncedCount();
+      setPendingConflicts([]);
+      setConflictPassphrase(undefined);
       setWorkspacePassOpen(false);
       setWorkspacePassphrase('');
       setWorkspacePassHint('');
@@ -406,6 +433,12 @@ export const TripsTab: React.FC = () => {
         setWorkspacePassError('');
         setWorkspacePassphrase('');
         setWorkspacePassOpen(true);
+        return;
+      }
+      if (err instanceof SyncConflictError) {
+        setWorkspacePassOpen(false);
+        setConflictPassphrase(passphrase);
+        setPendingConflicts(err.conflicts);
         return;
       }
       const msg = err instanceof Error ? err.message : '整库同步失败';
@@ -423,11 +456,10 @@ export const TripsTab: React.FC = () => {
 
   // --- GitHub Sync handlers ---
   const updateSyncField = <K extends keyof GitHubSyncConfig>(key: K, val: GitHubSyncConfig[K]) => {
-    setSyncConfig((prev) => {
-      const next = { ...prev, [key]: val };
-      saveGitHubSyncConfig(next);
-      return next;
-    });
+    const next = { ...syncConfig, [key]: val };
+    setSyncConfig(next);
+    saveGitHubSyncConfig(next);
+    refreshUnsyncedCount();
   };
 
   const handleTestSync = async () => {
@@ -466,6 +498,11 @@ export const TripsTab: React.FC = () => {
         payloadText,
         `sync: update ${activeTrip.id} (${new Date().toISOString().slice(0, 16)})`
       );
+      if (!activeTrip.isDemo) {
+        clearTripDirty(activeTrip.id, activeTrip.updatedAt);
+        setWorkspaceMeta(loadWorkspaceMeta());
+        refreshUnsyncedCount();
+      }
       setSyncStatusMsg(`推送成功（SHA: ${res.sha.slice(0, 7)}）`);
       showToast('已推送至私有仓库', 'success');
     } catch (err) {
@@ -793,6 +830,21 @@ export const TripsTab: React.FC = () => {
             </button>
           </div>
 
+          <button
+            id="btn-share-sanitized"
+            type="button"
+            onClick={() => setShareSheetOpen(true)}
+            className="w-full min-h-[46px] px-3.5 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] text-xs font-bold flex items-center justify-between gap-2 transition-transform active:scale-[0.99]"
+          >
+            <span className="flex items-center gap-1.5">
+              <Share2 className="w-4 h-4 shrink-0" />
+              脱敏分享给好友
+            </span>
+            <span className="text-[11px] font-medium opacity-85 truncate">
+              去确认码 · 账单 · 本地凭证图
+            </span>
+          </button>
+
           {/* Full Workspace Backup (Google Drive / iCloud / Files) */}
           <div className="pt-3 border-t border-black/[0.06] dark:border-white/[0.08] space-y-2.5">
             <div className="flex items-start gap-2">
@@ -865,6 +917,33 @@ export const TripsTab: React.FC = () => {
                 />
               </button>
             </div>
+
+            {/* Unsynced status pill */}
+            {Boolean(syncConfig.owner.trim() && syncConfig.repo.trim() && syncConfig.token.trim()) &&
+              (unsyncedCount > 0 ? (
+                <div
+                  id="sync-pending-pill"
+                  role="status"
+                  className="px-3 py-2 rounded-xl bg-amber-500/12 border border-amber-500/25 text-amber-800 dark:text-amber-300 text-xs font-semibold flex items-center gap-2"
+                >
+                  <span
+                    aria-hidden="true"
+                    className="w-2 h-2 rounded-full bg-amber-500 shrink-0"
+                  />
+                  <span className="tabular-nums">
+                    本机有 {unsyncedCount} 项修改尚未同步到 GitHub
+                  </span>
+                </div>
+              ) : workspaceMeta.lastSyncedAt ? (
+                <div
+                  id="sync-clean-pill"
+                  role="status"
+                  className="px-3 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-700 dark:text-emerald-300 text-xs font-semibold flex items-center gap-1.5"
+                >
+                  <Check className="w-3.5 h-3.5 shrink-0" />
+                  <span>已全部同步</span>
+                </div>
+              ) : null)}
 
             {/* Primary Full-Workspace Sync CTA */}
             <div className="space-y-2">
@@ -1792,6 +1871,25 @@ export const TripsTab: React.FC = () => {
           </div>
         </div>
       </BottomSheet>
+
+      {/* One-Click Sanitized Share Sheet */}
+      <ShareSanitizedSheet
+        open={shareSheetOpen}
+        onClose={() => setShareSheetOpen(false)}
+        trip={activeTrip}
+      />
+
+      {/* Concurrent Sync Conflict Resolution Sheet */}
+      <ConflictResolutionSheet
+        open={pendingConflicts.length > 0}
+        conflicts={pendingConflicts}
+        busy={syncBusy === 'workspace'}
+        onCancel={() => {
+          setPendingConflicts([]);
+          setConflictPassphrase(undefined);
+        }}
+        onConfirm={(resolutions) => void executeWorkspaceSync(conflictPassphrase, resolutions)}
+      />
 
       {/* Confirm Delete Trip Sheet */}
       <BottomSheet

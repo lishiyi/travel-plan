@@ -1,11 +1,13 @@
 import type {
   AppPreferences,
   ColorStyleMode,
+  ConflictResolutionChoice,
   GitHubSyncConfig,
   MapAppPreference,
   ThemeMode,
   ThemePaletteId,
   Trip,
+  TripConflictItem,
   WorkspaceBlobMeta,
   WorkspaceManifest,
   WorkspaceSyncResult,
@@ -38,6 +40,7 @@ import {
   savePreferences,
   saveWorkspaceMeta,
 } from './ios';
+import { hasSubstantiveTripDiff, mergeTripsSmart } from './tripMerge';
 
 const PLAIN_MANIFEST_PATH = 'sync/workspace.json';
 const ENCRYPTED_MANIFEST_PATH = 'sync/workspace.enc.json';
@@ -60,6 +63,19 @@ export class SyncPassphraseRequiredError extends Error {
     super(message);
     this.name = 'SyncPassphraseRequiredError';
     this.hint = hint;
+  }
+}
+
+export class SyncConflictError extends Error {
+  readonly code = 'SYNC_CONFLICT' as const;
+  readonly conflicts: TripConflictItem[];
+
+  constructor(conflicts: TripConflictItem[], message?: string) {
+    super(
+      message ?? `检测到 ${conflicts.length} 个行程存在双端并发修改，请选择合并或保留方案`
+    );
+    this.name = 'SyncConflictError';
+    this.conflicts = conflicts;
   }
 }
 
@@ -219,6 +235,7 @@ function resolveRemoteTripTargetPath(
 function formatSyncSummary(counts: {
   pushedTrips: number;
   pulledTrips: number;
+  mergedTrips: number;
   deletedLocalTrips: number;
   deletedRemoteTrips: number;
   uploadedBlobs: number;
@@ -226,6 +243,7 @@ function formatSyncSummary(counts: {
   prefsDirection: 'pushed' | 'pulled' | 'unchanged';
 }): string {
   const parts: string[] = [];
+  if (counts.mergedTrips > 0) parts.push(`合并 ${counts.mergedTrips} 个并发行程`);
   if (counts.pushedTrips > 0) parts.push(`上传 ${counts.pushedTrips} 份行程`);
   if (counts.pulledTrips > 0) parts.push(`拉取 ${counts.pulledTrips} 份行程`);
   if (counts.deletedLocalTrips > 0) parts.push(`清理本机 ${counts.deletedLocalTrips} 份已删行程`);
@@ -239,10 +257,15 @@ function formatSyncSummary(counts: {
 
 export async function syncWorkspaceWithGitHub(
   config: GitHubSyncConfig,
-  options?: { passphrase?: string; onProgress?: (stage: string) => void }
+  options?: {
+    passphrase?: string;
+    resolutions?: Record<string, ConflictResolutionChoice>;
+    onProgress?: (stage: string) => void;
+  }
 ): Promise<WorkspaceSyncResult> {
   const onProgress = options?.onProgress;
   const passphrase = options?.passphrase?.trim() || undefined;
+  const resolutions = options?.resolutions;
 
   if (!config.owner.trim() || !config.repo.trim() || !config.token.trim()) {
     throw new Error('请填写完整的 Owner、Repo 与 Fine-grained PAT');
@@ -330,7 +353,6 @@ export async function syncWorkspaceWithGitHub(
 
   if (remoteManifest && compareIso(remotePrefTs, localPrefTs) > 0) {
     finalPreferences = sanitizePreferences(remoteManifest.preferences, localPrefs);
-    savePreferences(finalPreferences);
     mergedPrefsUpdatedAt = remotePrefTs;
     prefsDirection = 'pulled';
   } else if (!remoteManifest || compareIso(localPrefTs, remotePrefTs) > 0) {
@@ -391,31 +413,169 @@ export async function syncWorkspaceWithGitHub(
 
   let pushedTrips = 0;
   let pulledTrips = 0;
+  let mergedTrips = 0;
   let deletedLocalTrips = 0;
   let deletedRemoteTrips = 0;
 
-  // 3a. Evaluate remote trips against tombstones & local copies
-  for (const [tripId, remote] of remoteTripMap.entries()) {
+  const pushTripToRemote = async (
+    tripId: string,
+    tripToPush: Trip,
+    remote?: { trip: Trip; path: string; sha: string }
+  ): Promise<void> => {
+    const targetPath = resolveRemoteTripTargetPath(
+      tripId,
+      mergedTripPaths[tripId] ?? remote?.path,
+      config.encryptBeforePush
+    );
+
+    const contentText = config.encryptBeforePush
+      ? JSON.stringify(await encryptPayload(tripToPush, passphrase!), null, 2)
+      : JSON.stringify(tripToPush, null, 2);
+
+    await putGitHubFileBase64(
+      config,
+      targetPath,
+      encodeContentBase64(contentText),
+      buildCommitMessage(`sync: update trip ${tripId}`),
+      targetPath === remote?.path ? remote.sha : undefined
+    );
+
+    if (remote && remote.path !== targetPath) {
+      await deleteGitHubFile(
+        config,
+        remote.path,
+        buildCommitMessage(`sync: replace trip file ${tripId}`),
+        remote.sha
+      ).catch(() => {});
+    }
+
+    mergedTripPaths[tripId] = targetPath;
+    manifestDirty = true;
+  };
+
+  // 3a. Pre-scan all non-demo trips for concurrent offline edits before mutating anything
+  const allTripIds = Array.from(new Set([...localTripMap.keys(), ...remoteTripMap.keys()]));
+  const conflicts: TripConflictItem[] = [];
+  const resolvedMerges = new Map<string, { choice: ConflictResolutionChoice; mergedTrip: Trip }>();
+
+  for (const tripId of allTripIds) {
+    const local = localTripMap.get(tripId);
+    const remote = remoteTripMap.get(tripId);
+    if (!local || !remote) continue;
+
     const deletedAt = mergedDeletedTrips[tripId];
-    if (deletedAt && compareIso(deletedAt, remote.trip.updatedAt) > 0) {
+    if (
+      deletedAt &&
+      (compareIso(deletedAt, local.updatedAt) > 0 ||
+        compareIso(deletedAt, remote.trip.updatedAt) > 0)
+    ) {
+      continue;
+    }
+
+    if (compareIso(local.updatedAt, remote.trip.updatedAt) === 0) {
+      continue;
+    }
+
+    const baseTs = localMeta.syncedTripUpdatedAt?.[tripId];
+    const isFastForwardPush =
+      Boolean(baseTs) &&
+      compareIso(remote.trip.updatedAt, baseTs) <= 0 &&
+      compareIso(local.updatedAt, baseTs) > 0;
+    const isFastForwardPull =
+      Boolean(baseTs) &&
+      compareIso(local.updatedAt, baseTs) <= 0 &&
+      compareIso(remote.trip.updatedAt, baseTs) > 0;
+
+    if (isFastForwardPush || isFastForwardPull) {
+      continue;
+    }
+
+    const bothAdvancedPastBase =
+      Boolean(baseTs) &&
+      compareIso(local.updatedAt, baseTs) > 0 &&
+      compareIso(remote.trip.updatedAt, baseTs) > 0;
+    const unbaselinedDiff = !baseTs && hasSubstantiveTripDiff(local, remote.trip);
+
+    if (bothAdvancedPastBase || unbaselinedDiff) {
+      const smart = mergeTripsSmart(local, remote.trip, localMeta.dirtySections?.[tripId]);
+      const choice = resolutions?.[tripId];
+      if (!choice) {
+        conflicts.push({
+          tripId,
+          title: local.title || remote.trip.title,
+          localUpdatedAt: local.updatedAt,
+          remoteUpdatedAt: remote.trip.updatedAt,
+          localSummary: smart.localSummary,
+          remoteSummary: smart.remoteSummary,
+          mergePreviewSummary: smart.mergePreviewSummary,
+          localTrip: local,
+          remoteTrip: remote.trip,
+          mergedTrip: smart.mergedTrip,
+          remotePath: remote.path,
+        });
+      } else {
+        resolvedMerges.set(tripId, { choice, mergedTrip: smart.mergedTrip });
+      }
+    }
+  }
+
+  if (conflicts.length > 0) {
+    throw new SyncConflictError(conflicts);
+  }
+
+  // Persist pulled preferences only after conflict scan passes so canceling has zero side effects
+  if (prefsDirection === 'pulled') {
+    savePreferences(finalPreferences);
+  }
+
+  // 3b. Execute tombstones, fast-forwards, and confirmed conflict resolutions
+  for (const tripId of allTripIds) {
+    let local = localTripMap.get(tripId);
+    let remote = remoteTripMap.get(tripId);
+    const deletedAt = mergedDeletedTrips[tripId];
+
+    // Check remote deletion tombstone
+    if (remote && deletedAt && compareIso(deletedAt, remote.trip.updatedAt) > 0) {
       await deleteGitHubFile(
         config,
         remote.path,
         buildCommitMessage(`sync: remove deleted trip ${tripId}`),
         remote.sha
       );
+      remoteTripMap.delete(tripId);
+      remote = undefined;
       delete mergedTripPaths[tripId];
       deletedRemoteTrips++;
       manifestDirty = true;
-      continue;
-    }
-    if (deletedAt && compareIso(remote.trip.updatedAt, deletedAt) >= 0) {
-      delete mergedDeletedTrips[tripId];
-      manifestDirty = true;
     }
 
-    const local = localTripMap.get(tripId);
-    if (!local || compareIso(remote.trip.updatedAt, local.updatedAt) > 0) {
+    // Check local deletion tombstone
+    if (local && deletedAt && compareIso(deletedAt, local.updatedAt) > 0) {
+      await deleteTrip(tripId);
+      localTripMap.delete(tripId);
+      local = undefined;
+      deletedLocalTrips++;
+    }
+
+    // Clear stale tombstone if surviving copy is newer than deletion
+    if (deletedAt) {
+      const survivingTs =
+        local && remote
+          ? compareIso(local.updatedAt, remote.trip.updatedAt) >= 0
+            ? local.updatedAt
+            : remote.trip.updatedAt
+          : (local?.updatedAt ?? remote?.trip.updatedAt);
+      if (survivingTs && compareIso(survivingTs, deletedAt) >= 0) {
+        delete mergedDeletedTrips[tripId];
+        manifestDirty = true;
+      }
+    }
+
+    if (!local && !remote) {
+      continue;
+    }
+
+    if (!local && remote) {
       await saveTrip(remote.trip, { preserveUpdatedAt: true });
       localTripMap.set(tripId, remote.trip);
       if (mergedTripPaths[tripId] !== remote.path) {
@@ -423,59 +583,63 @@ export async function syncWorkspaceWithGitHub(
         manifestDirty = true;
       }
       pulledTrips++;
-    } else if (mergedTripPaths[tripId] !== remote.path) {
-      mergedTripPaths[tripId] = remote.path;
-      manifestDirty = true;
-    }
-  }
-
-  // 3b. Evaluate local non-demo trips against tombstones & remote copies
-  for (const [tripId, localTrip] of Array.from(localTripMap.entries())) {
-    const deletedAt = mergedDeletedTrips[tripId];
-    if (deletedAt && compareIso(deletedAt, localTrip.updatedAt) > 0) {
-      await deleteTrip(tripId);
-      localTripMap.delete(tripId);
-      deletedLocalTrips++;
       continue;
     }
-    if (deletedAt && compareIso(localTrip.updatedAt, deletedAt) >= 0) {
-      delete mergedDeletedTrips[tripId];
+
+    if (local && !remote) {
+      await pushTripToRemote(tripId, local, undefined);
+      pushedTrips++;
+      continue;
+    }
+
+    // Both local and remote exist
+    const currentLocal = local!;
+    const currentRemote = remote!;
+    if (mergedTripPaths[tripId] !== currentRemote.path) {
+      mergedTripPaths[tripId] = currentRemote.path;
       manifestDirty = true;
     }
 
-    const remote = remoteTripMap.get(tripId);
-    if (!remote || compareIso(localTrip.updatedAt, remote.trip.updatedAt) > 0) {
-      const targetPath = resolveRemoteTripTargetPath(
-        tripId,
-        mergedTripPaths[tripId] ?? remote?.path,
-        config.encryptBeforePush
-      );
-
-      const contentText = config.encryptBeforePush
-        ? JSON.stringify(await encryptPayload(localTrip, passphrase!), null, 2)
-        : JSON.stringify(localTrip, null, 2);
-
-      await putGitHubFileBase64(
-        config,
-        targetPath,
-        encodeContentBase64(contentText),
-        buildCommitMessage(`sync: update trip ${tripId}`),
-        targetPath === remote?.path ? remote.sha : undefined
-      );
-
-      // Clean up previous file if extension changed (e.g., plain <-> encrypted)
-      if (remote && remote.path !== targetPath) {
-        await deleteGitHubFile(
-          config,
-          remote.path,
-          buildCommitMessage(`sync: replace trip file ${tripId}`),
-          remote.sha
-        ).catch(() => {});
+    const resolved = resolvedMerges.get(tripId);
+    if (resolved) {
+      if (resolved.choice === 'merge') {
+        await saveTrip(resolved.mergedTrip, { preserveUpdatedAt: true });
+        localTripMap.set(tripId, resolved.mergedTrip);
+        await pushTripToRemote(tripId, resolved.mergedTrip, currentRemote);
+        mergedTrips++;
+      } else if (resolved.choice === 'local') {
+        await pushTripToRemote(tripId, currentLocal, currentRemote);
+        pushedTrips++;
+      } else {
+        await saveTrip(currentRemote.trip, { preserveUpdatedAt: true });
+        localTripMap.set(tripId, currentRemote.trip);
+        pulledTrips++;
       }
+      continue;
+    }
 
-      mergedTripPaths[tripId] = targetPath;
+    const cmp = compareIso(currentLocal.updatedAt, currentRemote.trip.updatedAt);
+    if (cmp === 0) {
+      continue;
+    }
+
+    const baseTs = localMeta.syncedTripUpdatedAt?.[tripId];
+    const isFastForwardPush =
+      Boolean(baseTs) &&
+      compareIso(currentRemote.trip.updatedAt, baseTs) <= 0 &&
+      compareIso(currentLocal.updatedAt, baseTs) > 0;
+    const isFastForwardPull =
+      Boolean(baseTs) &&
+      compareIso(currentLocal.updatedAt, baseTs) <= 0 &&
+      compareIso(currentRemote.trip.updatedAt, baseTs) > 0;
+
+    if (isFastForwardPush || (!isFastForwardPull && cmp > 0)) {
+      await pushTripToRemote(tripId, currentLocal, currentRemote);
       pushedTrips++;
-      manifestDirty = true;
+    } else {
+      await saveTrip(currentRemote.trip, { preserveUpdatedAt: true });
+      localTripMap.set(tripId, currentRemote.trip);
+      pulledTrips++;
     }
   }
 
@@ -691,6 +855,7 @@ export async function syncWorkspaceWithGitHub(
     !remoteManifest ||
     manifestDirty ||
     pushedTrips > 0 ||
+    mergedTrips > 0 ||
     deletedRemoteTrips > 0 ||
     uploadedBlobs > 0 ||
     prefsDirection === 'pushed' ||
@@ -738,6 +903,7 @@ export async function syncWorkspaceWithGitHub(
   const summary = formatSyncSummary({
     pushedTrips,
     pulledTrips,
+    mergedTrips,
     deletedLocalTrips,
     deletedRemoteTrips,
     uploadedBlobs,
@@ -745,10 +911,18 @@ export async function syncWorkspaceWithGitHub(
     prefsDirection,
   });
 
+  const nextSyncedTripUpdatedAt: Record<string, string> = {};
+  for (const [tripId, trip] of localTripMap.entries()) {
+    nextSyncedTripUpdatedAt[tripId] = trip.updatedAt;
+  }
+
   saveWorkspaceMeta({
     preferencesUpdatedAt: mergedPrefsUpdatedAt,
+    lastSyncedPreferencesAt: mergedPrefsUpdatedAt,
     deletedTrips: mergedDeletedTrips,
     tripPaths: mergedTripPaths,
+    syncedTripUpdatedAt: nextSyncedTripUpdatedAt,
+    dirtySections: {},
     lastSyncedAt: syncedAt,
     lastSyncSummary: summary,
   });
@@ -756,6 +930,7 @@ export async function syncWorkspaceWithGitHub(
   return {
     pushedTrips,
     pulledTrips,
+    mergedTrips,
     deletedLocalTrips,
     deletedRemoteTrips,
     uploadedBlobs,

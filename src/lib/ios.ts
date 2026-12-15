@@ -5,6 +5,7 @@ import type {
   ThemeMode,
   ThemePaletteId,
   Trip,
+  TripDirtySection,
   WorkspaceSyncLocalMeta,
 } from '../types/trip';
 
@@ -51,6 +52,16 @@ export function saveActiveTripId(id: string): void {
   localStorage.setItem(ACTIVE_TRIP_KEY, id);
 }
 
+const VALID_DIRTY_SECTIONS: ReadonlySet<string> = new Set<TripDirtySection>([
+  'itinerary',
+  'checklists',
+  'vault',
+  'expenses',
+  'journal',
+  'budget',
+  'meta',
+]);
+
 function sanitizeStringRecord(input: unknown): Record<string, string> {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     return {};
@@ -64,12 +75,47 @@ function sanitizeStringRecord(input: unknown): Record<string, string> {
   return out;
 }
 
+function sanitizeDirtySectionsRecord(input: unknown): Record<string, TripDirtySection[]> {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    return {};
+  }
+  const out: Record<string, TripDirtySection[]> = {};
+  for (const [tripId, list] of Object.entries(input as Record<string, unknown>)) {
+    if (!tripId.trim() || !Array.isArray(list)) continue;
+    const cleaned = Array.from(
+      new Set(
+        list.filter(
+          (item): item is TripDirtySection =>
+            typeof item === 'string' && VALID_DIRTY_SECTIONS.has(item)
+        )
+      )
+    );
+    if (cleaned.length > 0) {
+      out[tripId] = cleaned;
+    }
+  }
+  return out;
+}
+
+function isIsoLaterThan(candidate?: string, baseline?: string): boolean {
+  if (!candidate) return false;
+  if (!baseline) return true;
+  const tc = Date.parse(candidate);
+  const tb = Date.parse(baseline);
+  if (!Number.isNaN(tc) && !Number.isNaN(tb)) {
+    return tc > tb;
+  }
+  return candidate > baseline;
+}
+
 // Local workspace sync metadata only — strictly excludes GitHub PAT or credentials.
 export function loadWorkspaceMeta(): WorkspaceSyncLocalMeta {
   const fallback: WorkspaceSyncLocalMeta = {
     preferencesUpdatedAt: '',
     deletedTrips: {},
     tripPaths: {},
+    syncedTripUpdatedAt: {},
+    dirtySections: {},
   };
   try {
     const raw = localStorage.getItem(WORKSPACE_META_KEY);
@@ -86,6 +132,12 @@ export function loadWorkspaceMeta(): WorkspaceSyncLocalMeta {
       lastSyncedAt: typeof parsed.lastSyncedAt === 'string' ? parsed.lastSyncedAt : undefined,
       lastSyncSummary:
         typeof parsed.lastSyncSummary === 'string' ? parsed.lastSyncSummary : undefined,
+      syncedTripUpdatedAt: sanitizeStringRecord(parsed.syncedTripUpdatedAt),
+      lastSyncedPreferencesAt:
+        typeof parsed.lastSyncedPreferencesAt === 'string'
+          ? parsed.lastSyncedPreferencesAt
+          : undefined,
+      dirtySections: sanitizeDirtySectionsRecord(parsed.dirtySections),
     };
   } catch {
     return fallback;
@@ -93,14 +145,90 @@ export function loadWorkspaceMeta(): WorkspaceSyncLocalMeta {
 }
 
 export function saveWorkspaceMeta(meta: WorkspaceSyncLocalMeta): void {
+  const safeSyncedUpdatedAt = sanitizeStringRecord(meta.syncedTripUpdatedAt);
+  const safeDirtySections = sanitizeDirtySectionsRecord(meta.dirtySections);
   const safePayload: WorkspaceSyncLocalMeta = {
     preferencesUpdatedAt: typeof meta.preferencesUpdatedAt === 'string' ? meta.preferencesUpdatedAt : '',
     deletedTrips: sanitizeStringRecord(meta.deletedTrips),
     tripPaths: sanitizeStringRecord(meta.tripPaths),
     ...(meta.lastSyncedAt ? { lastSyncedAt: meta.lastSyncedAt } : {}),
     ...(meta.lastSyncSummary ? { lastSyncSummary: meta.lastSyncSummary } : {}),
+    ...(Object.keys(safeSyncedUpdatedAt).length > 0
+      ? { syncedTripUpdatedAt: safeSyncedUpdatedAt }
+      : {}),
+    ...(meta.lastSyncedPreferencesAt
+      ? { lastSyncedPreferencesAt: meta.lastSyncedPreferencesAt }
+      : {}),
+    ...(Object.keys(safeDirtySections).length > 0
+      ? { dirtySections: safeDirtySections }
+      : {}),
   };
   localStorage.setItem(WORKSPACE_META_KEY, JSON.stringify(safePayload));
+}
+
+export function markTripDirty(tripId: string, sections: TripDirtySection[]): void {
+  if (!tripId || sections.length === 0) return;
+  const meta = loadWorkspaceMeta();
+  const prevList = meta.dirtySections?.[tripId] ?? [];
+  const merged = Array.from(new Set([...prevList, ...sections]));
+  saveWorkspaceMeta({
+    ...meta,
+    dirtySections: {
+      ...(meta.dirtySections ?? {}),
+      [tripId]: merged,
+    },
+  });
+}
+
+export function clearTripDirty(tripId: string, syncedUpdatedAt?: string): void {
+  if (!tripId) return;
+  const meta = loadWorkspaceMeta();
+  const nextDirty = { ...(meta.dirtySections ?? {}) };
+  delete nextDirty[tripId];
+  const nextSynced = { ...(meta.syncedTripUpdatedAt ?? {}) };
+  if (syncedUpdatedAt) {
+    nextSynced[tripId] = syncedUpdatedAt;
+  }
+  saveWorkspaceMeta({
+    ...meta,
+    dirtySections: nextDirty,
+    syncedTripUpdatedAt: nextSynced,
+  });
+}
+
+export function computeUnsyncedCount(
+  trips: Trip[],
+  meta: WorkspaceSyncLocalMeta,
+  hasSyncConfig: boolean
+): number {
+  if (!hasSyncConfig) return 0;
+
+  let count = 0;
+  const syncedMap = meta.syncedTripUpdatedAt ?? {};
+  const dirtyMap = meta.dirtySections ?? {};
+
+  for (const trip of trips) {
+    if (trip.isDemo) continue;
+    const baseline = syncedMap[trip.id];
+    const hasDirty = (dirtyMap[trip.id]?.length ?? 0) > 0;
+    if (hasDirty || trip.updatedAt !== baseline) {
+      count += 1;
+    }
+  }
+
+  if (isIsoLaterThan(meta.preferencesUpdatedAt, meta.lastSyncedPreferencesAt || '')) {
+    count += 1;
+  }
+
+  const lastSyncCutoff = meta.lastSyncedAt || '';
+  const hasUnsyncedDeletion = Object.values(meta.deletedTrips).some((deletedAt) =>
+    isIsoLaterThan(deletedAt, lastSyncCutoff)
+  );
+  if (hasUnsyncedDeletion) {
+    count += 1;
+  }
+
+  return count;
 }
 
 export function touchPreferencesUpdatedAt(): string {

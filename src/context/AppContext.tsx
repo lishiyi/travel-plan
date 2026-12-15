@@ -4,15 +4,19 @@ import type { SearchTarget } from '../lib/search';
 import { createDemoTrip } from '../data/demoTrip';
 import { deriveThemeTokens } from '../lib/color';
 import { deleteTrip, getAllTrips, saveTrip } from '../lib/db';
+import { loadGitHubSyncConfig } from '../lib/githubSync';
 import {
   checkForDeltaUpdate,
   clearTripDeleted,
+  computeUnsyncedCount,
   copyToClipboard,
   generateId,
   getCurrentBuildId,
   isSafeToAutoReload,
   loadActiveTripId,
   loadPreferences,
+  loadWorkspaceMeta,
+  markTripDirty,
   prewarmDeltaInServiceWorker,
   recordTripDeleted,
   saveActiveTripId,
@@ -20,6 +24,7 @@ import {
   touchPreferencesUpdatedAt,
   type VersionManifest,
 } from '../lib/ios';
+import { detectChangedSections } from '../lib/tripMerge';
 
 export type TabKey = 'itinerary' | 'checklists' | 'vault' | 'tools' | 'trips';
 export type ChecklistTabMode = 'preTrip' | 'packing';
@@ -86,6 +91,13 @@ interface AppContextValue {
   applyPendingUpdate: () => Promise<void>;
   checkingUpdate: boolean;
   checkForUpdatesNow: () => Promise<UpdateCheckOutcome>;
+  unsyncedCount: number;
+  refreshUnsyncedCount: () => void;
+}
+
+function hasCompleteSyncConfig(): boolean {
+  const cfg = loadGitHubSyncConfig();
+  return Boolean(cfg.owner.trim() && cfg.repo.trim() && cfg.token.trim());
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -120,10 +132,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [toast, setToast] = useState<ToastState | null>(null);
   const [pendingUpdate, setPendingUpdate] = useState<VersionManifest | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [unsyncedCount, setUnsyncedCount] = useState(0);
   const toastTimerRef = useRef<number | null>(null);
   const activeTabRef = useRef<TabKey>(activeTab);
+  const tripsRef = useRef<Trip[]>(trips);
   const lastAutoCheckRef = useRef<number>(0);
   const updateInFlightRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    tripsRef.current = trips;
+    setUnsyncedCount(computeUnsyncedCount(trips, loadWorkspaceMeta(), hasCompleteSyncConfig()));
+  }, [trips]);
+
+  const refreshUnsyncedCount = useCallback(() => {
+    setUnsyncedCount(
+      computeUnsyncedCount(tripsRef.current, loadWorkspaceMeta(), hasCompleteSyncConfig())
+    );
+  }, []);
 
   useEffect(() => {
     activeTabRef.current = activeTab;
@@ -370,22 +395,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     root.dataset.colorStyle = preferences.colorStyle;
   }, [activeTrip?.accentColor, preferences.paletteId, preferences.colorStyle, resolvedDark]);
 
-  const updatePreferences = useCallback((patch: Partial<AppPreferences>) => {
-    setPreferences((prev) => {
-      const next = { ...prev, ...patch };
-      savePreferences(next);
-      return next;
-    });
-    touchPreferencesUpdatedAt();
-  }, []);
+  const updatePreferences = useCallback(
+    (patch: Partial<AppPreferences>) => {
+      setPreferences((prev) => {
+        const next = { ...prev, ...patch };
+        savePreferences(next);
+        return next;
+      });
+      touchPreferencesUpdatedAt();
+      refreshUnsyncedCount();
+    },
+    [refreshUnsyncedCount]
+  );
 
-  const selectTrip = useCallback((tripId: string) => {
-    setActiveTripId(tripId);
-    saveActiveTripId(tripId);
-    setPendingNavTarget(null);
-    setIsSearchOpen(false);
-    touchPreferencesUpdatedAt();
-  }, []);
+  const selectTrip = useCallback(
+    (tripId: string) => {
+      setActiveTripId(tripId);
+      saveActiveTripId(tripId);
+      setPendingNavTarget(null);
+      setIsSearchOpen(false);
+      touchPreferencesUpdatedAt();
+      refreshUnsyncedCount();
+    },
+    [refreshUnsyncedCount]
+  );
 
   const updateActiveTrip = useCallback(
     (updater: (prev: Trip) => Trip) => {
@@ -393,10 +426,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const idx = prevTrips.findIndex((t) => t.id === (activeTripId ?? prevTrips[0]?.id));
         if (idx === -1) return prevTrips;
         const current = prevTrips[idx];
+        const nextDraft = updater(current);
         const updated: Trip = {
-          ...updater(current),
+          ...nextDraft,
           updatedAt: new Date().toISOString(),
         };
+        if (!updated.isDemo) {
+          const changedSections = detectChangedSections(current, updated);
+          if (changedSections.length > 0) {
+            markTripDirty(updated.id, changedSections);
+          }
+        }
         void saveTrip(updated);
         const copy = [...prevTrips];
         copy[idx] = updated;
@@ -458,6 +498,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!existing) return;
     const nextStatus = existing.status === 'archived' ? 'upcoming' : 'archived';
     const updated: Trip = { ...existing, status: nextStatus, updatedAt: new Date().toISOString() };
+    if (!updated.isDemo) {
+      markTripDirty(updated.id, ['meta']);
+    }
     await saveTrip(updated);
     const refreshed = await getAllTrips();
     setTrips(refreshed);
@@ -487,6 +530,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       saveActiveTripId(chosen.id);
     }
     setPreferences(loadPreferences());
+    setUnsyncedCount(computeUnsyncedCount(all, loadWorkspaceMeta(), hasCompleteSyncConfig()));
   }, []);
 
   const jumpToHotelInVault = useCallback((hotelId: string) => {
@@ -554,6 +598,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     applyPendingUpdate,
     checkingUpdate,
     checkForUpdatesNow,
+    unsyncedCount,
+    refreshUnsyncedCount,
   };
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

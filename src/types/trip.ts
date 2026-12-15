@@ -370,17 +370,46 @@ export interface WorkspaceBackupBundle {
   }>;
 }
 
+export type TripDirtySection =
+  | 'itinerary'
+  | 'checklists'
+  | 'vault'
+  | 'expenses'
+  | 'journal'
+  | 'budget'
+  | 'meta';
+
+export type ConflictResolutionChoice = 'merge' | 'local' | 'remote';
+
+export interface TripConflictItem {
+  tripId: string;
+  title: string;
+  localUpdatedAt: string;
+  remoteUpdatedAt: string;
+  localSummary: string[];
+  remoteSummary: string[];
+  mergePreviewSummary: string[];
+  localTrip: Trip;
+  remoteTrip: Trip;
+  mergedTrip: Trip;
+  remotePath: string;
+}
+
 export interface WorkspaceSyncLocalMeta {
   preferencesUpdatedAt: string;
   deletedTrips: Record<string, string>;
   tripPaths: Record<string, string>;
   lastSyncedAt?: string;
   lastSyncSummary?: string;
+  syncedTripUpdatedAt?: Record<string, string>;
+  lastSyncedPreferencesAt?: string;
+  dirtySections?: Record<string, TripDirtySection[]>;
 }
 
 export interface WorkspaceSyncResult {
   pushedTrips: number;
   pulledTrips: number;
+  mergedTrips?: number;
   deletedLocalTrips: number;
   deletedRemoteTrips: number;
   uploadedBlobs: number;
