@@ -3,6 +3,7 @@ import {
   ArrowDown,
   ArrowLeftRight,
   ArrowUp,
+  BookmarkPlus,
   ChevronDown,
   GitBranch,
   Plus,
@@ -24,11 +25,13 @@ export interface ActivityEditSheetProps {
   onClose: () => void;
   dayNumber: number;
   dayDate: string;
+  days: Array<{ dayNumber: number; date: string; weekday: string; title: string }>;
   activity: Activity | null;
   activityIndex: number;
   totalActivities: number;
-  onSave: (activity: Activity, isNew: boolean) => void;
+  onSave: (activity: Activity, isNew: boolean, targetDayNumber: number) => void;
   onMove?: (direction: 'up' | 'down') => void;
+  onMoveToWishlist?: (activity: Activity) => void;
   onDelete?: (activityId: string) => void;
   onNotify?: (message: string, tone?: 'default' | 'success' | 'error') => void;
 }
@@ -249,11 +252,13 @@ export const ActivityEditSheet: React.FC<ActivityEditSheetProps> = ({
   onClose,
   dayNumber,
   dayDate,
+  days,
   activity,
   activityIndex,
   totalActivities,
   onSave,
   onMove,
+  onMoveToWishlist,
   onDelete,
   onNotify,
 }) => {
@@ -261,6 +266,7 @@ export const ActivityEditSheet: React.FC<ActivityEditSheetProps> = ({
   const [draft, setDraft] = useState<ActivityDraft>(() =>
     activity ? activityToDraft(activity) : createEmptyDraft()
   );
+  const [selectedDayNumber, setSelectedDayNumber] = useState<number>(dayNumber);
   const [expandedAltIds, setExpandedAltIds] = useState<Record<string, boolean>>({});
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -274,13 +280,14 @@ export const ActivityEditSheet: React.FC<ActivityEditSheetProps> = ({
 
     if (justOpened || switchedTarget) {
       setDraft(activity ? activityToDraft(activity) : createEmptyDraft());
+      setSelectedDayNumber(dayNumber);
       setExpandedAltIds({});
       setFormError(null);
     }
 
     prevOpenRef.current = open;
     prevActivityIdRef.current = currentId;
-  }, [open, activity]);
+  }, [open, activity, dayNumber]);
 
   const updateField = <K extends keyof ActivityDraft>(key: K, value: ActivityDraft[K]) => {
     setFormError(null);
@@ -377,12 +384,17 @@ export const ActivityEditSheet: React.FC<ActivityEditSheetProps> = ({
     }
 
     const finalActivity = draftToActivity(draft);
-    onSave(finalActivity, !isEditMode);
+    onSave(finalActivity, !isEditMode, selectedDayNumber);
   };
 
-  const canMoveUp = isEditMode && Boolean(onMove) && activityIndex > 0;
+  const isMovingAcrossDays = isEditMode && selectedDayNumber !== dayNumber;
+  const canMoveUp = isEditMode && Boolean(onMove) && activityIndex > 0 && !isMovingAcrossDays;
   const canMoveDown =
-    isEditMode && Boolean(onMove) && activityIndex >= 0 && activityIndex < totalActivities - 1;
+    isEditMode &&
+    Boolean(onMove) &&
+    activityIndex >= 0 &&
+    activityIndex < totalActivities - 1 &&
+    !isMovingAcrossDays;
 
   return (
     <BottomSheet
@@ -394,30 +406,37 @@ export const ActivityEditSheet: React.FC<ActivityEditSheetProps> = ({
       <form onSubmit={handleSubmit} className="space-y-4">
         {/* Edit-Mode Quick Reorder Bar */}
         {isEditMode && onMove && totalActivities > 1 && (
-          <div className="flex items-center justify-between gap-2 p-2.5 rounded-2xl bg-black/[0.03] dark:bg-white/[0.05] border border-black/[0.05] dark:border-white/[0.07]">
-            <span className="text-xs font-medium text-[#5B6472] dark:text-[#9CA3AF] pl-1 tabular-nums">
-              当日顺序 · 第 {activityIndex + 1}/{totalActivities} 项
-            </span>
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                disabled={!canMoveUp}
-                onClick={() => onMove('up')}
-                className="min-h-[44px] px-3 rounded-xl text-xs font-semibold flex items-center gap-1 bg-white dark:bg-[#161A22] border border-black/10 dark:border-white/10 text-[#14181F] dark:text-[#F3F4F6] disabled:opacity-40 active:scale-[0.98] transition-all"
-              >
-                <ArrowUp className="w-3.5 h-3.5" />
-                上移
-              </button>
-              <button
-                type="button"
-                disabled={!canMoveDown}
-                onClick={() => onMove('down')}
-                className="min-h-[44px] px-3 rounded-xl text-xs font-semibold flex items-center gap-1 bg-white dark:bg-[#161A22] border border-black/10 dark:border-white/10 text-[#14181F] dark:text-[#F3F4F6] disabled:opacity-40 active:scale-[0.98] transition-all"
-              >
-                <ArrowDown className="w-3.5 h-3.5" />
-                下移
-              </button>
+          <div className="p-2.5 rounded-2xl bg-black/[0.03] dark:bg-white/[0.05] border border-black/[0.05] dark:border-white/[0.07] space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-[#5B6472] dark:text-[#9CA3AF] pl-1 tabular-nums">
+                当日顺序 · 第 {activityIndex + 1}/{totalActivities} 项
+              </span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={!canMoveUp}
+                  onClick={() => onMove('up')}
+                  className="min-h-[44px] px-3 rounded-xl text-xs font-semibold flex items-center gap-1 bg-white dark:bg-[#161A22] border border-black/10 dark:border-white/10 text-[#14181F] dark:text-[#F3F4F6] disabled:opacity-40 active:scale-[0.98] transition-all"
+                >
+                  <ArrowUp className="w-3.5 h-3.5" />
+                  上移
+                </button>
+                <button
+                  type="button"
+                  disabled={!canMoveDown}
+                  onClick={() => onMove('down')}
+                  className="min-h-[44px] px-3 rounded-xl text-xs font-semibold flex items-center gap-1 bg-white dark:bg-[#161A22] border border-black/10 dark:border-white/10 text-[#14181F] dark:text-[#F3F4F6] disabled:opacity-40 active:scale-[0.98] transition-all"
+                >
+                  <ArrowDown className="w-3.5 h-3.5" />
+                  下移
+                </button>
+              </div>
             </div>
+            {isMovingAcrossDays && (
+              <p className="text-xs text-[var(--accent-text)] pl-1">
+                保存后将按时间插入 Day {selectedDayNumber}
+              </p>
+            )}
           </div>
         )}
 
@@ -432,6 +451,34 @@ export const ActivityEditSheet: React.FC<ActivityEditSheetProps> = ({
 
         {/* Core Fields */}
         <div className="space-y-3">
+          {days.length > 1 && (
+            <div>
+              <label htmlFor="act-target-day" className={LABEL_CLS}>
+                所属日期
+              </label>
+              <select
+                id="act-target-day"
+                value={selectedDayNumber}
+                onChange={(e) => setSelectedDayNumber(Number(e.target.value))}
+                className={SELECT_CLS}
+              >
+                {days.map((d) => {
+                  const shortTitle =
+                    d.title.length > 12 ? `${d.title.slice(0, 12)}…` : d.title;
+                  return (
+                    <option key={d.dayNumber} value={d.dayNumber}>
+                      Day {d.dayNumber} · {d.date.slice(5)} {d.weekday} · {shortTitle}
+                    </option>
+                  );
+                })}
+              </select>
+              {isMovingAcrossDays && totalActivities <= 1 && (
+                <p className="mt-1 text-xs text-[var(--accent-text)]">
+                  保存后将按时间插入 Day {selectedDayNumber}
+                </p>
+              )}
+            </div>
+          )}
           <div className="grid grid-cols-2 gap-2.5">
             <div>
               <label htmlFor="act-time" className={LABEL_CLS}>
@@ -861,20 +908,38 @@ export const ActivityEditSheet: React.FC<ActivityEditSheetProps> = ({
               type="submit"
               className="col-span-2 min-h-[44px] px-4 rounded-xl bg-[var(--accent-btn)] text-white text-sm font-semibold shadow-sm active:scale-[0.98] transition-transform"
             >
-              {isEditMode ? '保存修改' : '添加到当日时间轴'}
+              {isEditMode
+                ? isMovingAcrossDays
+                  ? `保存并移至 Day ${selectedDayNumber}`
+                  : '保存修改'
+                : selectedDayNumber !== dayNumber
+                  ? `添加到 Day ${selectedDayNumber}`
+                  : '添加到当日时间轴'}
             </button>
           </div>
 
-          {isEditMode && onDelete && activity && (
-            <div className="pt-2 border-t border-black/[0.06] dark:border-white/[0.08]">
-              <button
-                type="button"
-                onClick={() => onDelete(activity.id)}
-                className="w-full min-h-[44px] px-4 rounded-xl bg-[var(--danger-soft)] text-[var(--danger-text)] border border-[var(--danger-border)] text-sm font-semibold flex items-center justify-center gap-1.5 active:scale-[0.98] transition-transform"
-              >
-                <Trash2 className="w-4 h-4" />
-                删除此活动
-              </button>
+          {isEditMode && activity && (onMoveToWishlist || onDelete) && (
+            <div className="pt-2 border-t border-black/[0.06] dark:border-white/[0.08] space-y-2">
+              {onMoveToWishlist && (
+                <button
+                  type="button"
+                  onClick={() => onMoveToWishlist(activity)}
+                  className="w-full min-h-[44px] px-4 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] border border-[var(--accent)]/25 text-sm font-semibold flex items-center justify-center gap-1.5 active:scale-[0.98] transition-transform"
+                >
+                  <BookmarkPlus className="w-4 h-4" />
+                  移入灵感池（暂不排期）
+                </button>
+              )}
+              {onDelete && (
+                <button
+                  type="button"
+                  onClick={() => onDelete(activity.id)}
+                  className="w-full min-h-[44px] px-4 rounded-xl bg-[var(--danger-soft)] text-[var(--danger-text)] border border-[var(--danger-border)] text-sm font-semibold flex items-center justify-center gap-1.5 active:scale-[0.98] transition-transform"
+                >
+                  <Trash2 className="w-4 h-4" />
+                  删除此活动
+                </button>
+              )}
             </div>
           )}
         </div>

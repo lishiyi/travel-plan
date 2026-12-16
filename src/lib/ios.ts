@@ -414,6 +414,84 @@ export function buildMapUrl(query: string, mapApp: MapAppPreference): string {
   return `https://www.google.com/maps/search/?api=1&query=${encoded}`;
 }
 
+export function buildDirectionsUrl(
+  origin: string,
+  destination: string,
+  mapApp: MapAppPreference
+): string {
+  const cleanOrigin = origin.trim();
+  const cleanDest = destination.trim();
+  if (mapApp === 'apple') {
+    return `maps://?saddr=${encodeURIComponent(cleanOrigin)}&daddr=${encodeURIComponent(cleanDest)}`;
+  }
+  return `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(cleanOrigin)}&destination=${encodeURIComponent(cleanDest)}`;
+}
+
+export function buildMultiStopRouteUrl(
+  stops: string[],
+  mapApp: MapAppPreference
+): { url: string; stopCount: number; truncatedCount: number; forcedGoogle: boolean } | null {
+  const clean: string[] = [];
+  for (const raw of stops) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    const prev = clean[clean.length - 1];
+    if (prev && prev.toLowerCase() === trimmed.toLowerCase()) continue;
+    clean.push(trimmed);
+  }
+
+  if (clean.length < 2) {
+    return null;
+  }
+
+  if (clean.length === 2) {
+    return {
+      url: buildDirectionsUrl(clean[0], clean[1], mapApp),
+      stopCount: 2,
+      truncatedCount: 0,
+      forcedGoogle: false,
+    };
+  }
+
+  const MAX_MULTI_STOPS = 11; // 1 origin + up to 9 waypoints + 1 destination
+  const used = clean.slice(0, MAX_MULTI_STOPS);
+  const truncatedCount = Math.max(0, clean.length - MAX_MULTI_STOPS);
+  const origin = used[0];
+  const destination = used[used.length - 1];
+  const waypoints = used.slice(1, -1);
+
+  const params = new URLSearchParams({
+    api: '1',
+    origin,
+    destination,
+  });
+  if (waypoints.length > 0) {
+    params.set('waypoints', waypoints.join('|'));
+  }
+
+  return {
+    url: `https://www.google.com/maps/dir/?${params.toString()}`,
+    stopCount: used.length,
+    truncatedCount,
+    forcedGoogle: mapApp === 'apple',
+  };
+}
+
+export function buildFlightStatusUrls(
+  flightNumber: string
+): { googleUrl: string; flightAwareUrl: string; normalizedCode: string } | null {
+  const trimmed = flightNumber.trim();
+  if (!/^[A-Za-z0-9]{2,3}\s*\d{1,4}$/.test(trimmed)) {
+    return null;
+  }
+  const normalizedCode = trimmed.replace(/\s+/g, '').toUpperCase();
+  return {
+    googleUrl: `https://www.google.com/search?q=${encodeURIComponent(`${normalizedCode} flight status`)}`,
+    flightAwareUrl: `https://www.flightaware.com/live/flight/${encodeURIComponent(normalizedCode)}`,
+    normalizedCode,
+  };
+}
+
 export function buildTelUrl(phone: string): string {
   return `tel:${phone.replace(/[^\d+*#]/g, '')}`;
 }

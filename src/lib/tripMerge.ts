@@ -11,6 +11,7 @@ import type {
   TripExpense,
   TripMeal,
   VaultDocument,
+  WishlistItem,
 } from '../types/trip';
 
 const SECTION_LABELS: Record<TripDirtySection, string> = {
@@ -52,6 +53,7 @@ function extractMetaSlice(trip: Trip) {
     title: trip.title,
     subtitle: trip.subtitle,
     destination: trip.destination,
+    coordinates: trip.coordinates,
     accentColor: trip.accentColor,
     startDate: trip.startDate,
     endDate: trip.endDate,
@@ -67,6 +69,7 @@ function applyMetaSlice(target: Trip, source: Trip): void {
   target.title = source.title;
   target.subtitle = source.subtitle;
   target.destination = source.destination;
+  target.coordinates = source.coordinates ? deepClone(source.coordinates) : undefined;
   target.accentColor = source.accentColor;
   target.startDate = source.startDate;
   target.endDate = source.endDate;
@@ -83,7 +86,9 @@ function applyMetaSlice(target: Trip, source: Trip): void {
  */
 export function detectChangedSections(prev: Trip, next: Trip): TripDirtySection[] {
   const changed: TripDirtySection[] = [];
-  if (!stableEqual(prev.days, next.days)) changed.push('itinerary');
+  if (!stableEqual(prev.days, next.days) || !stableEqual(prev.wishlist ?? [], next.wishlist ?? [])) {
+    changed.push('itinerary');
+  }
   if (!stableEqual(prev.checklists, next.checklists)) changed.push('checklists');
   if (!stableEqual(prev.vault, next.vault)) changed.push('vault');
   if (!stableEqual(prev.expenses, next.expenses)) changed.push('expenses');
@@ -978,16 +983,35 @@ export function mergeTripsSmart(
     packing: packingRes.merged,
   };
 
-  // 5. Days (activities, dailyCarry, meals, alerts, dayNotes)
+  // 5. Days (activities, dailyCarry, meals, alerts, dayNotes) & Wishlist
+  const itineraryDirty = dirtySet.has('itinerary');
   const daysRes = mergeDays(
     localTrip.days,
     remoteTrip.days,
     base?.days,
     localIsNewer,
-    dirtySet.has('itinerary'),
+    itineraryDirty,
     hasLocalDirtyInfo
   );
   mergedTrip.days = daysRes.merged;
+
+  const localWishlist = localTrip.wishlist ?? [];
+  const remoteWishlist = remoteTrip.wishlist ?? [];
+  const baseWishlist = base ? (base.wishlist ?? []) : undefined;
+  const wishlistPolicy = resolveSectionPreferLocal({
+    localChanged: baseWishlist !== undefined ? !stableEqual(localWishlist, baseWishlist) : null,
+    remoteChanged: baseWishlist !== undefined ? !stableEqual(remoteWishlist, baseWishlist) : null,
+    localIsNewer,
+    localDirty: itineraryDirty,
+    hasLocalDirtyInfo,
+  });
+  const wishlistRes = mergeByIdThreeWay<WishlistItem>(
+    localWishlist,
+    remoteWishlist,
+    baseWishlist,
+    wishlistPolicy
+  );
+  mergedTrip.wishlist = wishlistRes.merged;
 
   // Ensure merged timestamp is the latest of both sides and now
   const maxMs = Math.max(
@@ -1017,6 +1041,8 @@ export function mergeTripsSmart(
   if (daysRes.localAddedActs > 0) localSummary.push(`本机新增 ${daysRes.localAddedActs} 个行程活动`);
   if (daysRes.localDeletedActs > 0) localSummary.push(`本机删除 ${daysRes.localDeletedActs} 个行程活动`);
   if (daysRes.localAddedMeals > 0) localSummary.push(`本机新增 ${daysRes.localAddedMeals} 条餐饮安排`);
+  if (wishlistRes.localOnlyCount > 0) localSummary.push(`本机新增 ${wishlistRes.localOnlyCount} 条待定灵感`);
+  if (wishlistRes.localDeletedCount > 0) localSummary.push(`本机删除 ${wishlistRes.localDeletedCount} 条待定灵感`);
   const localChecklistAdded = preTripRes.localAddedItems + packingRes.localAddedItems;
   const localChecklistDeleted = preTripRes.localDeletedItems + packingRes.localDeletedItems;
   if (localChecklistAdded > 0) localSummary.push(`本机新增 ${localChecklistAdded} 项清单`);
@@ -1039,6 +1065,8 @@ export function mergeTripsSmart(
   if (daysRes.remoteAddedActs > 0) remoteSummary.push(`远端新增 ${daysRes.remoteAddedActs} 个行程活动`);
   if (daysRes.remoteDeletedActs > 0) remoteSummary.push(`远端删除 ${daysRes.remoteDeletedActs} 个行程活动`);
   if (daysRes.remoteAddedMeals > 0) remoteSummary.push(`远端新增 ${daysRes.remoteAddedMeals} 条餐饮安排`);
+  if (wishlistRes.remoteOnlyCount > 0) remoteSummary.push(`远端新增 ${wishlistRes.remoteOnlyCount} 条待定灵感`);
+  if (wishlistRes.remoteDeletedCount > 0) remoteSummary.push(`远端删除 ${wishlistRes.remoteDeletedCount} 条待定灵感`);
   const remoteChecklistAdded = preTripRes.remoteAddedItems + packingRes.remoteAddedItems;
   const remoteChecklistDeleted = preTripRes.remoteDeletedItems + packingRes.remoteDeletedItems;
   if (remoteChecklistAdded > 0) remoteSummary.push(`远端新增 ${remoteChecklistAdded} 项清单`);
@@ -1055,6 +1083,7 @@ export function mergeTripsSmart(
   const totalAddedExpenses = expensesRes.localAdded + expensesRes.remoteAdded;
   const totalAddedJournals = journalRes.localAdded + journalRes.remoteAdded;
   const totalAddedActs = daysRes.localAddedActs + daysRes.remoteAddedActs;
+  const totalAddedWishlist = wishlistRes.localOnlyCount + wishlistRes.remoteOnlyCount;
   const totalAddedChecklist = localChecklistAdded + remoteChecklistAdded;
   const totalDeleted =
     expensesRes.localDeleted +
@@ -1063,6 +1092,8 @@ export function mergeTripsSmart(
     journalRes.remoteDeleted +
     daysRes.localDeletedActs +
     daysRes.remoteDeletedActs +
+    wishlistRes.localDeletedCount +
+    wishlistRes.remoteDeletedCount +
     localChecklistDeleted +
     remoteChecklistDeleted +
     docsRes.localDeleted +
@@ -1078,6 +1109,7 @@ export function mergeTripsSmart(
   if (totalAddedExpenses > 0) preservedParts.push(`双方新增的 ${totalAddedExpenses} 笔支出`);
   if (totalAddedJournals > 0) preservedParts.push(`${totalAddedJournals} 条随手记`);
   if (totalAddedActs > 0) preservedParts.push(`${totalAddedActs} 个行程活动`);
+  if (totalAddedWishlist > 0) preservedParts.push(`${totalAddedWishlist} 条待定灵感`);
   if (totalAddedChecklist > 0) preservedParts.push(`${totalAddedChecklist} 项清单`);
 
   if (preservedParts.length > 0) {

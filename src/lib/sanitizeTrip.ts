@@ -129,6 +129,26 @@ export function sanitizeTripForSharing(
         stats.removedCodes += 1;
         flight.confirmationCode = '';
       }
+      if (flight.seat && flight.seat.trim()) {
+        stats.removedIdentityFields += 1;
+      }
+      delete flight.seat;
+      if (flight.gate && flight.gate.trim()) {
+        stats.removedIdentityFields += 1;
+      }
+      delete flight.gate;
+      if (flight.boardingTime && flight.boardingTime.trim()) {
+        stats.removedIdentityFields += 1;
+      }
+      delete flight.boardingTime;
+      if (flight.checkInCounter && flight.checkInCounter.trim()) {
+        stats.removedIdentityFields += 1;
+      }
+      delete flight.checkInCounter;
+      if (flight.baggageClaim && flight.baggageClaim.trim()) {
+        stats.removedIdentityFields += 1;
+      }
+      delete flight.baggageClaim;
     }
 
     // Hotels
@@ -248,6 +268,19 @@ export function sanitizeTripForSharing(
           collectSecret(meal.bookedUnder);
           stats.removedIdentityFields += 1;
           delete meal.bookedUnder;
+        }
+      }
+    }
+
+    // Wishlist links query-param stripping
+    if (sanitizedTrip.wishlist && sanitizedTrip.wishlist.length > 0) {
+      for (const item of sanitizedTrip.wishlist) {
+        if (item.links && item.links.length > 0) {
+          item.links = item.links.map((link) => {
+            const { url: cleanedUrl, stripped } = stripUrlQueryParams(link.url);
+            if (stripped) stats.removedIdentityFields += 1;
+            return { ...link, url: cleanedUrl };
+          });
         }
       }
     }
@@ -439,6 +472,28 @@ export function sanitizeTripForSharing(
         if (entry.title) entry.title = scrubKnownSecretsInString(entry.title, patterns);
         entry.content = scrubKnownSecretsInString(entry.content, patterns);
       }
+      if (sanitizedTrip.wishlist && sanitizedTrip.wishlist.length > 0) {
+        for (const item of sanitizedTrip.wishlist) {
+          item.title = scrubKnownSecretsInString(item.title, patterns);
+          if (item.summary) item.summary = scrubKnownSecretsInString(item.summary, patterns);
+          if (item.note) item.note = scrubKnownSecretsInString(item.note, patterns);
+          if (item.costNote) item.costNote = scrubKnownSecretsInString(item.costNote, patterns);
+          if (item.links) {
+            const safeLinks = [];
+            for (const link of item.links) {
+              if (containsKnownSecret(link.url, patterns)) {
+                stats.removedIdentityFields += 1;
+                continue;
+              }
+              safeLinks.push({
+                ...link,
+                label: scrubKnownSecretsInString(link.label, patterns),
+              });
+            }
+            item.links = safeLinks;
+          }
+        }
+      }
     }
   }
 
@@ -615,6 +670,20 @@ export function formatSanitizedItineraryText(sanitizedTrip: Trip): string {
       for (const pt of tip.points) {
         if (pt.trim()) lines.push(`- ${pt.trim()}`);
       }
+    }
+    lines.push('');
+  }
+
+  // Unscheduled wishlist
+  if (sanitizedTrip.wishlist && sanitizedTrip.wishlist.length > 0) {
+    lines.push('## ⭐ 待定灵感池');
+    for (const item of sanitizedTrip.wishlist) {
+      const areaPrefix = item.area?.trim() ? `[${item.area.trim()}] ` : '';
+      const locSuffix = item.location?.trim() ? `（${item.location.trim()}）` : '';
+      const meta = [item.summary?.trim(), item.note?.trim(), item.costNote?.trim()]
+        .filter(Boolean)
+        .join(' · ');
+      lines.push(`- ${areaPrefix}**${item.title}**${locSuffix}${meta ? `：${meta}` : ''}`);
     }
     lines.push('');
   }

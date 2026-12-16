@@ -4,8 +4,12 @@ import type {
   ActivityCategory,
   BookingStatus,
   TransportMode,
+  TripDay,
+  VaultHotel,
+  WishlistItem,
 } from '../types/trip';
 import { inferTransportMode } from './icons';
+import { generateId } from './ios';
 
 export interface ResolvedActivityView {
   title: string;
@@ -186,4 +190,100 @@ export function insertActivityByTime(activities: Activity[], nextActivity: Activ
     nextActivity,
     ...activities.slice(insertIdx),
   ];
+}
+
+export interface DayRouteStop {
+  id: string;
+  time: string;
+  title: string;
+  query: string;
+  completed: boolean;
+  isHotelStart: boolean;
+  isUsingAlternative?: boolean;
+  activeLabel?: string;
+}
+
+export function collectDayRouteStops(
+  day: TripDay,
+  dayHotel?: VaultHotel,
+  includeHotelStart = false
+): DayRouteStop[] {
+  const stops: DayRouteStop[] = [];
+
+  for (const act of day.activities) {
+    const view = resolveActivityView(act);
+    const query = (view.mapQuery || view.location || '').trim();
+    if (!query) continue;
+    const prev = stops[stops.length - 1];
+    if (prev && prev.query.toLowerCase() === query.toLowerCase()) continue;
+    stops.push({
+      id: act.id,
+      time: act.time,
+      title: view.title,
+      query,
+      completed: Boolean(act.completed),
+      isHotelStart: false,
+      isUsingAlternative: view.isUsingAlternative,
+      activeLabel: view.isUsingAlternative ? view.activeLabel : undefined,
+    });
+  }
+
+  if (includeHotelStart && dayHotel) {
+    const hotelQuery = (dayHotel.mapQuery || dayHotel.address || '').trim();
+    if (
+      hotelQuery &&
+      (stops.length === 0 || stops[0].query.toLowerCase() !== hotelQuery.toLowerCase())
+    ) {
+      stops.unshift({
+        id: `hotel-start-${dayHotel.id}`,
+        time: '出发',
+        title: dayHotel.name,
+        query: hotelQuery,
+        completed: false,
+        isHotelStart: true,
+      });
+    }
+  }
+
+  return stops;
+}
+
+export function wishlistItemToActivity(item: WishlistItem, time: string): Activity {
+  const trimmedSummary = item.summary?.trim() || '';
+  const trimmedNote = item.note?.trim() || '';
+  const summary = trimmedSummary || trimmedNote;
+  const details = trimmedSummary && trimmedNote ? [trimmedNote] : undefined;
+
+  return {
+    id: generateId('act'),
+    time: time.trim() || '14:00',
+    title: item.title.trim(),
+    location: item.location?.trim() || undefined,
+    mapQuery: (item.mapQuery || item.location)?.trim() || undefined,
+    category: item.category,
+    bookingStatus: 'planned',
+    costNote: item.costNote?.trim() || undefined,
+    summary,
+    details,
+    links: item.links && item.links.length > 0 ? item.links.map((lk) => ({ ...lk })) : undefined,
+    completed: false,
+  };
+}
+
+export function activityToWishlistItem(activity: Activity): WishlistItem {
+  const view = resolveActivityView(activity);
+  const detailsNote = view.details && view.details.length > 0 ? view.details.join('\n') : undefined;
+
+  return {
+    id: generateId('wish'),
+    title: view.title.trim(),
+    category: view.category,
+    location: view.location?.trim() || undefined,
+    mapQuery: (view.mapQuery || view.location)?.trim() || undefined,
+    costNote: view.costNote?.trim() || undefined,
+    summary: view.summary?.trim() || undefined,
+    note: detailsNote,
+    links: view.links && view.links.length > 0 ? view.links.map((lk) => ({ ...lk })) : undefined,
+    createdAt: new Date().toISOString(),
+  };
 }

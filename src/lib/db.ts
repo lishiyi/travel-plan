@@ -1,13 +1,16 @@
 import type {
   Activity,
   ActivityAlternative,
+  ActivityCategory,
   ChecklistSection,
   Trip,
+  TripCoordinates,
   TripDay,
   VaultBooking,
   VaultDocument,
   VaultFlight,
   VaultHotel,
+  WishlistItem,
 } from '../types/trip';
 
 const DB_NAME = 'travel-plan-db';
@@ -361,6 +364,54 @@ function normalizeChecklistSections(raw: unknown): ChecklistSection[] {
   }));
 }
 
+const VALID_ACTIVITY_CATEGORIES: ReadonlySet<string> = new Set<ActivityCategory>([
+  'transport',
+  'sightseeing',
+  'activity',
+  'hotel',
+  'meal',
+  'shopping',
+  'free',
+  'tip',
+]);
+
+function normalizeCoordinates(raw: unknown): TripCoordinates | undefined {
+  if (!isPlainObject(raw)) return undefined;
+  const lat = raw.lat;
+  const lon = raw.lon;
+  if (
+    typeof lat !== 'number' ||
+    typeof lon !== 'number' ||
+    !Number.isFinite(lat) ||
+    !Number.isFinite(lon) ||
+    lat < -90 ||
+    lat > 90 ||
+    lon < -180 ||
+    lon > 180
+  ) {
+    return undefined;
+  }
+  const label = typeof raw.label === 'string' && raw.label.trim() ? raw.label.trim() : undefined;
+  return label ? { lat, lon, label } : { lat, lon };
+}
+
+function normalizeWishlist(raw: unknown): WishlistItem[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter(isPlainObject).map((w, idx) => {
+    const rawCategory = asString(w.category);
+    const category: ActivityCategory = VALID_ACTIVITY_CATEGORIES.has(rawCategory)
+      ? (rawCategory as ActivityCategory)
+      : 'sightseeing';
+    return {
+      ...(w as unknown as WishlistItem),
+      id: asString(w.id, `wish-${idx + 1}`),
+      title: asString(w.title),
+      category,
+      links: toLinkArray(w.links),
+    };
+  });
+}
+
 function normalizeCurrency(raw: unknown): Trip['currency'] {
   const cur = isPlainObject(raw) ? raw : {};
   const baseCurrency = asString(cur.baseCurrency, 'USD').trim() || 'USD';
@@ -559,6 +610,7 @@ export function normalizeTripObject(input: Record<string, unknown> | Trip): Trip
   return {
     ...(obj as unknown as Trip),
     schemaVersion: '1.0.0',
+    coordinates: normalizeCoordinates(obj.coordinates),
     status:
       obj.status === 'active' || obj.status === 'archived' || obj.status === 'upcoming'
         ? obj.status
@@ -573,6 +625,7 @@ export function normalizeTripObject(input: Record<string, unknown> | Trip): Trip
       : undefined,
     currency: normalizeCurrency(obj.currency),
     days,
+    wishlist: normalizeWishlist(obj.wishlist),
     checklists: {
       preTrip: normalizeChecklistSections(rawChecklists.preTrip),
       packing: normalizeChecklistSections(rawChecklists.packing),

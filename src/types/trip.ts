@@ -65,12 +65,33 @@ export interface Activity {
   activeAlternativeId?: string;
 }
 
+export interface TripCoordinates {
+  lat: number;
+  lon: number;
+  label?: string;
+}
+
+export interface WishlistItem {
+  id: string;
+  title: string;
+  category: ActivityCategory;
+  area?: string;
+  location?: string;
+  mapQuery?: string;
+  costNote?: string;
+  summary?: string;
+  note?: string;
+  links?: Array<{ label: string; url: string }>;
+  createdAt?: string;
+}
+
 export interface Trip {
   id: string;
   schemaVersion: '1.0.0';
   title: string;
   subtitle?: string;
   destination: string;
+  coordinates?: TripCoordinates;
   accentColor?: string;
   startDate: string; // YYYY-MM-DD
   endDate: string;   // YYYY-MM-DD
@@ -177,6 +198,12 @@ export interface Trip {
       departTime: string;
       arriveTime: string;
       terminal?: string;
+      arrivalTerminal?: string;
+      gate?: string;
+      seat?: string;
+      boardingTime?: string;
+      checkInCounter?: string;
+      baggageClaim?: string;
       timeDiffNote?: string;
       notes?: string[];
     }>;
@@ -282,6 +309,7 @@ export interface Trip {
     tags?: string[];
     createdAt: string;
   }>;
+  wishlist?: WishlistItem[];
 }
 
 export type TripDay = Trip['days'][number];

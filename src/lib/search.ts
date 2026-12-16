@@ -28,7 +28,7 @@ export type SearchTarget =
   | {
       tab: 'itinerary';
       dayNumber: number;
-      section: 'activities' | 'carry' | 'meals' | 'journal';
+      section: 'activities' | 'carry' | 'meals' | 'journal' | 'wishlist';
       itemId?: string;
       alternativeId?: string;
     }
@@ -496,6 +496,30 @@ function buildEmptyQueryResults(
       }
     }
 
+    const firstDayNumber = trip.days[0]?.dayNumber ?? 1;
+    for (const wish of trip.wishlist ?? []) {
+      results.push({
+        id: `wishlist-${wish.id}`,
+        category: 'itinerary',
+        groupLabel: '待定灵感池',
+        title: wish.title,
+        subtitle: [wish.area, wish.location, wish.costNote].filter(Boolean).join(' · ') || '未排期灵感',
+        snippet: wish.summary
+          ? truncateSnippet(wish.summary)
+          : wish.note
+            ? truncateSnippet(wish.note)
+            : undefined,
+        badge: wish.area?.trim() || '待定灵感',
+        score: 70,
+        target: {
+          tab: 'itinerary',
+          dayNumber: firstDayNumber,
+          section: 'wishlist',
+          itemId: wish.id,
+        },
+      });
+    }
+
     return results.slice(0, MAX_SEARCH_RESULTS);
   }
 
@@ -621,6 +645,11 @@ export function searchTrip(
           flt.departTime,
           flt.arriveTime,
           flt.terminal,
+          flt.arrivalTerminal,
+          flt.gate,
+          flt.seat,
+          flt.checkInCounter,
+          flt.baggageClaim,
           flt.timeDiffNote,
           ...(flt.notes ?? []),
         ],
@@ -635,7 +664,18 @@ export function searchTrip(
         groupLabel: '票夹与凭证',
         title: `${flt.flightNumber}${flt.airline ? ` · ${flt.airline}` : ''}`,
         subtitle: `${flt.fromAirport} → ${flt.toAirport} · ${flt.date} ${flt.departTime}${flt.terminal ? ` · ${flt.terminal}` : ''}`,
-        snippet: pickBestSnippet([flt.timeDiffNote, ...(flt.notes ?? [])], tokens),
+        snippet: pickBestSnippet(
+          [
+            flt.gate ? `登机口 ${flt.gate}` : undefined,
+            flt.seat ? `座位 ${flt.seat}` : undefined,
+            flt.checkInCounter ? `值机柜台 ${flt.checkInCounter}` : undefined,
+            flt.baggageClaim ? `行李转盘 ${flt.baggageClaim}` : undefined,
+            flt.arrivalTerminal ? `到达航站楼 ${flt.arrivalTerminal}` : undefined,
+            flt.timeDiffNote,
+            ...(flt.notes ?? []),
+          ],
+          tokens
+        ),
         badge: FLIGHT_DIR_LABEL[flt.direction],
         confirmationCode: flt.confirmationCode || undefined,
         score,
@@ -934,6 +974,51 @@ export function searchTrip(
           },
         });
       }
+    }
+  }
+
+  // 2b. Unscheduled wishlist items
+  const defaultWishlistDay = trip.days[0]?.dayNumber ?? 1;
+  for (const item of trip.wishlist ?? []) {
+    const wishScore = scoreMatch(
+      tokens,
+      {
+        titleFields: [item.title, item.area],
+        bodyFields: [
+          '待定灵感池',
+          '灵感池',
+          item.area,
+          item.location,
+          item.summary,
+          item.note,
+          item.costNote,
+        ],
+      },
+      'itinerary',
+      1
+    );
+    if (wishScore !== null) {
+      allMatches.push({
+        id: `wishlist-${item.id}`,
+        category: 'itinerary',
+        groupLabel: '待定灵感池',
+        title: item.title,
+        subtitle:
+          [item.area, item.location, item.costNote].filter(Boolean).join(' · ') || '未排期灵感',
+        snippet: pickBestSnippet(
+          [item.summary, item.note, item.location, item.costNote],
+          tokens,
+          item.summary ?? item.note
+        ),
+        badge: item.area?.trim() || '待定灵感',
+        score: wishScore,
+        target: {
+          tab: 'itinerary',
+          dayNumber: defaultWishlistDay,
+          section: 'wishlist',
+          itemId: item.id,
+        },
+      });
     }
   }
 

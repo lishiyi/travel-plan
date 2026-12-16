@@ -55,12 +55,24 @@ export interface ActivityAlternative {
   links?: Array<{ label: string; url: string }>;
 }
 
+export interface TripCoordinates {
+  lat: number; lon: number; label?: string; // 可选：目的地中心坐标
+}
+
+export interface WishlistItem {
+  id: string; title: string; category: ActivityCategory;
+  area?: string; location?: string; mapQuery?: string;
+  costNote?: string; summary?: string; note?: string;
+  links?: Array<{ label: string; url: string }>; createdAt?: string;
+}
+
 export interface Trip {
   id: string;
   schemaVersion: '1.0.0';
   title: string;
   subtitle?: string;
   destination: string;
+  coordinates?: TripCoordinates; // 可选：目的地坐标
   accentColor?: string; // 十六进制主题色，例如 "#C84B31" 或 "#0F766E"
   startDate: string;    // YYYY-MM-DD
   endDate: string;      // YYYY-MM-DD
@@ -113,7 +125,7 @@ export interface Trip {
     packing: Array<{ id: string; title: string; subtitle?: string; items: Array<{ id: string; text: string; note?: string; tag?: string; priority?: 'critical' | 'normal'; checked: boolean }> }>;
   };
   vault: {
-    flights: Array<{ id: string; direction: 'outbound' | 'inbound' | 'connecting'; date: string; airline?: string; flightNumber: string; confirmationCode: string; fromAirport: string; toAirport: string; departTime: string; arriveTime: string; terminal?: string; timeDiffNote?: string; notes?: string[] }>;
+    flights: Array<{ id: string; direction: 'outbound' | 'inbound' | 'connecting'; date: string; airline?: string; flightNumber: string; confirmationCode: string; fromAirport: string; toAirport: string; departTime: string; arriveTime: string; terminal?: string; arrivalTerminal?: string; gate?: string; seat?: string; boardingTime?: string; checkInCounter?: string; baggageClaim?: string; timeDiffNote?: string; notes?: string[] }>;
     hotels: Array<{ id: string; name: string; brandProgram?: string; checkIn: string; checkOut: string; nights: number; address: string; mapQuery?: string; confirmationCode?: string; roomType?: string; loyaltyNumber?: string; status: 'confirmed' | 'pending'; perks?: string[]; warnings?: string[]; copyTemplates?: Array<{ label: string; text: string }>; contactEmail?: string; contactPhone?: string }>;
     bookings: Array<{ id: string; type: 'transfer' | 'tour' | 'ticket' | 'car' | 'other'; transportMode?: TransportMode; /* 可选：接送/交通细分图标 */ title: string; date: string; time?: string; status: BookingStatus; confirmationCode?: string; paidAmount?: string; pickupPoint?: string; instructions?: string[]; requiredItems?: string[]; contacts?: Array<{ label: string; phone?: string; whatsapp?: string; email?: string; url?: string }> }>;
     documents: Array<{ id: string; title: string; category: 'qr' | 'boarding' | 'voucher' | 'insurance' | 'other'; note?: string; mimeType?: string; blobKey?: string; createdAt?: string }>;
@@ -132,6 +144,7 @@ export interface Trip {
     paymentMethod?: PaymentMethod; status: ExpenseStatus; note?: string; createdAt?: string;
   }>;
   journal: Array<{ id: string; date: string; dayNumber?: number; title?: string; content: string; rating?: number; tags?: string[]; createdAt: string }>;
+  wishlist?: WishlistItem[]; // 可选：未排期灵感池
 }
 ```
 

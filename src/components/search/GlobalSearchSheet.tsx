@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Bookmark,
   BookOpen,
   CalendarDays,
   Check,
@@ -74,10 +75,17 @@ const SHORTCUT_CARDS: Array<{
   },
 ];
 
-function getCategoryVisual(category: SearchCategory, hasBlobImage?: boolean): {
+function getCategoryVisual(
+  category: SearchCategory,
+  hasBlobImage?: boolean,
+  isWishlist?: boolean
+): {
   icon: React.ComponentType<{ className?: string }>;
   cls: string;
 } {
+  if (isWishlist) {
+    return { icon: Bookmark, cls: 'bg-[var(--accent-soft)] text-[var(--accent-text)]' };
+  }
   if (category === 'vault' && hasBlobImage) {
     return { icon: QrCode, cls: 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300' };
   }
@@ -312,7 +320,9 @@ export const GlobalSearchSheet: React.FC = () => {
 
                 <div className="space-y-2">
                   {group.items.map((item) => {
-                    const visual = getCategoryVisual(item.category, item.hasBlobImage);
+                    const isWishlist =
+                      item.target.tab === 'itinerary' && item.target.section === 'wishlist';
+                    const visual = getCategoryVisual(item.category, item.hasBlobImage, isWishlist);
                     const Icon = visual.icon;
                     const copyKey = `search-code-${item.id}`;
                     const copied = isCopied(copyKey);

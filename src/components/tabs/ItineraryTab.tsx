@@ -6,12 +6,14 @@ import {
   ArrowUp,
   Backpack,
   BedDouble,
+  Bookmark,
   Building2,
   Check,
   ChevronDown,
   ChevronRight,
   Clock,
   Copy,
+  CornerDownRight,
   ExternalLink,
   Info,
   MapPin,
@@ -19,6 +21,7 @@ import {
   Pencil,
   Phone,
   Plus,
+  Route,
   Search,
   ShieldAlert,
   Sparkles,
@@ -32,9 +35,22 @@ import type {
   DailyCarryGroup,
   DayPace,
   TripMeal,
+  WishlistItem,
 } from '../../types/trip';
-import { buildMapUrl, buildTelUrl, computeTripPhase, generateId } from '../../lib/ios';
-import { insertActivityByTime, resolveActivityView } from '../../lib/itinerary';
+import {
+  buildDirectionsUrl,
+  buildMapUrl,
+  buildTelUrl,
+  computeTripPhase,
+  generateId,
+} from '../../lib/ios';
+import {
+  activityToWishlistItem,
+  collectDayRouteStops,
+  insertActivityByTime,
+  resolveActivityView,
+  wishlistItemToActivity,
+} from '../../lib/itinerary';
 import {
   resolveActivityVisual,
   resolveCarryGroupVisual,
@@ -49,7 +65,9 @@ import {
   type CountdownTone,
 } from '../../lib/time';
 import { ActivityEditSheet } from '../itinerary/ActivityEditSheet';
+import { DayRouteSheet } from '../itinerary/DayRouteSheet';
 import { MealEditSheet } from '../itinerary/MealEditSheet';
+import { WishlistSheet } from '../itinerary/WishlistSheet';
 
 const PACE_STYLE: Record<DayPace, { dot: string; activeBg: string; vibrantActiveBg: string }> = {
   early: {
@@ -115,12 +133,16 @@ export const ItineraryTab: React.FC = () => {
   const [editingActivityId, setEditingActivityId] = useState<string | null>(null);
   const [mealSheetOpen, setMealSheetOpen] = useState(false);
   const [editingMealId, setEditingMealId] = useState<string | null>(null);
+  const [routeSheetOpen, setRouteSheetOpen] = useState(false);
+  const [wishlistSheetOpen, setWishlistSheetOpen] = useState(false);
+  const [highlightedWishlistId, setHighlightedWishlistId] = useState<string | null>(null);
 
   const titleSentinelRef = useRef<HTMLDivElement | null>(null);
   const stickyBarRef = useRef<HTMLDivElement | null>(null);
   const dayContentTopRef = useRef<HTMLDivElement | null>(null);
   const dayPillRefs = useRef<Record<number, HTMLButtonElement | null>>({});
   const highlightTimerRef = useRef<number | null>(null);
+  const wishlistHighlightTimerRef = useRef<number | null>(null);
 
   // Quick carry add state
   const [addingCarry, setAddingCarry] = useState(false);
@@ -165,6 +187,9 @@ export const ItineraryTab: React.FC = () => {
     setEditingActivityId(null);
     setMealSheetOpen(false);
     setEditingMealId(null);
+    setRouteSheetOpen(false);
+    setWishlistSheetOpen(false);
+    setHighlightedWishlistId(null);
     if (!activeTrip) return;
     const p = computeTripPhase(activeTrip);
     if (p.kind === 'during') {
@@ -204,6 +229,9 @@ export const ItineraryTab: React.FC = () => {
       if (highlightTimerRef.current) {
         window.clearTimeout(highlightTimerRef.current);
       }
+      if (wishlistHighlightTimerRef.current) {
+        window.clearTimeout(wishlistHighlightTimerRef.current);
+      }
     };
   }, []);
 
@@ -212,6 +240,22 @@ export const ItineraryTab: React.FC = () => {
     if (!pendingNavTarget || pendingNavTarget.tab !== 'itinerary' || !activeTrip) return;
 
     const target = pendingNavTarget;
+    if (target.section === 'wishlist') {
+      setWishlistSheetOpen(true);
+      if (target.itemId) {
+        setHighlightedWishlistId(target.itemId);
+        if (wishlistHighlightTimerRef.current) {
+          window.clearTimeout(wishlistHighlightTimerRef.current);
+        }
+        wishlistHighlightTimerRef.current = window.setTimeout(() => {
+          setHighlightedWishlistId(null);
+          wishlistHighlightTimerRef.current = null;
+        }, 1800);
+      }
+      clearPendingNavTarget();
+      return;
+    }
+
     setSelectedDayNum(target.dayNumber);
 
     const searchId = target.itemId
@@ -276,6 +320,7 @@ export const ItineraryTab: React.FC = () => {
     setEditingActivityId(null);
     setMealSheetOpen(false);
     setEditingMealId(null);
+    setRouteSheetOpen(false);
     setAlertsExpanded(false);
     setSelectedDayNum(dayNumber);
     dayPillRefs.current[dayNumber]?.scrollIntoView({
@@ -368,22 +413,279 @@ export const ItineraryTab: React.FC = () => {
     setEditingActivityId(null);
   };
 
-  const handleSaveActivity = (savedActivity: Activity, isNew: boolean) => {
-    const targetDayNumber = currentDay.dayNumber;
-    updateActiveTrip((prev) => ({
+  const handleSaveActivity = (
+    savedActivity: Activity,
+    isNew: boolean,
+    targetDayNumber: number
+  ) => {
+    const targetTripId = activeTrip.id;
+    const sourceDayNumber = currentDay.dayNumber;
+
+    if (isNew) {
+      updateTripById(targetTripId, (prev) => ({
+        ...prev,
+        days: prev.days.map((d) =>
+          d.dayNumber !== targetDayNumber
+            ? d
+            : { ...d, activities: insertActivityByTime(d.activities, savedActivity) }
+        ),
+      }));
+      closeActivitySheet();
+      if (targetDayNumber !== sourceDayNumber) {
+        setSelectedDayNum(targetDayNumber);
+        showToast(`已添加到 Day ${targetDayNumber}`, 'success');
+      } else {
+        showToast('已添加行程活动', 'success');
+      }
+      return;
+    }
+
+    if (targetDayNumber === sourceDayNumber) {
+      updateTripById(targetTripId, (prev) => ({
+        ...prev,
+        days: prev.days.map((d) =>
+          d.dayNumber !== sourceDayNumber
+            ? d
+            : {
+                ...d,
+                activities: d.activities.map((a) =>
+                  a.id === savedActivity.id ? savedActivity : a
+                ),
+              }
+        ),
+      }));
+      closeActivitySheet();
+      showToast('已保存活动修改', 'success');
+      return;
+    }
+
+    // Cross-day move with atomic updateTripById + 4.5s Undo Toast
+    const originalIndex = currentDay.activities.findIndex((a) => a.id === savedActivity.id);
+    const originalActivity =
+      originalIndex >= 0 ? currentDay.activities[originalIndex] : savedActivity;
+
+    updateTripById(targetTripId, (prev) => ({
       ...prev,
       days: prev.days.map((d) => {
-        if (d.dayNumber !== targetDayNumber) return d;
-        return {
-          ...d,
-          activities: isNew
-            ? insertActivityByTime(d.activities, savedActivity)
-            : d.activities.map((a) => (a.id === savedActivity.id ? savedActivity : a)),
-        };
+        if (d.dayNumber === sourceDayNumber) {
+          return {
+            ...d,
+            activities: d.activities.filter((a) => a.id !== savedActivity.id),
+          };
+        }
+        if (d.dayNumber === targetDayNumber) {
+          return {
+            ...d,
+            activities: insertActivityByTime(
+              d.activities.filter((a) => a.id !== savedActivity.id),
+              savedActivity
+            ),
+          };
+        }
+        return d;
       }),
     }));
+
     closeActivitySheet();
-    showToast(isNew ? '已添加行程活动' : '已保存活动修改', 'success');
+    setSelectedDayNum(targetDayNumber);
+    showToast(`已将「${savedActivity.title}」移至 Day ${targetDayNumber}`, 'success', {
+      durationMs: 4500,
+      action: {
+        label: '撤销',
+        onClick: () => {
+          updateTripById(targetTripId, (prev) => ({
+            ...prev,
+            days: prev.days.map((d) => {
+              if (d.dayNumber === targetDayNumber) {
+                return {
+                  ...d,
+                  activities: d.activities.filter((a) => a.id !== savedActivity.id),
+                };
+              }
+              if (d.dayNumber === sourceDayNumber) {
+                if (d.activities.some((a) => a.id === originalActivity.id)) return d;
+                const restoreAt = Math.min(Math.max(0, originalIndex), d.activities.length);
+                return {
+                  ...d,
+                  activities: [
+                    ...d.activities.slice(0, restoreAt),
+                    originalActivity,
+                    ...d.activities.slice(restoreAt),
+                  ],
+                };
+              }
+              return d;
+            }),
+          }));
+          setSelectedDayNum(sourceDayNumber);
+          showToast(`已撤回至 Day ${sourceDayNumber}`, 'success');
+        },
+      },
+    });
+  };
+
+  const handleMoveActivityToWishlist = (act: Activity) => {
+    const targetTripId = activeTrip.id;
+    const sourceDayNumber = currentDay.dayNumber;
+    const originalIndex = currentDay.activities.findIndex((a) => a.id === act.id);
+    if (originalIndex === -1) return;
+    const originalActivity = currentDay.activities[originalIndex];
+    const nextWishlistItem = activityToWishlistItem(originalActivity);
+
+    updateTripById(targetTripId, (prev) => ({
+      ...prev,
+      days: prev.days.map((d) =>
+        d.dayNumber !== sourceDayNumber
+          ? d
+          : {
+              ...d,
+              activities: d.activities.filter((a) => a.id !== originalActivity.id),
+            }
+      ),
+      wishlist: [nextWishlistItem, ...(prev.wishlist ?? [])],
+    }));
+
+    closeActivitySheet();
+    showToast(`已将「${nextWishlistItem.title}」移入灵感池`, 'default', {
+      durationMs: 4500,
+      action: {
+        label: '撤销',
+        onClick: () => {
+          updateTripById(targetTripId, (prev) => ({
+            ...prev,
+            wishlist: (prev.wishlist ?? []).filter((w) => w.id !== nextWishlistItem.id),
+            days: prev.days.map((d) => {
+              if (d.dayNumber !== sourceDayNumber) return d;
+              if (d.activities.some((a) => a.id === originalActivity.id)) return d;
+              const restoreAt = Math.min(originalIndex, d.activities.length);
+              return {
+                ...d,
+                activities: [
+                  ...d.activities.slice(0, restoreAt),
+                  originalActivity,
+                  ...d.activities.slice(restoreAt),
+                ],
+              };
+            }),
+          }));
+          showToast(`已恢复至 Day ${sourceDayNumber}`, 'success');
+        },
+      },
+    });
+  };
+
+  const handleSaveWishlistItem = (item: WishlistItem, isNew: boolean) => {
+    const targetTripId = activeTrip.id;
+    updateTripById(targetTripId, (prev) => ({
+      ...prev,
+      wishlist: isNew
+        ? [item, ...(prev.wishlist ?? [])]
+        : (prev.wishlist ?? []).map((w) => (w.id === item.id ? item : w)),
+    }));
+    showToast(isNew ? '已加入待定灵感池' : '已保存灵感修改', 'success');
+  };
+
+  const handleDeleteWishlistItem = (itemId: string) => {
+    const targetTripId = activeTrip.id;
+    const prevWishlist = activeTrip.wishlist ?? [];
+    const deletedIndex = prevWishlist.findIndex((w) => w.id === itemId);
+    if (deletedIndex === -1) return;
+    const deletedItem = prevWishlist[deletedIndex];
+
+    updateTripById(targetTripId, (prev) => ({
+      ...prev,
+      wishlist: (prev.wishlist ?? []).filter((w) => w.id !== itemId),
+    }));
+
+    showToast(`已删除「${deletedItem.title}」`, 'default', {
+      durationMs: 4500,
+      action: {
+        label: '撤销',
+        onClick: () => {
+          updateTripById(targetTripId, (prev) => {
+            const currentList = prev.wishlist ?? [];
+            if (currentList.some((w) => w.id === deletedItem.id)) return prev;
+            const restoreAt = Math.min(deletedIndex, currentList.length);
+            return {
+              ...prev,
+              wishlist: [
+                ...currentList.slice(0, restoreAt),
+                deletedItem,
+                ...currentList.slice(restoreAt),
+              ],
+            };
+          });
+          showToast('已恢复该灵感', 'success');
+        },
+      },
+    });
+  };
+
+  const handleScheduleWishlistItem = (
+    item: WishlistItem,
+    targetDayNumber: number,
+    time: string,
+    removeFromWishlist: boolean
+  ) => {
+    const targetTripId = activeTrip.id;
+    const prevWishlist = activeTrip.wishlist ?? [];
+    const removedIndex = prevWishlist.findIndex((w) => w.id === item.id);
+    const createdActivity = wishlistItemToActivity(item, time);
+
+    updateTripById(targetTripId, (prev) => ({
+      ...prev,
+      days: prev.days.map((d) =>
+        d.dayNumber !== targetDayNumber
+          ? d
+          : {
+              ...d,
+              activities: insertActivityByTime(d.activities, createdActivity),
+            }
+      ),
+      wishlist: removeFromWishlist
+        ? (prev.wishlist ?? []).filter((w) => w.id !== item.id)
+        : prev.wishlist,
+    }));
+
+    setSelectedDayNum(targetDayNumber);
+    setWishlistSheetOpen(false);
+    showToast(`已排入 Day ${targetDayNumber}`, 'success', {
+      durationMs: 4500,
+      action: {
+        label: '撤销',
+        onClick: () => {
+          updateTripById(targetTripId, (prev) => {
+            const nextDays = prev.days.map((d) =>
+              d.dayNumber !== targetDayNumber
+                ? d
+                : {
+                    ...d,
+                    activities: d.activities.filter((a) => a.id !== createdActivity.id),
+                  }
+            );
+            let nextWishlist = prev.wishlist ?? [];
+            if (
+              removeFromWishlist &&
+              removedIndex >= 0 &&
+              !nextWishlist.some((w) => w.id === item.id)
+            ) {
+              const restoreAt = Math.min(removedIndex, nextWishlist.length);
+              nextWishlist = [
+                ...nextWishlist.slice(0, restoreAt),
+                item,
+                ...nextWishlist.slice(restoreAt),
+              ];
+            }
+            return {
+              ...prev,
+              days: nextDays,
+              wishlist: nextWishlist,
+            };
+          });
+          showToast('已撤销排入', 'success');
+        },
+      },
+    });
   };
 
   const handleMoveActivity = (direction: 'up' | 'down') => {
@@ -716,6 +1018,32 @@ export const ItineraryTab: React.FC = () => {
   const editingMeal = editingMealId
     ? currentDay.meals.find((m) => m.id === editingMealId) ?? null
     : null;
+  const wishlistItems = activeTrip.wishlist ?? [];
+  const daySummaries = activeTrip.days.map((d) => ({
+    dayNumber: d.dayNumber,
+    date: d.date,
+    weekday: d.weekday,
+    title: d.title,
+  }));
+  const dayRouteStops = collectDayRouteStops(currentDay, dayHotel, false);
+
+  const activityRenderRows = (() => {
+    let prevStop: { query: string; title: string } | null = null;
+    return currentDay.activities.map((act) => {
+      const view = resolveActivityView(act);
+      const mapTarget = (view.mapQuery || view.location || '').trim() || undefined;
+      const fromPrevStop =
+        prevStop &&
+        mapTarget &&
+        prevStop.query.toLowerCase() !== mapTarget.toLowerCase()
+          ? prevStop
+          : null;
+      if (mapTarget) {
+        prevStop = { query: mapTarget, title: view.title };
+      }
+      return { act, view, mapTarget, fromPrevStop };
+    });
+  })();
 
   const quickAnchors: Array<{
     id: string;
@@ -1278,6 +1606,17 @@ export const ItineraryTab: React.FC = () => {
                 </button>
               );
             })}
+            <button
+              type="button"
+              id="itinerary-wishlist-pill"
+              onClick={() => setWishlistSheetOpen(true)}
+              className="shrink-0 min-h-[44px] flex items-center active:scale-[0.97] transition-transform"
+            >
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[var(--accent-soft)] border border-[var(--accent)]/25 text-xs font-semibold text-[var(--accent-text)] tabular-nums whitespace-nowrap">
+                <Bookmark className="w-3.5 h-3.5 shrink-0" />
+                {wishlistItems.length > 0 ? `灵感池 ${wishlistItems.length}` : '灵感池'}
+              </span>
+            </button>
           </nav>
         </div>
 
@@ -1360,20 +1699,35 @@ export const ItineraryTab: React.FC = () => {
           className="itinerary-anchor-target space-y-3"
         >
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <h3 className="text-sm font-bold text-[#14181F] dark:text-[#F3F4F6]">行程时间轴</h3>
-              <span className="text-xs text-[#5B6472] dark:text-[#9CA3AF] tabular-nums">
+            <div className="flex items-baseline gap-1.5 min-w-0 flex-wrap">
+              <h3 className="text-sm font-bold text-[#14181F] dark:text-[#F3F4F6] whitespace-nowrap">
+                行程时间轴
+              </h3>
+              <span className="text-xs text-[#5B6472] dark:text-[#9CA3AF] tabular-nums whitespace-nowrap">
                 已完成 {completedActsCount}/{currentDay.activities.length}
               </span>
             </div>
-            <button
-              type="button"
-              onClick={openCreateActivity}
-              className="shrink-0 min-h-[44px] px-3 rounded-xl text-xs font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] flex items-center gap-1 active:scale-[0.98] transition-transform"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              添加活动
-            </button>
+            <div className="shrink-0 flex items-center gap-1.5">
+              {dayRouteStops.length >= 2 && (
+                <button
+                  type="button"
+                  id="itinerary-day-route-btn"
+                  onClick={() => setRouteSheetOpen(true)}
+                  className="shrink-0 min-h-[44px] px-2.5 rounded-xl text-xs font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] border border-[var(--accent)]/25 flex items-center gap-1 active:scale-[0.98] transition-transform whitespace-nowrap"
+                >
+                  <Route className="w-3.5 h-3.5 shrink-0" />
+                  今日路线
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={openCreateActivity}
+                className="shrink-0 min-h-[44px] px-2.5 rounded-xl text-xs font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] flex items-center gap-1 active:scale-[0.98] transition-transform whitespace-nowrap"
+              >
+                <Plus className="w-3.5 h-3.5 shrink-0" />
+                添加活动
+              </button>
+            </div>
           </div>
 
           {currentDay.activities.length === 0 ? (
@@ -1392,14 +1746,12 @@ export const ItineraryTab: React.FC = () => {
             </div>
           ) : (
           <div className="space-y-3">
-            {currentDay.activities.map((act) => {
-              const view = resolveActivityView(act);
+            {activityRenderRows.map(({ act, view, mapTarget, fromPrevStop }) => {
               const isExpanded = Boolean(expandedActivities[act.id]);
               const hasAlternatives = Boolean(act.alternatives && act.alternatives.length > 0);
               const hasExtra = Boolean(
                 (view.details && view.details.length > 0) || (view.links && view.links.length > 0)
               );
-              const mapTarget = view.mapQuery || view.location;
               const isNextUp = act.id === nextUpActivityId;
               const nextUpCountdown = isNextUp
                 ? getNextActivityCountdown(
@@ -1416,9 +1768,24 @@ export const ItineraryTab: React.FC = () => {
               const ActIcon = actVisual.icon;
 
               return (
-                <article
-                  key={act.id}
-                  data-search-id={`itinerary-activity-${act.id}`}
+                <React.Fragment key={act.id}>
+                  {fromPrevStop && mapTarget && (
+                    <div className="flex justify-center -my-1.5">
+                      <a
+                        href={buildDirectionsUrl(fromPrevStop.query, mapTarget, preferences.mapApp)}
+                        target={preferences.mapApp === 'google' ? '_blank' : undefined}
+                        rel="noopener noreferrer"
+                        aria-label={`从${fromPrevStop.title}导航至${view.title}`}
+                        className="min-h-[44px] px-3 inline-flex items-center gap-1.5 text-xs font-medium text-[#5B6472] dark:text-[#9CA3AF] hover:text-[var(--accent-text)] active:opacity-75 transition-colors"
+                      >
+                        <CornerDownRight className="w-3.5 h-3.5 shrink-0 text-[var(--accent-text)]" />
+                        <span>从上一站导航至此</span>
+                        <ChevronRight className="w-3.5 h-3.5 shrink-0 opacity-70" />
+                      </a>
+                    </div>
+                  )}
+                  <article
+                    data-search-id={`itinerary-activity-${act.id}`}
                   className={`relative overflow-hidden w-full surface-card rounded-2xl transition-all ${
                     isVibrant && !act.completed ? 'p-3.5 pl-4' : 'p-3.5'
                   } ${
@@ -1696,7 +2063,8 @@ export const ItineraryTab: React.FC = () => {
                       </div>
                     )}
                   </div>
-                </article>
+                  </article>
+                </React.Fragment>
               );
             })}
           </div>
@@ -2323,11 +2691,13 @@ export const ItineraryTab: React.FC = () => {
         onClose={closeActivitySheet}
         dayNumber={currentDay.dayNumber}
         dayDate={currentDay.date}
+        days={daySummaries}
         activity={editingActivity}
         activityIndex={editingActivityIndex}
         totalActivities={currentDay.activities.length}
         onSave={handleSaveActivity}
         onMove={handleMoveActivity}
+        onMoveToWishlist={handleMoveActivityToWishlist}
         onDelete={handleDeleteActivity}
         onNotify={(msg, tone) => showToast(msg, tone)}
       />
@@ -2340,6 +2710,27 @@ export const ItineraryTab: React.FC = () => {
         meal={editingMeal}
         onSave={handleSaveMeal}
         onDelete={handleDeleteMeal}
+      />
+
+      <DayRouteSheet
+        open={routeSheetOpen}
+        onClose={() => setRouteSheetOpen(false)}
+        day={currentDay}
+        dayHotel={dayHotel}
+        mapApp={preferences.mapApp}
+      />
+
+      <WishlistSheet
+        open={wishlistSheetOpen}
+        onClose={() => setWishlistSheetOpen(false)}
+        items={wishlistItems}
+        days={daySummaries}
+        currentDayNumber={currentDay.dayNumber}
+        mapApp={preferences.mapApp}
+        highlightedItemId={highlightedWishlistId}
+        onSaveItem={handleSaveWishlistItem}
+        onDeleteItem={handleDeleteWishlistItem}
+        onScheduleItem={handleScheduleWishlistItem}
       />
     </div>
   );
