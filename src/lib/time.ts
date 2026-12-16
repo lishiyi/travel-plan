@@ -34,16 +34,6 @@ function pad2(n: number): string {
   return String(n).padStart(2, '0');
 }
 
-function parseFirstTimeMinutes(raw: string | undefined): number | null {
-  if (!raw) return null;
-  const match = raw.match(/(\d{1,2}):(\d{2})/);
-  if (!match) return null;
-  const hour = Number.parseInt(match[1], 10);
-  const minute = Number.parseInt(match[2], 10);
-  if (!Number.isFinite(hour) || !Number.isFinite(minute)) return null;
-  if (hour < 0 || hour > 23 || minute < 0 || minute > 59) return null;
-  return hour * 60 + minute;
-}
 
 function parseDateStrToUtcMs(dateStr: string): number | null {
   const match = dateStr.match(/^(\d{4})-(\d{2})-(\d{2})$/);
@@ -191,7 +181,7 @@ export function getNextActivityCountdown(
   const zonedNow = getZonedNowParts(destTz, now);
   if (!zonedNow || zonedNow.dateStr !== dayDate) return null;
 
-  const startMin = parseFirstTimeMinutes(activityTime);
+  const startMin = parseFlexibleTimeMinutes(activityTime);
   if (startMin === null) return null;
 
   const nowMin = zonedNow.minutesOfDay;
@@ -215,7 +205,7 @@ export function getNextActivityCountdown(
     };
   }
 
-  const endMin = parseFirstTimeMinutes(activityEndTime);
+  const endMin = parseFlexibleTimeMinutes(activityEndTime);
   if (endMin !== null && nowMin <= endMin) {
     return { label: '进行中', tone: 'live' };
   }
@@ -239,8 +229,8 @@ export function findNextUpActivityId(
 
   // 1. Prefer an activity currently in progress (startMin <= nowMin <= endMin)
   for (const act of incomplete) {
-    const startMin = parseFirstTimeMinutes(act.time);
-    const endMin = parseFirstTimeMinutes(act.endTime);
+    const startMin = parseFlexibleTimeMinutes(act.time);
+    const endMin = parseFlexibleTimeMinutes(act.endTime);
     if (startMin !== null && endMin !== null && startMin <= nowMin && nowMin <= endMin) {
       return act.id;
     }
@@ -252,9 +242,9 @@ export function findNextUpActivityId(
   let bestStartMin = Number.POSITIVE_INFINITY;
 
   for (const act of incomplete) {
-    const startMin = parseFirstTimeMinutes(act.time);
+    const startMin = parseFlexibleTimeMinutes(act.time);
     if (startMin === null) continue;
-    const endMin = parseFirstTimeMinutes(act.endTime);
+    const endMin = parseFlexibleTimeMinutes(act.endTime);
 
     const isUpcoming = startMin >= nowMin;
     const isRecentlyStartedWithoutEnd =

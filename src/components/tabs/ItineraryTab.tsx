@@ -44,6 +44,7 @@ import {
 } from '../../lib/ios';
 import {
   activityToWishlistItem,
+  buildDayTimelineItems,
   collectDayRouteStops,
   insertActivityByTime,
   resolveActivityView,
@@ -349,6 +350,22 @@ export const ItineraryTab: React.FC = () => {
 
   const scrollToActivityCard = (actId: string) => {
     const searchId = `itinerary-activity-${actId}`;
+    const el = document.querySelector(`[data-search-id="${searchId}"]`);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+    setHighlightedSearchId(searchId);
+    if (highlightTimerRef.current) {
+      window.clearTimeout(highlightTimerRef.current);
+    }
+    highlightTimerRef.current = window.setTimeout(() => {
+      setHighlightedSearchId(null);
+      highlightTimerRef.current = null;
+    }, 1500);
+  };
+
+  const scrollToMealCard = (mealId: string) => {
+    const searchId = `itinerary-meal-${mealId}`;
     const el = document.querySelector(`[data-search-id="${searchId}"]`);
     if (el) {
       el.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -1034,19 +1051,44 @@ export const ItineraryTab: React.FC = () => {
 
   const carryCheckedCount = currentDay.dailyCarry.filter((c) => c.checked).length;
   const completedActsCount = currentDay.activities.filter((a) => a.completed).length;
+  const timelineItems = buildDayTimelineItems(currentDay);
+  const projectedMealsCount = timelineItems.filter((item) => item.kind === 'meal').length;
   const isTripActiveForNextUp = phase.kind !== 'archived' && phase.kind !== 'after';
-  const nextUpActivityId = isTripActiveForNextUp
+  const nextUpCandidates = timelineItems.map((item) =>
+    item.kind === 'activity'
+      ? {
+          id: `act:${item.activity.id}`,
+          time: item.activity.time,
+          endTime: item.activity.endTime,
+          completed: item.activity.completed,
+        }
+      : {
+          id: `meal:${item.meal.id}`,
+          time: item.meal.time ?? '',
+          endTime: undefined,
+          completed: false,
+        }
+  );
+  const nextUpKey = isTripActiveForNextUp
     ? findNextUpActivityId(
         currentDay.date,
-        currentDay.activities,
+        nextUpCandidates,
         activeTrip.timezone,
         nowTick
       )
     : null;
+  const nextUpActivityId =
+    nextUpKey && nextUpKey.startsWith('act:') ? nextUpKey.slice(4) : null;
+  const nextUpMealId =
+    nextUpKey && nextUpKey.startsWith('meal:') ? nextUpKey.slice(5) : null;
   const nextUpActivity = nextUpActivityId
     ? currentDay.activities.find((a) => a.id === nextUpActivityId) ?? null
     : null;
   const nextUpView = nextUpActivity ? resolveActivityView(nextUpActivity) : null;
+  const nextUpMeal = nextUpMealId
+    ? currentDay.meals.find((m) => m.id === nextUpMealId) ?? null
+    : null;
+  const nextUpMealVisual = nextUpMeal ? resolveMealVisual(nextUpMeal.type) : null;
   const nextUpCardCountdown = nextUpActivity
     ? getNextActivityCountdown(
         currentDay.date,
@@ -1055,12 +1097,26 @@ export const ItineraryTab: React.FC = () => {
         activeTrip.timezone,
         nowTick
       )
-    : null;
-  const nextUpMapTarget = nextUpView ? nextUpView.mapQuery || nextUpView.location : undefined;
+    : nextUpMeal && nextUpMeal.time
+      ? getNextActivityCountdown(
+          currentDay.date,
+          nextUpMeal.time,
+          undefined,
+          activeTrip.timezone,
+          nowTick
+        )
+      : null;
+  const nextUpMapTarget = nextUpView
+    ? nextUpView.mapQuery || nextUpView.location
+    : nextUpMeal
+      ? (nextUpMeal.mapQuery || nextUpMeal.address)?.trim() || undefined
+      : undefined;
   const nextUpCopyKey =
     nextUpActivity && nextUpView
       ? `nextup-code-${nextUpActivity.id}-${nextUpView.activeOptionId ?? 'primary'}`
-      : '';
+      : nextUpMeal
+        ? `nextup-meal-code-${nextUpMeal.id}`
+        : '';
   const nextUpCopied = nextUpCopyKey ? isCopied(nextUpCopyKey) : false;
   const editingActivityIndex = editingActivityId
     ? currentDay.activities.findIndex((a) => a.id === editingActivityId)
@@ -1592,6 +1648,129 @@ export const ItineraryTab: React.FC = () => {
           </section>
         )}
 
+        {nextUpMeal && nextUpMealVisual && (() => {
+          const NextUpMealIcon = nextUpMealVisual.icon;
+          return (
+            <section
+              id="itinerary-next-up-card"
+              aria-label="下一站快捷卡"
+              className="surface-card rounded-2xl p-3.5 border border-[var(--accent)]/30 space-y-2.5 shadow-sm"
+              style={{
+                backgroundImage: isVibrant
+                  ? 'linear-gradient(135deg, var(--accent-tint) 0%, transparent 65%)'
+                  : undefined,
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => scrollToMealCard(nextUpMeal.id)}
+                className="w-full text-left space-y-1 active:opacity-80 transition-opacity"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+                    <span className="inline-flex items-center gap-1 text-xs font-bold px-2 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent-text)] border border-[var(--accent)]/25">
+                      下一站
+                    </span>
+                    {nextUpMeal.time && (
+                      <span className="text-xs font-bold tabular-nums text-[#14181F] dark:text-[#F3F4F6]">
+                        {nextUpMeal.time}
+                      </span>
+                    )}
+                    {nextUpCardCountdown && (
+                      <span
+                        className={`inline-flex items-center gap-1 text-xs font-bold px-2 py-0.5 rounded-full tabular-nums ${COUNTDOWN_TONE_CLS[nextUpCardCountdown.tone]}`}
+                      >
+                        {nextUpCardCountdown.tone === 'live' && (
+                          <span
+                            aria-hidden="true"
+                            className="w-1.5 h-1.5 rounded-full bg-current opacity-90"
+                          />
+                        )}
+                        {nextUpCardCountdown.label}
+                      </span>
+                    )}
+                    <span
+                      className={`inline-flex items-center gap-1 text-xs font-semibold px-2 py-0.5 rounded-full ${nextUpMealVisual.pillCls}`}
+                    >
+                      <NextUpMealIcon className="w-3 h-3 shrink-0" />
+                      {nextUpMealVisual.label}
+                    </span>
+                  </div>
+                  <span className="shrink-0 inline-flex items-center gap-0.5 text-xs font-medium text-[#5B6472] dark:text-[#9CA3AF]">
+                    定位
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </span>
+                </div>
+                <h3 className="text-[15px] font-bold leading-snug text-[#14181F] dark:text-[#F3F4F6]">
+                  {nextUpMeal.title}
+                </h3>
+                {nextUpMeal.address && (
+                  <p className="text-[13px] text-[#5B6472] dark:text-[#9CA3AF] flex items-center gap-1 truncate">
+                    <MapPin className="w-3.5 h-3.5 shrink-0 text-[var(--accent-text)]" />
+                    <span className="truncate">{nextUpMeal.address}</span>
+                  </p>
+                )}
+              </button>
+
+              <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                {nextUpMapTarget ? (
+                  <a
+                    href={buildMapUrl(nextUpMapTarget, preferences.mapApp)}
+                    target={preferences.mapApp === 'google' ? '_blank' : undefined}
+                    rel="noopener noreferrer"
+                    className="min-h-[44px] px-3.5 rounded-xl bg-[var(--accent-btn)] text-white text-xs font-semibold inline-flex items-center gap-1.5 active:scale-[0.98] transition-transform"
+                  >
+                    <MapPin className="w-3.5 h-3.5" />
+                    一键导航
+                  </a>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => scrollToMealCard(nextUpMeal.id)}
+                    className="min-h-[44px] px-3.5 rounded-xl bg-[var(--accent-btn)] text-white text-xs font-semibold inline-flex items-center gap-1.5 active:scale-[0.98] transition-transform"
+                  >
+                    查看餐饮
+                  </button>
+                )}
+                {nextUpMeal.confirmationCode && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void copyWithFeedback(nextUpCopyKey, nextUpMeal.confirmationCode!, '确认码')
+                    }
+                    className={`min-h-[44px] px-3 rounded-xl text-xs font-mono font-semibold inline-flex items-center gap-1.5 active:scale-[0.98] transition-colors ${
+                      nextUpCopied
+                        ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                        : 'bg-black/[0.045] dark:bg-white/[0.08] text-[#14181F] dark:text-[#F3F4F6]'
+                    }`}
+                  >
+                    {nextUpCopied ? (
+                      <>
+                        <Check className="w-3.5 h-3.5" />
+                        已复制
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                        {nextUpMeal.confirmationCode}
+                      </>
+                    )}
+                  </button>
+                )}
+                {nextUpMapTarget && (
+                  <button
+                    type="button"
+                    onClick={() => scrollToMealCard(nextUpMeal.id)}
+                    className="min-h-[44px] px-3 rounded-xl bg-black/[0.045] dark:bg-white/[0.08] text-xs font-medium text-[#14181F] dark:text-[#E5E7EB] inline-flex items-center gap-1 ml-auto"
+                  >
+                    查看餐饮
+                  </button>
+                )}
+              </div>
+            </section>
+          );
+        })()}
+
         {/* Day Title Header + In-Page Quick Anchor Pills */}
         <div ref={dayContentTopRef} className="itinerary-anchor-target space-y-1.5">
           <section className="space-y-1">
@@ -1754,6 +1933,7 @@ export const ItineraryTab: React.FC = () => {
               </h3>
               <span className="text-xs text-[#5B6472] dark:text-[#9CA3AF] tabular-nums whitespace-nowrap">
                 已完成 {completedActsCount}/{currentDay.activities.length}
+                {projectedMealsCount > 0 ? ` · 含 ${projectedMealsCount} 餐` : ''}
               </span>
             </div>
             <div className="shrink-0 flex items-center gap-1.5">
@@ -1779,7 +1959,7 @@ export const ItineraryTab: React.FC = () => {
             </div>
           </div>
 
-          {currentDay.activities.length === 0 ? (
+          {timelineItems.length === 0 ? (
             <div className="surface-card rounded-2xl p-6 text-center space-y-3">
               <p className="text-sm font-medium text-[#5B6472] dark:text-[#9CA3AF]">
                 这一天还没有安排活动
@@ -1795,7 +1975,188 @@ export const ItineraryTab: React.FC = () => {
             </div>
           ) : (
           <div className="space-y-3">
-            {currentDay.activities.map((act) => {
+            {timelineItems.map((item) => {
+              if (item.kind === 'meal') {
+                const meal = item.meal;
+                const mealVisual = resolveMealVisual(meal.type);
+                const MealIcon = mealVisual.icon;
+                const isNextUpMeal = meal.id === nextUpMealId;
+                const nextUpMealCountdown =
+                  isNextUpMeal && meal.time
+                    ? getNextActivityCountdown(
+                        currentDay.date,
+                        meal.time,
+                        undefined,
+                        activeTrip.timezone,
+                        nowTick
+                      )
+                    : null;
+                const mealCopyKey = `timeline-meal-code-${meal.id}`;
+                const mealCopied = isCopied(mealCopyKey);
+                const mapTarget = (meal.mapQuery || meal.address)?.trim() || undefined;
+                const statusLabel =
+                  meal.status === 'confirmed'
+                    ? '已预订'
+                    : meal.status === 'pending'
+                      ? '待确认'
+                      : meal.status === 'recommended'
+                        ? '推荐'
+                        : '备选';
+                const statusCls =
+                  meal.status === 'confirmed'
+                    ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                    : meal.status === 'pending'
+                      ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                      : 'bg-stone-500/12 text-stone-600 dark:text-stone-300';
+                const compactMeta = [meal.priceRange, meal.address].filter(Boolean).join(' · ');
+
+                return (
+                  <article
+                    key={item.key}
+                    data-timeline-meal-id={meal.id}
+                    className={`relative overflow-hidden w-full surface-card rounded-2xl border border-dashed border-black/15 dark:border-white/20 transition-all ${
+                      isVibrant ? 'p-3.5 pl-4' : 'p-3.5'
+                    } ${
+                      isNextUpMeal
+                        ? isVibrant
+                          ? 'ring-1.5 ring-[var(--accent)]/45 shadow-[0_8px_22px_-12px_var(--accent)]'
+                          : 'ring-1 ring-[var(--accent)]/40'
+                        : ''
+                    }`}
+                  >
+                    {isVibrant && (
+                      <>
+                        <span
+                          aria-hidden="true"
+                          className={`vibrant-only absolute left-0 top-0 bottom-0 w-1 ${mealVisual.stripCls}`}
+                        />
+                        <span
+                          aria-hidden="true"
+                          className={`vibrant-only pointer-events-none absolute inset-0 ${mealVisual.tintCls}`}
+                        />
+                      </>
+                    )}
+                    <div className="relative z-10 min-w-0 space-y-1.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex-1 min-w-0 min-h-8 flex flex-wrap items-center gap-1.5">
+                          <span className="text-[13px] font-bold tabular-nums tracking-tight text-[var(--accent-text)]">
+                            {meal.time}
+                          </span>
+                          <span
+                            className={`inline-flex items-center gap-1 text-xs font-semibold px-2 py-0.5 rounded-full ${mealVisual.pillCls}`}
+                          >
+                            <MealIcon className="w-3 h-3 shrink-0" />
+                            {mealVisual.label}
+                          </span>
+                          <span
+                            className={`text-xs font-semibold px-2 py-0.5 rounded-full ${statusCls}`}
+                          >
+                            {statusLabel}
+                          </span>
+                          {meal.partySize && (
+                            <span className="text-xs text-[#5B6472] dark:text-[#9CA3AF] tabular-nums">
+                              {meal.partySize}人
+                            </span>
+                          )}
+                          {isNextUpMeal && (
+                            <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent-text)] border border-[var(--accent)]/30">
+                              下一站
+                            </span>
+                          )}
+                          {nextUpMealCountdown && (
+                            <span
+                              className={`inline-flex items-center gap-1 text-xs font-bold px-2 py-0.5 rounded-full tabular-nums ${COUNTDOWN_TONE_CLS[nextUpMealCountdown.tone]}`}
+                            >
+                              {nextUpMealCountdown.tone === 'live' && (
+                                <span
+                                  aria-hidden="true"
+                                  className="w-1.5 h-1.5 rounded-full bg-current opacity-90"
+                                />
+                              )}
+                              {nextUpMealCountdown.label}
+                            </span>
+                          )}
+                        </div>
+                        <span
+                          aria-hidden="true"
+                          className={`w-8 h-8 rounded-xl shrink-0 flex items-center justify-center ${mealVisual.badgeCls}`}
+                        >
+                          <MealIcon className="w-4 h-4" />
+                        </span>
+                      </div>
+
+                      <h4 className="text-[15px] font-semibold leading-snug line-clamp-2 text-[#14181F] dark:text-[#F3F4F6]">
+                        {meal.title}
+                      </h4>
+
+                      {meal.dressCode ? (
+                        <p className="text-xs font-medium text-amber-700 dark:text-amber-300 truncate">
+                          着装提示：{meal.dressCode}
+                        </p>
+                      ) : compactMeta ? (
+                        <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF] truncate">
+                          {compactMeta}
+                        </p>
+                      ) : null}
+
+                      <div className="flex items-center justify-between gap-1.5 pt-1">
+                        <div className="flex-1 min-w-0 flex flex-wrap items-center gap-1.5">
+                          {meal.confirmationCode && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void copyWithFeedback(
+                                  mealCopyKey,
+                                  meal.confirmationCode!,
+                                  '确认码'
+                                )
+                              }
+                              className={`min-h-[44px] px-2.5 rounded-xl text-xs font-mono font-semibold flex items-center gap-1 active:scale-[0.98] transition-colors ${
+                                mealCopied
+                                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                  : 'bg-black/[0.04] dark:bg-white/[0.08] text-[#14181F] dark:text-[#F3F4F6]'
+                              }`}
+                            >
+                              {mealCopied ? (
+                                <>
+                                  <Check className="w-3.5 h-3.5 shrink-0" />
+                                  已复制
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="w-3.5 h-3.5 shrink-0 text-[var(--accent-text)]" />
+                                  {meal.confirmationCode}
+                                </>
+                              )}
+                            </button>
+                          )}
+                          {mapTarget && (
+                            <a
+                              href={buildMapUrl(mapTarget, preferences.mapApp)}
+                              target={preferences.mapApp === 'google' ? '_blank' : undefined}
+                              rel="noopener noreferrer"
+                              className="min-h-[44px] px-2.5 rounded-xl bg-black/[0.04] dark:bg-white/[0.08] text-xs font-medium text-[#14181F] dark:text-[#F3F4F6] flex items-center gap-1 active:scale-[0.98]"
+                            >
+                              <MapPin className="w-3.5 h-3.5 shrink-0 text-[var(--accent-text)]" />
+                              导航
+                            </a>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => scrollToMealCard(meal.id)}
+                          className="ml-auto shrink-0 min-h-[44px] px-2.5 rounded-xl bg-black/[0.04] dark:bg-white/[0.08] text-xs font-medium text-[#14181F] dark:text-[#E5E7EB] inline-flex items-center gap-1 active:scale-[0.98] transition-transform whitespace-nowrap"
+                        >
+                          餐饮详情
+                          <ChevronDown className="w-3.5 h-3.5 shrink-0 text-[var(--accent-text)]" />
+                        </button>
+                      </div>
+                    </div>
+                  </article>
+                );
+              }
+
+              const act = item.activity;
               const view = resolveActivityView(act);
               const mapTarget = (view.mapQuery || view.location || '').trim() || undefined;
               const isExpanded = Boolean(expandedActivities[act.id]);

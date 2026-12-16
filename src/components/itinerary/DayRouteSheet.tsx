@@ -6,6 +6,7 @@ import {
   MapPin,
   Navigation,
   Route,
+  Utensils,
 } from 'lucide-react';
 import type { MapAppPreference, TripDay, VaultHotel } from '../../types/trip';
 import { buildDirectionsUrl, buildMultiStopRouteUrl } from '../../lib/ios';
@@ -139,6 +140,12 @@ export const DayRouteSheet: React.FC<DayRouteSheetProps> = ({
                         {stop.isHotelStart && (
                           <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-teal-500/12 text-teal-700 dark:text-teal-300">
                             酒店起点
+                          </span>
+                        )}
+                        {stop.isMeal && (
+                          <span className="inline-flex items-center gap-1 text-xs font-semibold px-2 py-0.5 rounded-full bg-orange-500/12 text-orange-700 dark:bg-orange-400/18 dark:text-orange-300">
+                            <Utensils className="w-3 h-3 shrink-0" />
+                            {stop.mealLabel || '餐饮'}
                           </span>
                         )}
                         {stop.completed && (

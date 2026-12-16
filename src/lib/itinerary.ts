@@ -3,13 +3,16 @@ import type {
   ActivityAlternative,
   ActivityCategory,
   BookingStatus,
+  MealType,
   TransportMode,
   TripDay,
+  TripMeal,
   VaultHotel,
   WishlistItem,
 } from '../types/trip';
 import { inferTransportMode } from './icons';
 import { generateId } from './ios';
+import { parseFlexibleTimeMinutes } from './time';
 
 export interface ResolvedActivityView {
   title: string;
@@ -192,6 +195,122 @@ export function insertActivityByTime(activities: Activity[], nextActivity: Activ
   ];
 }
 
+export type DayTimelineItem =
+  | { kind: 'activity'; key: string; activity: Activity; activityIndex: number }
+  | { kind: 'meal'; key: string; meal: TripMeal; sortMinutes: number };
+
+const MEAL_TYPE_LABELS: Record<MealType, string> = {
+  breakfast: '早餐',
+  lunch: '午餐',
+  dinner: '晚餐',
+  snack: '加餐',
+};
+
+function normalizeCompareText(raw?: string): string {
+  return (raw ?? '').trim().toLowerCase().replace(/\s+/g, '');
+}
+
+function hasHighTitleOverlap(a: string, b: string): boolean {
+  if (!a || !b) return false;
+  if (a.includes(b) || b.includes(a)) return true;
+  if (a.length < 3 || b.length < 3) return false;
+
+  const bigramsA = new Set<string>();
+  for (let i = 0; i < a.length - 1; i += 1) {
+    bigramsA.add(a.slice(i, i + 2));
+  }
+  const bigramsB = new Set<string>();
+  for (let i = 0; i < b.length - 1; i += 1) {
+    bigramsB.add(b.slice(i, i + 2));
+  }
+  if (bigramsA.size === 0 || bigramsB.size === 0) return false;
+
+  let shared = 0;
+  for (const bg of bigramsA) {
+    if (bigramsB.has(bg)) shared += 1;
+  }
+  const minSize = Math.min(bigramsA.size, bigramsB.size);
+  return shared / minSize >= 0.6;
+}
+
+function isMealDuplicatedInActivities(
+  meal: TripMeal,
+  mealSortMinutes: number,
+  activities: ReadonlyArray<Activity>
+): boolean {
+  const mealCode = normalizeCompareText(meal.confirmationCode);
+  const mealQuery = normalizeCompareText(meal.mapQuery);
+  const mealTitle = normalizeCompareText(meal.title);
+
+  for (const act of activities) {
+    const view = resolveActivityView(act);
+    if (view.category !== 'meal') continue;
+
+    if (mealCode) {
+      const actCode = normalizeCompareText(view.confirmationCode);
+      if (actCode && actCode === mealCode) return true;
+    }
+
+    if (mealQuery) {
+      const actQuery = normalizeCompareText(view.mapQuery);
+      if (actQuery && actQuery === mealQuery) return true;
+    }
+
+    const actMinutes = parseFlexibleTimeMinutes(act.time);
+    if (actMinutes !== null && Math.abs(actMinutes - mealSortMinutes) <= 30) {
+      const actTitle = normalizeCompareText(view.title);
+      if (hasHighTitleOverlap(mealTitle, actTitle)) return true;
+    }
+  }
+
+  return false;
+}
+
+export function buildDayTimelineItems(day: TripDay): DayTimelineItem[] {
+  const projectedMeals: Array<{ meal: TripMeal; sortMinutes: number; mealIndex: number }> = [];
+
+  day.meals.forEach((meal, mealIndex) => {
+    const sortMinutes = parseFlexibleTimeMinutes(meal.time);
+    if (sortMinutes === null) return;
+    if (isMealDuplicatedInActivities(meal, sortMinutes, day.activities)) return;
+    projectedMeals.push({ meal, sortMinutes, mealIndex });
+  });
+
+  projectedMeals.sort((a, b) =>
+    a.sortMinutes !== b.sortMinutes ? a.sortMinutes - b.sortMinutes : a.mealIndex - b.mealIndex
+  );
+
+  const items: DayTimelineItem[] = day.activities.map((activity, activityIndex) => ({
+    kind: 'activity',
+    key: `act:${activity.id}`,
+    activity,
+    activityIndex,
+  }));
+
+  for (const entry of projectedMeals) {
+    const mealItem: DayTimelineItem = {
+      kind: 'meal',
+      key: `meal:${entry.meal.id}`,
+      meal: entry.meal,
+      sortMinutes: entry.sortMinutes,
+    };
+
+    const insertIdx = items.findIndex((item) => {
+      if (item.kind !== 'activity') return false;
+      const actMinutes = parseFlexibleTimeMinutes(item.activity.time);
+      return actMinutes !== null && actMinutes > entry.sortMinutes;
+    });
+
+    if (insertIdx === -1) {
+      items.push(mealItem);
+    } else {
+      items.splice(insertIdx, 0, mealItem);
+    }
+  }
+
+  return items;
+}
+
 export interface DayRouteStop {
   id: string;
   time: string;
@@ -201,6 +320,8 @@ export interface DayRouteStop {
   isHotelStart: boolean;
   isUsingAlternative?: boolean;
   activeLabel?: string;
+  isMeal?: boolean;
+  mealLabel?: string;
 }
 
 export function collectDayRouteStops(
@@ -209,23 +330,43 @@ export function collectDayRouteStops(
   includeHotelStart = false
 ): DayRouteStop[] {
   const stops: DayRouteStop[] = [];
+  const timelineItems = buildDayTimelineItems(day);
 
-  for (const act of day.activities) {
-    const view = resolveActivityView(act);
-    const query = (view.mapQuery || view.location || '').trim();
-    if (!query) continue;
-    const prev = stops[stops.length - 1];
-    if (prev && prev.query.toLowerCase() === query.toLowerCase()) continue;
-    stops.push({
-      id: act.id,
-      time: act.time,
-      title: view.title,
-      query,
-      completed: Boolean(act.completed),
-      isHotelStart: false,
-      isUsingAlternative: view.isUsingAlternative,
-      activeLabel: view.isUsingAlternative ? view.activeLabel : undefined,
-    });
+  for (const item of timelineItems) {
+    if (item.kind === 'activity') {
+      const act = item.activity;
+      const view = resolveActivityView(act);
+      const query = (view.mapQuery || view.location || '').trim();
+      if (!query) continue;
+      const prev = stops[stops.length - 1];
+      if (prev && prev.query.toLowerCase() === query.toLowerCase()) continue;
+      stops.push({
+        id: act.id,
+        time: act.time,
+        title: view.title,
+        query,
+        completed: Boolean(act.completed),
+        isHotelStart: false,
+        isUsingAlternative: view.isUsingAlternative,
+        activeLabel: view.isUsingAlternative ? view.activeLabel : undefined,
+      });
+    } else {
+      const meal = item.meal;
+      const query = (meal.mapQuery || meal.address || '').trim();
+      if (!query) continue;
+      const prev = stops[stops.length - 1];
+      if (prev && prev.query.toLowerCase() === query.toLowerCase()) continue;
+      stops.push({
+        id: `meal-stop-${meal.id}`,
+        time: meal.time || '',
+        title: meal.title,
+        query,
+        completed: false,
+        isHotelStart: false,
+        isMeal: true,
+        mealLabel: MEAL_TYPE_LABELS[meal.type] ?? '餐饮',
+      });
+    }
   }
 
   if (includeHotelStart && dayHotel) {
