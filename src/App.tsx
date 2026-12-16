@@ -172,7 +172,7 @@ const AppShell: React.FC = () => {
             const badgeText = badgeCount > 9 ? '9+' : String(badgeCount);
             const badgeClass =
               key === 'trips'
-                ? 'bg-[var(--accent-btn)] text-white'
+                ? 'bg-amber-600 text-white'
                 : 'bg-rose-600 text-white';
             const badgeLabel =
               key === 'trips'
@@ -202,14 +202,14 @@ const AppShell: React.FC = () => {
                       <span
                         id={`tab-badge-${key}`}
                         aria-label={badgeLabel}
-                        className={`absolute -top-1.5 -right-2.5 min-w-[16px] h-[16px] px-1 rounded-full ${badgeClass} text-[10px] font-bold leading-none flex items-center justify-center tabular-nums ring-2 ring-[var(--surface-canvas)]`}
+                        className={`absolute -top-1.5 -right-2.5 min-w-[16px] h-[16px] px-1 rounded-full ${badgeClass} text-[11px] font-bold leading-none flex items-center justify-center tabular-nums ring-2 ring-[var(--surface-canvas)]`}
                       >
                         {badgeText}
                       </span>
                     )}
                   </span>
                 </span>
-                <span className="text-[11px] leading-tight tracking-tight">{label}</span>
+                <span className="text-xs leading-tight tracking-tight">{label}</span>
               </button>
             );
           })}
@@ -274,7 +274,7 @@ const AppCrashRecovery: React.FC<{ onReset: () => void }> = ({ onReset }) => {
           <h1 className="text-base font-bold text-[#14181F] dark:text-[#F3F4F6]">
             页面渲染异常，已启动安全恢复
           </h1>
-          <p className="text-xs leading-relaxed text-[#5B6472] dark:text-[#9CA3AF]">
+          <p className="text-[13px] leading-relaxed text-[#5B6472] dark:text-[#9CA3AF]">
             {activeTrip?.title
               ? `当前行程「${activeTrip.title}」的数据可能不完整或损坏。你可以重试加载，或切换到其他行程以恢复使用。`
               : '当前页面渲染遇到未捕获异常。你可以重试加载，或切换其他可用行程。'}

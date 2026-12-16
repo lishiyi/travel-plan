@@ -4,19 +4,18 @@ import {
   Archive,
   Check,
   ChevronDown,
+  ChevronRight,
   CloudDownload,
   CloudUpload,
   Copy,
-  Download,
   Eye,
   EyeOff,
-  FileJson,
   FolderCheck,
   FolderOpen,
   Github,
   HardDrive,
+  HelpCircle,
   KeyRound,
-  Lock,
   Map,
   Moon,
   NotebookPen,
@@ -24,11 +23,9 @@ import {
   RefreshCw,
   Share,
   Share2,
-  ShieldCheck,
   Smartphone,
   Sun,
   Trash2,
-  Upload,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import type {
@@ -76,6 +73,7 @@ import {
 import { useCopyFeedback } from '../../lib/useCopyFeedback';
 import { BottomSheet } from '../ui/BottomSheet';
 import { ConflictResolutionSheet } from '../trips/ConflictResolutionSheet';
+import { DataBackupSheet } from '../trips/DataBackupSheet';
 import { ShareSanitizedSheet } from '../trips/ShareSanitizedSheet';
 
 function formatFileSize(bytes: number): string {
@@ -167,7 +165,9 @@ export const TripsTab: React.FC = () => {
   const [exportHint, setExportHint] = useState('');
   const [exportBusy, setExportBusy] = useState(false);
   const [workspaceExportBusy, setWorkspaceExportBusy] = useState(false);
+  const [dataBackupOpen, setDataBackupOpen] = useState(false);
   const [shareSheetOpen, setShareSheetOpen] = useState(false);
+  const [tokenHelpOpen, setTokenHelpOpen] = useState(false);
 
   // GitHub Private Repo Sync (Full Workspace + Legacy Single-Trip)
   const [syncConfig, setSyncConfig] = useState<GitHubSyncConfig>(() => loadGitHubSyncConfig());
@@ -209,7 +209,7 @@ export const TripsTab: React.FC = () => {
     try {
       parsed = JSON.parse(rawText);
     } catch {
-      showToast('JSON 格式无法解析，请检查文件内容', 'error');
+      showToast('备份文件格式无法识别，请检查文件内容', 'error');
       return;
     }
 
@@ -403,7 +403,7 @@ export const TripsTab: React.FC = () => {
   ) => {
     if (!syncConfig.owner.trim() || !syncConfig.repo.trim() || !syncConfig.token.trim()) {
       setSyncOpen(true);
-      showToast('请先填写 Owner、Private Repo 与 Fine-grained PAT', 'error');
+      showToast('请先填写用户名、私有仓库名与访问令牌', 'error');
       return;
     }
 
@@ -560,8 +560,8 @@ export const TripsTab: React.FC = () => {
       setRemoteFilesLoaded(true);
       setSyncStatusMsg(
         files.length > 0
-          ? `已在私有库 trips/ 中找到 ${files.length} 个行程文件`
-          : '私有库 trips/ 目录中暂无 .trip.json 或 .enc.json 文件'
+          ? `已在私有库中找到 ${files.length} 个行程备份文件`
+          : '私有库 trips/ 目录中暂无行程备份文件'
       );
       showToast(`已加载 ${files.length} 个远端行程文件`, 'success');
     } catch (err) {
@@ -647,28 +647,28 @@ export const TripsTab: React.FC = () => {
           }
         >
           <div className="flex items-start justify-between gap-2">
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5 flex-wrap">
                 {isCurrent && (
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[var(--accent-btn)] text-white">
+                  <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent-text)] border border-[var(--accent)]/30">
                     当前行程
                   </span>
                 )}
                 {trip.isDemo && (
-                  <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-black/[0.06] dark:bg-white/[0.1] text-[#5B6472] dark:text-[#D1D5DB]">
+                  <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-black/[0.06] dark:bg-white/[0.1] text-[#5B6472] dark:text-[#D1D5DB]">
                     内置示例
                   </span>
                 )}
                 {trip.status === 'archived' && (
-                  <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-stone-500/15 text-stone-600 dark:text-stone-300">
+                  <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-stone-500/15 text-stone-600 dark:text-stone-300">
                     已归档
                   </span>
                 )}
               </div>
-              <h3 className="text-[15px] font-bold text-[#14181F] dark:text-[#F3F4F6] mt-1 truncate">
+              <h3 className="text-[15px] font-bold text-[#14181F] dark:text-[#F3F4F6] mt-1 leading-snug line-clamp-2">
                 {trip.title}
               </h3>
-              <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF] tabular-nums mt-0.5">
+              <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF] tabular-nums mt-0.5 leading-snug">
                 {trip.destination} · {trip.startDate} ~ {trip.endDate}（{trip.days.length} 天）
               </p>
             </div>
@@ -679,7 +679,7 @@ export const TripsTab: React.FC = () => {
                   selectTrip(trip.id);
                   showToast(`已切换至「${trip.title}」`, 'success');
                 }}
-                className="shrink-0 min-h-[44px] px-3.5 rounded-xl bg-[var(--accent-btn)] text-white text-xs font-semibold"
+                className="shrink-0 min-h-[44px] px-3.5 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] border border-[var(--accent)]/25 text-xs font-semibold"
               >
                 切换
               </button>
@@ -702,7 +702,7 @@ export const TripsTab: React.FC = () => {
             <button
               type="button"
               onClick={() => setConfirmDeleteTrip(trip)}
-              className="min-h-[44px] px-3.5 rounded-xl bg-rose-500/10 text-rose-600 dark:text-rose-300 text-xs font-medium flex items-center gap-1.5"
+              className="min-h-[44px] px-3.5 rounded-xl bg-[var(--danger-soft)] text-[var(--danger-text)] border border-[var(--danger-border)] text-xs font-semibold flex items-center gap-1.5"
             >
               <Trash2 className="w-3.5 h-3.5" />
               删除
@@ -726,22 +726,22 @@ export const TripsTab: React.FC = () => {
       {/* Sticky Header */}
       <header className="sticky top-0 z-30 top-header-bar border-b border-black/[0.06] dark:border-white/[0.07] safe-top">
         <div className="px-4 pb-3">
-          <h1 className="text-[20px] font-bold tracking-tight text-[#14181F] dark:text-[#F3F4F6]">
-            行程库、同步与设置
+          <h1 className="text-[20px] font-bold tracking-tight text-[#14181F] dark:text-[#F3F4F6] leading-snug">
+            行程库与设置
           </h1>
-          <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF]">
-            数据纯存本机 IndexedDB · 支持 AES-256 加密包与私有库同步
+          <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF] leading-snug mt-0.5">
+            数据只存在本机 · 支持密码加密备份与云端多设备同步
           </p>
         </div>
       </header>
 
       <div className="px-4 pt-4 space-y-5">
-        {/* 1. Multi-Trip Library */}
+        {/* 1. Multi-Trip Library (with Sanitized Share) */}
         <section aria-label="我的行程" className="space-y-3">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <h2 className="text-sm font-bold text-[#14181F] dark:text-[#F3F4F6] flex items-center gap-1.5">
               <FolderCheck className="w-4 h-4 text-[var(--accent-text)]" />
-              进行中 / 即将出发（{activeTrips.length}）
+              我的行程（{activeTrips.length}）
             </h2>
             <button
               type="button"
@@ -756,6 +756,28 @@ export const TripsTab: React.FC = () => {
           </div>
 
           <div className="space-y-2.5">{activeTrips.map(renderTripCard)}</div>
+
+          <button
+            id="btn-share-sanitized"
+            type="button"
+            onClick={() => setShareSheetOpen(true)}
+            className="w-full min-h-[48px] px-4 py-2.5 rounded-2xl surface-card flex items-center justify-between gap-2 text-left transition-transform active:scale-[0.99]"
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="w-8 h-8 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] flex items-center justify-center shrink-0">
+                <Share2 className="w-4 h-4" />
+              </span>
+              <div className="min-w-0">
+                <p className="text-[13px] font-bold text-[#14181F] dark:text-[#F3F4F6]">
+                  脱敏分享当前行程给好友
+                </p>
+                <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF] truncate">
+                  自动隐藏确认码、账单与本地凭证图
+                </p>
+              </div>
+            </div>
+            <ChevronRight className="w-4 h-4 text-[#5B6472] shrink-0" />
+          </button>
 
           {archivedTrips.length > 0 && (
             <div className="space-y-2.5">
@@ -782,133 +804,20 @@ export const TripsTab: React.FC = () => {
           )}
         </section>
 
-        {/* 2. Import / Export & AES-256 Encrypted Share */}
-        <section aria-label="导入导出与加密分享" className="surface-card rounded-2xl p-4 space-y-3">
-          <div className="flex items-center gap-2">
-            <ShieldCheck className="w-4 h-4 text-[var(--accent-text)]" />
-            <h2 className="text-sm font-bold text-[#14181F] dark:text-[#F3F4F6]">
-              导入 / 导出与加密分享
-            </h2>
-          </div>
-          <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF] leading-relaxed">
-            支持明文 <code className="font-mono">.trip.json</code> 或 Web Crypto（PBKDF2-SHA256 +
-            AES-256-GCM）口令加密的 <code className="font-mono">.enc.json</code>，导入时自动识别解密。
-          </p>
-
-          <div className="grid grid-cols-2 gap-2.5">
-            <button
-              id="btn-import-file"
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="min-h-[46px] px-3 rounded-xl bg-[var(--accent-btn)] text-white text-xs font-semibold flex items-center justify-center gap-1.5"
-            >
-              <Download className="w-4 h-4" />
-              选择文件导入
-            </button>
-            <button
-              id="btn-import-paste"
-              type="button"
-              onClick={() => setPasteOpen(true)}
-              className="min-h-[46px] px-3 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] text-xs font-semibold flex items-center justify-center gap-1.5"
-            >
-              <FileJson className="w-4 h-4" />
-              粘贴 JSON 导入
-            </button>
-            <button
-              id="btn-export-plain"
-              type="button"
-              onClick={handleExportPlain}
-              className="min-h-[46px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.08] text-xs font-semibold text-[#14181F] dark:text-[#F3F4F6] flex items-center justify-center gap-1.5"
-            >
-              <Upload className="w-4 h-4" />
-              导出 .trip.json
-            </button>
-            <button
-              id="btn-export-encrypted"
-              type="button"
-              onClick={() => {
-                setExportPassphrase('');
-                setExportHint('');
-                setEncryptExportTarget('trip');
-              }}
-              className="min-h-[46px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.08] text-xs font-semibold text-[#14181F] dark:text-[#F3F4F6] flex items-center justify-center gap-1.5"
-            >
-              <Lock className="w-4 h-4 text-[var(--accent-text)]" />
-              加密导出 .enc.json
-            </button>
-          </div>
-
-          <button
-            id="btn-share-sanitized"
-            type="button"
-            onClick={() => setShareSheetOpen(true)}
-            className="w-full min-h-[46px] px-3.5 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] text-xs font-bold flex items-center justify-between gap-2 transition-transform active:scale-[0.99]"
-          >
-            <span className="flex items-center gap-1.5">
-              <Share2 className="w-4 h-4 shrink-0" />
-              脱敏分享给好友
-            </span>
-            <span className="text-[11px] font-medium opacity-85 truncate">
-              去确认码 · 账单 · 本地凭证图
-            </span>
-          </button>
-
-          {/* Full Workspace Backup (Google Drive / iCloud / Files) */}
-          <div className="pt-3 border-t border-black/[0.06] dark:border-white/[0.08] space-y-2.5">
-            <div className="flex items-start gap-2">
-              <HardDrive className="w-4 h-4 text-[var(--accent-text)] shrink-0 mt-0.5" />
-              <div className="min-w-0">
-                <p className="text-xs font-bold text-[#14181F] dark:text-[#F3F4F6]">
-                  整库全量备份（含全部行程、离线图片与偏好）
-                </p>
-                <p className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF] leading-relaxed mt-0.5">
-                  通过系统分享菜单一键存至 Google Drive / iCloud Drive / 文件 App（不含 GitHub PAT），导入时自动识别。
-                </p>
-              </div>
-            </div>
-            <div className="grid grid-cols-2 gap-2.5">
-              <button
-                id="btn-export-workspace-plain"
-                type="button"
-                disabled={workspaceExportBusy}
-                onClick={() => void handleExportWorkspacePlain()}
-                className="min-h-[46px] px-3 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-60"
-              >
-                <Upload className="w-4 h-4 shrink-0" />
-                {workspaceExportBusy ? '打包中…' : '导出整库备份'}
-              </button>
-              <button
-                id="btn-export-workspace-encrypted"
-                type="button"
-                disabled={workspaceExportBusy}
-                onClick={() => {
-                  setExportPassphrase('');
-                  setExportHint('');
-                  setEncryptExportTarget('workspace');
-                }}
-                className="min-h-[46px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.08] text-xs font-semibold text-[#14181F] dark:text-[#F3F4F6] flex items-center justify-center gap-1.5 disabled:opacity-60"
-              >
-                <Lock className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
-                加密导出整库
-              </button>
-            </div>
-          </div>
-        </section>
-
-        {/* 3. GitHub Private Repo Full-Workspace Bidirectional Sync Center */}
-        <section aria-label="GitHub 整库双向同步中心" className="surface-card rounded-2xl overflow-hidden">
+        {/* 2. Cloud Multi-Device Sync (Primary Page CTA) */}
+        <section aria-label="云端多设备同步" className="surface-card rounded-2xl overflow-hidden">
           <div className="px-4 pt-3.5 pb-3.5 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2.5 min-w-0">
                 <Github className="w-5 h-5 text-[#14181F] dark:text-[#F3F4F6] shrink-0" />
                 <div className="min-w-0">
                   <h2 className="text-sm font-bold text-[#14181F] dark:text-[#F3F4F6]">
-                    GitHub 整库双向同步中心
+                    云端多设备同步
                   </h2>
-                  <p className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF] truncate">
+                  <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF] truncate">
                     {syncConfig.owner && syncConfig.repo
                       ? `${syncConfig.owner}/${syncConfig.repo} (${syncConfig.branch || 'main'})`
-                      : '跨设备双向同步，PAT 仅存本机 localStorage'}
+                      : '跨设备双向同步，访问令牌仅存本机'}
                   </p>
                 </div>
               </div>
@@ -939,7 +848,7 @@ export const TripsTab: React.FC = () => {
                     className="w-2 h-2 rounded-full bg-amber-500 shrink-0"
                   />
                   <span className="tabular-nums">
-                    本机有 {unsyncedCount} 项修改尚未同步到 GitHub
+                    本机有 {unsyncedCount} 项修改尚未同步到云端
                   </span>
                 </div>
               ) : workspaceMeta.lastSyncedAt ? (
@@ -953,7 +862,7 @@ export const TripsTab: React.FC = () => {
                 </div>
               ) : null)}
 
-            {/* Primary Full-Workspace Sync CTA */}
+            {/* Primary Full-Workspace Sync CTA (Single solid --accent-btn on TripsTab) */}
             <div className="space-y-2">
               <button
                 id="btn-workspace-sync"
@@ -968,11 +877,11 @@ export const TripsTab: React.FC = () => {
                   className={`w-4 h-4 shrink-0 ${syncBusy === 'workspace' || isSyncing ? 'animate-spin' : ''}`}
                 />
                 <span>
-                  {syncBusy === 'workspace' || isSyncing ? '正在整库双向同步…' : '一键整库双向同步'}
+                  {syncBusy === 'workspace' || isSyncing ? '正在同步云端数据…' : '一键同步全部行程'}
                 </span>
               </button>
-              <p className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF] text-center leading-relaxed">
-                同步全部行程 + 离线凭证图（自动压缩）+ 主题偏好
+              <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF] text-center leading-relaxed">
+                同步全部行程、离线凭证图片与主题偏好
               </p>
 
               {workspaceProgress && (
@@ -987,10 +896,10 @@ export const TripsTab: React.FC = () => {
 
               {!workspaceProgress && (workspaceMeta.lastSyncedAt || workspaceMeta.lastSyncSummary) && (
                 <div className="px-3 py-2.5 rounded-xl bg-black/[0.03] dark:bg-white/[0.05] border border-black/[0.05] dark:border-white/[0.07] space-y-0.5">
-                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                  <div className="flex items-center justify-between gap-2 text-xs">
                     <span className="font-semibold text-[#14181F] dark:text-[#F3F4F6] flex items-center gap-1">
                       <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                      上次整库同步
+                      上次同步
                     </span>
                     {workspaceMeta.lastSyncedAt && (
                       <span className="text-[#5B6472] dark:text-[#9CA3AF] tabular-nums shrink-0">
@@ -999,7 +908,7 @@ export const TripsTab: React.FC = () => {
                     )}
                   </div>
                   {workspaceMeta.lastSyncSummary && (
-                    <p className="text-[11px] text-[#5B6472] dark:text-[#D1D5DB] leading-relaxed">
+                    <p className="text-xs text-[#5B6472] dark:text-[#D1D5DB] leading-relaxed">
                       {workspaceMeta.lastSyncSummary}
                     </p>
                   )}
@@ -1018,13 +927,13 @@ export const TripsTab: React.FC = () => {
                   <p className="text-xs font-bold flex items-center gap-1.5">
                     <AlertTriangle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
                     {(workspaceMeta.lastMigratedPlaintextCount ?? 0) > 0
-                      ? `已替换并删除 ${workspaceMeta.lastMigratedPlaintextCount} 个远端明文文件（注意 Git 历史残留）`
-                      : '加密同步提醒：注意 Git 历史可能保留旧明文'}
+                      ? `已将 ${workspaceMeta.lastMigratedPlaintextCount} 个云端文件切换为加密存储`
+                      : '加密同步提示：云端历史记录可能保留旧版明文'}
                   </p>
-                  <p className="text-[11px] leading-relaxed opacity-90">
+                  <p className="text-xs leading-relaxed opacity-90">
                     {(workspaceMeta.lastMigratedPlaintextCount ?? 0) > 0
-                      ? '当前分支的明文文件已全部替换为 AES-256-GCM 加密版并删除了明文文件，但 Git 历史提交记录中仍可能保留旧明文。如需彻底抹除，请新建私有仓库重新同步或清理 Git 历史。'
-                      : '同步时会自动将当前分支的明文文件替换为加密版并删除明文文件；但若此前曾明文同步过，Git 历史提交记录中仍可能保留旧明文，如需彻底抹除请重建私有仓库或清理 Git 历史。'}
+                      ? '当前分支的明文文件已全部替换为密码加密版并删除了明文文件，但仓库历史提交记录中仍可能保留旧明文。如需彻底抹除，请新建私有仓库重新同步。'
+                      : '同步时会自动将明文文件替换为密码加密版并删除明文文件；若此前曾明文同步过，仓库历史记录中仍可能保留旧明文，如需彻底抹除请重建私有仓库。'}
                   </p>
                 </div>
               )}
@@ -1033,14 +942,34 @@ export const TripsTab: React.FC = () => {
 
           {syncOpen && (
             <div className="px-4 pb-4 pt-3 border-t border-black/[0.06] dark:border-white/[0.08] space-y-3">
-              <p className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF] leading-relaxed">
-                Fine-grained PAT 仅需赋予你个人私有仓库的 Contents 读写权限，绝不会随行程或整库备份 JSON 导出。
-              </p>
+              <div className="space-y-1.5">
+                <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF] leading-relaxed">
+                  使用你的 GitHub 私有仓库同步数据，访问令牌仅保存在本机，不会随备份文件导出。
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setTokenHelpOpen((v) => !v)}
+                  aria-expanded={tokenHelpOpen}
+                  className="min-h-[44px] -my-1.5 inline-flex items-center gap-1 text-xs font-semibold text-[var(--accent-text)]"
+                >
+                  <HelpCircle className="w-3.5 h-3.5 shrink-0" />
+                  <span>如何获取令牌？</span>
+                  <ChevronDown
+                    className={`w-3.5 h-3.5 transition-transform ${tokenHelpOpen ? 'rotate-180' : ''}`}
+                  />
+                </button>
+                {tokenHelpOpen && (
+                  <ul className="p-3 rounded-xl bg-black/[0.03] dark:bg-white/[0.05] text-xs text-[#5B6472] dark:text-[#D1D5DB] space-y-1 list-disc pl-6 leading-relaxed">
+                    <li>先在 GitHub 创建一个私有仓库（Private Repository）用于存放个人行程。</li>
+                    <li>在 GitHub 设置 → Developer settings 中新建令牌，仅勾选该私有仓库的 Contents 读写权限，复制后粘贴到下方即可。</li>
+                  </ul>
+                )}
+              </div>
 
               <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <label className="block text-[11px] font-semibold text-[#5B6472] dark:text-[#9CA3AF] mb-1">
-                    Owner
+                  <label className="block text-xs font-semibold text-[#5B6472] dark:text-[#9CA3AF] mb-1">
+                    GitHub 用户名
                   </label>
                   <input
                     type="text"
@@ -1051,8 +980,8 @@ export const TripsTab: React.FC = () => {
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold text-[#5B6472] dark:text-[#9CA3AF] mb-1">
-                    Private Repo
+                  <label className="block text-xs font-semibold text-[#5B6472] dark:text-[#9CA3AF] mb-1">
+                    私有仓库名
                   </label>
                   <input
                     type="text"
@@ -1064,10 +993,10 @@ export const TripsTab: React.FC = () => {
                 </div>
               </div>
 
-              <div className="grid grid-cols-[110px_1fr] gap-2">
+              <div className="grid grid-cols-[100px_1fr] gap-2">
                 <div>
-                  <label className="block text-[11px] font-semibold text-[#5B6472] dark:text-[#9CA3AF] mb-1">
-                    Branch
+                  <label className="block text-xs font-semibold text-[#5B6472] dark:text-[#9CA3AF] mb-1">
+                    分支
                   </label>
                   <input
                     type="text"
@@ -1078,21 +1007,21 @@ export const TripsTab: React.FC = () => {
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold text-[#5B6472] dark:text-[#9CA3AF] mb-1">
-                    Fine-grained PAT（仅存本机）
+                  <label className="block text-xs font-semibold text-[#5B6472] dark:text-[#9CA3AF] mb-1">
+                    访问令牌（仅存本机）
                   </label>
                   <div className="relative flex items-center">
                     <input
                       type={showToken ? 'text' : 'password'}
                       value={syncConfig.token}
                       onChange={(e) => updateSyncField('token', e.target.value)}
-                      placeholder="github_pat_..."
+                      placeholder="粘贴访问令牌…"
                       className="w-full min-h-[44px] pl-3 pr-11 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-[16px] font-mono outline-none"
                     />
                     <button
                       type="button"
                       onClick={() => setShowToken((v) => !v)}
-                      aria-label={showToken ? '隐藏 Token' : '显示 Token'}
+                      aria-label={showToken ? '隐藏访问令牌' : '显示访问令牌'}
                       className="absolute right-0 min-w-[44px] min-h-[44px] flex items-center justify-center text-[#5B6472]"
                     >
                       {showToken ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -1109,12 +1038,12 @@ export const TripsTab: React.FC = () => {
                     onChange={(e) => updateSyncField('encryptBeforePush', e.target.checked)}
                     className="w-4 h-4 accent-[var(--accent-btn)] shrink-0"
                   />
-                  <span className="text-xs font-medium text-[#14181F] dark:text-[#E5E7EB]">
-                    推送前使用 AES-256-GCM 加密（私有库可关闭，以便与 raw-md 自动转换无缝联动）
+                  <span className="text-[13px] font-medium text-[#14181F] dark:text-[#E5E7EB]">
+                    同步前使用密码加密保护（私人私有库可关闭）
                   </span>
                 </label>
-                <p className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF] leading-relaxed pl-6">
-                  关闭后直接读写私有库明文 <code className="font-mono">trips/*.trip.json</code> 与压缩凭证图；若目标仓库为公开库请务必保持勾选。
+                <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF] leading-relaxed pl-6">
+                  关闭后直接以明文同步行程与压缩凭证图；若目标仓库为公开库，请务必保持勾选。
                 </p>
               </div>
 
@@ -1131,7 +1060,7 @@ export const TripsTab: React.FC = () => {
                 onClick={handleTestSync}
                 className="w-full min-h-[44px] rounded-xl bg-black/[0.05] dark:bg-white/[0.08] text-xs font-semibold text-[#14181F] dark:text-[#F3F4F6] disabled:opacity-50"
               >
-                {syncBusy === 'test' ? '正在测试连接…' : '测试 GitHub 连接'}
+                {syncBusy === 'test' ? '正在测试连接…' : '测试云端连接'}
               </button>
 
               {/* Advanced / Single-Trip Tools Accordion */}
@@ -1145,7 +1074,7 @@ export const TripsTab: React.FC = () => {
                 >
                   <span className="flex items-center gap-1.5">
                     <FolderOpen className="w-3.5 h-3.5" />
-                    单行程精确同步 / 浏览 trips/ 文件
+                    单行程同步与远端文件
                   </span>
                   <ChevronDown
                     className={`w-4 h-4 shrink-0 transition-transform ${
@@ -1157,8 +1086,8 @@ export const TripsTab: React.FC = () => {
                 {advancedSyncOpen && (
                   <div className="space-y-3 pt-1">
                     <div>
-                      <label className="block text-[11px] font-semibold text-[#5B6472] dark:text-[#9CA3AF] mb-1">
-                        单行程 File Path
+                      <label className="block text-xs font-semibold text-[#5B6472] dark:text-[#9CA3AF] mb-1">
+                        远端文件路径
                       </label>
                       <input
                         type="text"
@@ -1174,19 +1103,19 @@ export const TripsTab: React.FC = () => {
                         type="button"
                         disabled={syncBusy !== null}
                         onClick={handlePushClick}
-                        className="min-h-[44px] rounded-xl bg-[var(--accent-btn)] text-white text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50"
+                        className="min-h-[44px] rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] border border-[var(--accent)]/25 text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50"
                       >
                         <CloudUpload className="w-3.5 h-3.5" />
-                        {syncBusy === 'push' ? '推送中…' : 'Push 当前行程'}
+                        {syncBusy === 'push' ? '上传中…' : '上传当前行程'}
                       </button>
                       <button
                         type="button"
                         disabled={syncBusy !== null}
                         onClick={() => void handlePullClick()}
-                        className="min-h-[44px] rounded-xl bg-[#14181F] text-white dark:bg-[#F3F4F6] dark:text-[#14181F] text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50"
+                        className="min-h-[44px] rounded-xl bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50"
                       >
                         <CloudDownload className="w-3.5 h-3.5" />
-                        {syncBusy === 'pull' && !pullingPath ? '拉取中…' : 'Pull 指定文件'}
+                        {syncBusy === 'pull' && !pullingPath ? '拉取中…' : '拉取指定文件'}
                       </button>
                     </div>
 
@@ -1195,16 +1124,16 @@ export const TripsTab: React.FC = () => {
                       type="button"
                       disabled={syncBusy !== null}
                       onClick={handleListRemoteFiles}
-                      className="w-full min-h-[44px] px-3 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50"
+                      className="w-full min-h-[44px] px-3 rounded-xl bg-black/[0.045] dark:bg-white/[0.08] text-[#14181F] dark:text-[#F3F4F6] text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50"
                     >
-                      <FolderOpen className="w-4 h-4" />
-                      {syncBusy === 'list' ? '正在读取 trips/ 目录…' : '刷新私有库 trips/ 列表'}
+                      <FolderOpen className="w-4 h-4 text-[var(--accent-text)]" />
+                      {syncBusy === 'list' ? '正在读取远端目录…' : '刷新远端行程列表'}
                     </button>
 
                     {remoteFilesLoaded && (
                       remoteFiles.length === 0 ? (
-                        <p className="text-[11px] text-center text-[#5B6472] dark:text-[#9CA3AF] py-1">
-                          私有库 <code className="font-mono">trips/</code> 目录下暂无 <code className="font-mono">.trip.json</code> 或 <code className="font-mono">.enc.json</code> 文件
+                        <p className="text-xs text-center text-[#5B6472] dark:text-[#9CA3AF] py-1">
+                          私有库 trips/ 目录下暂无行程备份文件
                         </p>
                       ) : (
                         <ul className="space-y-2">
@@ -1219,7 +1148,7 @@ export const TripsTab: React.FC = () => {
                                 <div className="min-w-0">
                                   <div className="flex items-center gap-1.5">
                                     <span
-                                      className={`shrink-0 text-[10px] font-semibold px-1.5 py-0.5 rounded-md ${
+                                      className={`shrink-0 text-xs font-semibold px-1.5 py-0.5 rounded-md ${
                                         isEncrypted
                                           ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
                                           : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
@@ -1231,7 +1160,7 @@ export const TripsTab: React.FC = () => {
                                       {file.name}
                                     </p>
                                   </div>
-                                  <p className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF] tabular-nums mt-0.5">
+                                  <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF] tabular-nums mt-0.5 truncate">
                                     {file.path} · {formatFileSize(file.size)}
                                   </p>
                                 </div>
@@ -1239,10 +1168,10 @@ export const TripsTab: React.FC = () => {
                                   type="button"
                                   disabled={syncBusy !== null}
                                   onClick={() => void handlePullClick(file.path)}
-                                  className="shrink-0 min-h-[44px] px-3 rounded-xl bg-[var(--accent-btn)] text-white text-xs font-semibold flex items-center gap-1 disabled:opacity-50"
+                                  className="shrink-0 min-h-[44px] px-3 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] border border-[var(--accent)]/25 text-xs font-semibold flex items-center gap-1 disabled:opacity-50"
                                 >
                                   <CloudDownload className="w-3.5 h-3.5" />
-                                  {isPullingThis ? '拉取中…' : '一键拉取'}
+                                  {isPullingThis ? '拉取中…' : '拉取'}
                                 </button>
                               </li>
                             );
@@ -1257,80 +1186,32 @@ export const TripsTab: React.FC = () => {
           )}
         </section>
 
-        {/* 4. Trip Journal Summary */}
-        <section aria-label="行程随手记汇总" className="surface-card rounded-2xl p-4 space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-sm font-bold text-[#14181F] dark:text-[#F3F4F6] flex items-center gap-1.5">
-              <NotebookPen className="w-4 h-4 text-[var(--accent-text)]" />
-              随手记汇总（{activeTrip.journal.length}）
-            </h2>
-            {activeTrip.journal.length > 0 && (
-              <button
-                type="button"
-                onClick={handleCopyAllJournal}
-                className={`min-h-[44px] px-3 rounded-xl text-xs font-semibold flex items-center gap-1 transition-colors ${
-                  isCopied('journal-all')
-                    ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                    : 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
-                }`}
-              >
-                {isCopied('journal-all') ? (
-                  <>
-                    <Check className="w-3.5 h-3.5" />
-                    ✓ 已复制
-                  </>
-                ) : (
-                  <>
-                    <Copy className="w-3.5 h-3.5" />
-                    复制汇总
-                  </>
-                )}
-              </button>
-            )}
-          </div>
-
-          {activeTrip.journal.length === 0 ? (
-            <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF]">
-              在「行程」页底部随时记录旅途心得，这里会自动汇总。
-            </p>
-          ) : (
-            <div className="space-y-2.5">
-              {activeTrip.journal.map((entry) => (
-                <div
-                  key={entry.id}
-                  className="p-3 rounded-xl bg-black/[0.025] dark:bg-white/[0.04] space-y-1"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span className="text-[11px] font-semibold tabular-nums text-[var(--accent-text)]">
-                        {entry.date}
-                        {entry.dayNumber ? ` · D${entry.dayNumber}` : ''}
-                      </span>
-                      {entry.title && (
-                        <span className="text-xs font-bold text-[#14181F] dark:text-[#F3F4F6] truncate">
-                          {entry.title}
-                        </span>
-                      )}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteJournal(entry.id)}
-                      aria-label={`删除随手记 ${entry.title || entry.date}`}
-                      className="min-w-[44px] min-h-[44px] -mr-2 -my-1.5 flex items-center justify-center text-[#5B6472] hover:text-rose-600 shrink-0"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-                  <p className="text-xs leading-relaxed text-[#5B6472] dark:text-[#D1D5DB] whitespace-pre-line">
-                    {entry.content}
-                  </p>
-                </div>
-              ))}
+        {/* 3. Data Backup & Import/Export Entry Row (Opens DataBackupSheet) */}
+        <section aria-label="备份与导入导出">
+          <button
+            id="btn-open-data-backup"
+            type="button"
+            onClick={() => setDataBackupOpen(true)}
+            className="w-full min-h-[60px] surface-card rounded-2xl p-4 flex items-center justify-between gap-3 text-left active:scale-[0.99] transition-transform"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <span className="w-10 h-10 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] flex items-center justify-center shrink-0">
+                <HardDrive className="w-5 h-5" />
+              </span>
+              <div className="min-w-0">
+                <h2 className="text-sm font-bold text-[#14181F] dark:text-[#F3F4F6]">
+                  备份与导入导出
+                </h2>
+                <p className="text-[13px] text-[#5B6472] dark:text-[#9CA3AF] leading-snug mt-0.5">
+                  数据只存在本机，可备份文件或用密码加密导出
+                </p>
+              </div>
             </div>
-          )}
+            <ChevronRight className="w-5 h-5 text-[#5B6472] shrink-0" />
+          </button>
         </section>
 
-        {/* 5. Preferences (Theme & Map App) */}
+        {/* 4. Preferences (Theme, Color Style, Palette & Map App) */}
         <section aria-label="偏好设置" className="surface-card rounded-2xl p-4 space-y-4">
           <h2 className="text-sm font-bold text-[#14181F] dark:text-[#F3F4F6]">偏好设置</h2>
 
@@ -1352,11 +1233,11 @@ export const TripsTab: React.FC = () => {
                     onClick={() => updatePreferences({ theme: key })}
                     className={`min-h-[44px] px-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 border transition-colors ${
                       selected
-                        ? 'bg-[#14181F] text-white border-[#14181F] dark:bg-[#F3F4F6] dark:text-[#14181F] dark:border-[#F3F4F6]'
+                        ? 'bg-slate-900 text-white border-slate-900 dark:bg-slate-100 dark:text-slate-900 dark:border-slate-100'
                         : 'border-black/10 dark:border-white/15 text-[#5B6472] dark:text-[#D1D5DB]'
                     }`}
                   >
-                    <Icon className="w-3.5 h-3.5" />
+                    <Icon className="w-3.5 h-3.5 shrink-0" />
                     {label}
                   </button>
                 );
@@ -1395,9 +1276,7 @@ export const TripsTab: React.FC = () => {
                     }}
                     className={`min-h-[44px] px-3 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 border transition-all ${
                       selected
-                        ? key === 'vibrant'
-                          ? 'bg-[var(--accent-btn)] text-white border-[var(--accent-btn)] shadow-xs'
-                          : 'bg-[#14181F] text-white border-[#14181F] dark:bg-[#F3F4F6] dark:text-[#14181F] dark:border-[#F3F4F6]'
+                        ? 'bg-slate-900 text-white border-slate-900 dark:bg-slate-100 dark:text-slate-900 dark:border-slate-100'
                         : 'border-black/10 dark:border-white/15 text-[#5B6472] dark:text-[#D1D5DB]'
                     }`}
                   >
@@ -1424,7 +1303,7 @@ export const TripsTab: React.FC = () => {
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
               <p className="text-xs font-semibold text-[#5B6472] dark:text-[#9CA3AF]">主题氛围色盘</p>
-              <span className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF]">
+              <span className="text-xs text-[#5B6472] dark:text-[#9CA3AF] truncate">
                 {preferences.paletteId === 'trip'
                   ? '跟随当前行程主色'
                   : THEME_PALETTES.find((p) => p.id === preferences.paletteId)?.description}
@@ -1476,7 +1355,7 @@ export const TripsTab: React.FC = () => {
                     >
                       {selected && <Check className="w-3.5 h-3.5 text-white stroke-[3]" />}
                     </span>
-                    <span className="text-[11px] font-semibold leading-tight truncate max-w-full">
+                    <span className="text-xs font-semibold leading-tight truncate max-w-full">
                       {item.name}
                     </span>
                   </button>
@@ -1490,8 +1369,8 @@ export const TripsTab: React.FC = () => {
             <p className="text-xs font-semibold text-[#5B6472] dark:text-[#9CA3AF]">默认导航地图</p>
             <div className="grid grid-cols-2 gap-2">
               {[
-                { key: 'apple' as MapAppPreference, label: 'Apple 地图 (maps://)' },
-                { key: 'google' as MapAppPreference, label: 'Google Maps' },
+                { key: 'apple' as MapAppPreference, label: 'Apple 地图' },
+                { key: 'google' as MapAppPreference, label: 'Google 地图' },
               ].map(({ key, label }) => {
                 const selected = preferences.mapApp === key;
                 return (
@@ -1504,11 +1383,11 @@ export const TripsTab: React.FC = () => {
                     }}
                     className={`min-h-[44px] px-3 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 border transition-colors ${
                       selected
-                        ? 'bg-[var(--accent-btn)] text-white border-[var(--accent-btn)]'
+                        ? 'bg-slate-900 text-white border-slate-900 dark:bg-slate-100 dark:text-slate-900 dark:border-slate-100'
                         : 'border-black/10 dark:border-white/15 text-[#5B6472] dark:text-[#D1D5DB]'
                     }`}
                   >
-                    <Map className="w-3.5 h-3.5" />
+                    <Map className="w-3.5 h-3.5 shrink-0" />
                     {label}
                   </button>
                 );
@@ -1517,15 +1396,88 @@ export const TripsTab: React.FC = () => {
           </div>
         </section>
 
+        {/* 5. Trip Journal Summary */}
+        <section aria-label="行程随手记汇总" className="surface-card rounded-2xl p-4 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-bold text-[#14181F] dark:text-[#F3F4F6] flex items-center gap-1.5">
+              <NotebookPen className="w-4 h-4 text-[var(--accent-text)]" />
+              随手记汇总（{activeTrip.journal.length}）
+            </h2>
+            {activeTrip.journal.length > 0 && (
+              <button
+                type="button"
+                onClick={handleCopyAllJournal}
+                className={`min-h-[44px] px-3 rounded-xl text-xs font-semibold flex items-center gap-1 transition-colors ${
+                  isCopied('journal-all')
+                    ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                    : 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                }`}
+              >
+                {isCopied('journal-all') ? (
+                  <>
+                    <Check className="w-3.5 h-3.5" />
+                    ✓ 已复制
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3.5 h-3.5" />
+                    复制汇总
+                  </>
+                )}
+              </button>
+            )}
+          </div>
+
+          {activeTrip.journal.length === 0 ? (
+            <p className="text-[13px] text-[#5B6472] dark:text-[#9CA3AF]">
+              在「行程」页底部随时记录旅途心得，这里会自动汇总。
+            </p>
+          ) : (
+            <div className="space-y-2.5">
+              {activeTrip.journal.map((entry) => (
+                <div
+                  key={entry.id}
+                  className="p-3 rounded-xl bg-black/[0.025] dark:bg-white/[0.04] space-y-1"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="text-xs font-semibold tabular-nums text-[var(--accent-text)] shrink-0">
+                        {entry.date}
+                        {entry.dayNumber ? ` · D${entry.dayNumber}` : ''}
+                      </span>
+                      {entry.title && (
+                        <span className="text-[13px] font-bold text-[#14181F] dark:text-[#F3F4F6] truncate">
+                          {entry.title}
+                        </span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteJournal(entry.id)}
+                      aria-label={`删除随手记 ${entry.title || entry.date}`}
+                      className="min-w-[44px] min-h-[44px] -mr-2 -my-1.5 rounded-xl flex items-center justify-center text-[var(--danger-text)]/80 active:bg-[var(--danger-soft)] shrink-0"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                  <p className="text-[13px] leading-relaxed text-[#5B6472] dark:text-[#D1D5DB] whitespace-pre-line">
+                    {entry.content}
+                  </p>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
         {/* 6. iPhone Add to Home Screen & Auto-Sync Update */}
-        <section aria-label="iPhone 主屏幕与版本同步" className="surface-card rounded-2xl p-4 space-y-3">
+        <section aria-label="iPhone 主屏幕与版本更新" className="surface-card rounded-2xl p-4 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-sm font-bold text-[#14181F] dark:text-[#F3F4F6] flex items-center gap-1.5">
               <Smartphone className="w-4 h-4 text-[var(--accent-text)]" />
-              iPhone 主屏幕模式（自动增量同步）
+              添加到 iPhone 主屏幕
             </h2>
             {standaloneMode && (
-              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 flex items-center gap-1">
+              <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 flex items-center gap-1">
                 <Check className="w-3 h-3" />
                 独立模式
               </span>
@@ -1537,10 +1489,10 @@ export const TripsTab: React.FC = () => {
               <p className="text-xs font-semibold text-[#14181F] dark:text-[#F3F4F6]">
                 当前版本：<span className="font-mono">{getCurrentBuildId()}</span>
               </p>
-              <p className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF] mt-0.5">
+              <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF] mt-0.5">
                 {pendingUpdate
-                  ? `发现新版本 ${pendingUpdate.buildId}，已预热完毕`
-                  : '每次回到前台或联网时自动增量同步代码更新'}
+                  ? `发现新版本 ${pendingUpdate.buildId}，已准备就绪`
+                  : '联网后自动获取最新版本，飞行模式也能秒开'}
               </p>
             </div>
             <button
@@ -1558,17 +1510,17 @@ export const TripsTab: React.FC = () => {
                 } else if (outcome === 'offline') {
                   showToast('当前处于离线状态，联网后将自动同步');
                 } else if (outcome === 'pending') {
-                  showToast('新版本已预热，点击顶部横幅或按钮即可刷新', 'success');
+                  showToast('新版本已就绪，点击顶部横幅或按钮即可刷新', 'success');
                 }
               }}
-              className="shrink-0 min-h-[44px] px-3.5 rounded-xl bg-[var(--accent-btn)] text-white text-xs font-semibold flex items-center gap-1.5 disabled:opacity-60"
+              className="shrink-0 min-h-[44px] px-3.5 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] border border-[var(--accent)]/25 text-xs font-semibold flex items-center gap-1.5 disabled:opacity-60"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${checkingUpdate ? 'animate-spin' : ''}`} />
               {pendingUpdate ? '立即更新' : checkingUpdate ? '检查中…' : '检查更新'}
             </button>
           </div>
 
-          <ol className="text-xs text-[#5B6472] dark:text-[#D1D5DB] space-y-1.5 list-decimal pl-4 leading-relaxed">
+          <ol className="text-[13px] text-[#5B6472] dark:text-[#D1D5DB] space-y-1.5 list-decimal pl-4 leading-relaxed">
             <li>
               在 iPhone 上用 <strong>Safari</strong> 打开本页面。
             </li>
@@ -1580,18 +1532,52 @@ export const TripsTab: React.FC = () => {
               向下滑动选择 <strong>「添加到主屏幕」</strong>，名称保留 <strong>Travel Plan</strong> 并点击添加。
             </li>
             <li>
-              从桌面图标启动后，所有页面与行程均可在飞行模式下秒开；代码更新后回到前台会自动增量同步，无需重新添加。
+              从桌面图标启动后，所有页面与行程均可在飞行模式下秒开；有新版本时回到前台会自动更新，无需重新添加。
             </li>
           </ol>
         </section>
       </div>
 
-      {/* Paste JSON Import Sheet */}
+      {/* Data Backup & Import/Export Secondary Sheet */}
+      <DataBackupSheet
+        open={dataBackupOpen}
+        onClose={() => setDataBackupOpen(false)}
+        activeTripTitle={activeTrip.title}
+        workspaceExportBusy={workspaceExportBusy}
+        onImportFile={() => {
+          fileInputRef.current?.click();
+          setDataBackupOpen(false);
+        }}
+        onOpenPaste={() => {
+          setDataBackupOpen(false);
+          setPasteOpen(true);
+        }}
+        onExportTripPlain={() => {
+          void handleExportPlain();
+        }}
+        onExportTripEncrypted={() => {
+          setDataBackupOpen(false);
+          setExportPassphrase('');
+          setExportHint('');
+          setEncryptExportTarget('trip');
+        }}
+        onExportWorkspacePlain={() => {
+          void handleExportWorkspacePlain();
+        }}
+        onExportWorkspaceEncrypted={() => {
+          setDataBackupOpen(false);
+          setExportPassphrase('');
+          setExportHint('');
+          setEncryptExportTarget('workspace');
+        }}
+      />
+
+      {/* Paste Backup Text Import Sheet */}
       <BottomSheet
         open={pasteOpen}
         onClose={() => setPasteOpen(false)}
-        title="粘贴 JSON 导入"
-        subtitle="支持明文 .trip.json、整库备份 .travel-backup.json 或加密包 .enc.json"
+        title="粘贴文本导入"
+        subtitle="支持行程备份、整库备份或密码加密备份的文本内容"
       >
         <form onSubmit={handlePasteSubmit} className="space-y-3">
           <textarea
@@ -1600,7 +1586,7 @@ export const TripsTab: React.FC = () => {
             required
             value={pasteText}
             onChange={(e) => setPasteText(e.target.value)}
-            placeholder='粘贴完整的 JSON 文本（单行程、整库全量备份包或加密包）'
+            placeholder="粘贴完整的行程备份或加密备份文本内容"
             className="w-full p-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-[16px] font-mono outline-none focus:border-[var(--accent-btn)]"
           />
           <button
@@ -1617,13 +1603,13 @@ export const TripsTab: React.FC = () => {
       <BottomSheet
         open={Boolean(pendingEnvelope)}
         onClose={() => setPendingEnvelope(null)}
-        title="检测到加密数据包（AES-256-GCM）"
-        subtitle={pendingEnvelope?.hint ? `口令提示：${pendingEnvelope.hint}` : '请输入导出时设置的解密口令'}
+        title="输入密码解锁备份"
+        subtitle={pendingEnvelope?.hint ? `密码提示：${pendingEnvelope.hint}` : '请输入导出时设置的加密密码'}
       >
         <form onSubmit={handleDecryptSubmit} className="space-y-3.5">
           <div>
             <label className="block text-xs font-semibold text-[#5B6472] dark:text-[#9CA3AF] mb-1">
-              解密口令
+              解密密码
             </label>
             <input
               id="decrypt-passphrase-input"
@@ -1632,12 +1618,12 @@ export const TripsTab: React.FC = () => {
               autoFocus
               value={decryptPassphrase}
               onChange={(e) => setDecryptPassphrase(e.target.value)}
-              placeholder="输入解密口令…"
+              placeholder="输入解密密码…"
               className="w-full min-h-[46px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-[16px] outline-none focus:border-[var(--accent-btn)]"
             />
           </div>
           {decryptError && (
-            <p className="text-xs font-medium text-rose-600 dark:text-rose-400">{decryptError}</p>
+            <p className="text-xs font-medium text-[var(--danger-text)]">{decryptError}</p>
           )}
           <button
             id="decrypt-submit-btn"
@@ -1646,7 +1632,7 @@ export const TripsTab: React.FC = () => {
             className="w-full min-h-[48px] rounded-2xl bg-[var(--accent-btn)] text-white text-sm font-semibold flex items-center justify-center gap-2 disabled:opacity-60"
           >
             <KeyRound className="w-4 h-4" />
-            {decryptBusy ? 'PBKDF2 解密中…' : '解密并继续'}
+            {decryptBusy ? '正在解锁…' : '解锁并继续'}
           </button>
         </form>
       </BottomSheet>
@@ -1657,19 +1643,19 @@ export const TripsTab: React.FC = () => {
         onClose={() => setEncryptExportTarget(null)}
         title={
           encryptExportTarget === 'workspace'
-            ? '加密导出整库全量备份'
-            : '口令加密导出（.enc.json）'
+            ? '用密码加密导出整库备份'
+            : '用密码加密导出行程'
         }
         subtitle={
           encryptExportTarget === 'workspace'
-            ? '加密打包全部行程、离线凭证图与偏好（.travel-backup.enc.json）'
-            : '使用浏览器原生 Web Crypto PBKDF2-SHA256 + AES-256-GCM 加密'
+            ? '加密打包全部行程、离线凭证图片与偏好设置（.travel-backup.enc.json）'
+            : '用密码加密保护当前行程，仅凭密码才可导入查看（.enc.json）'
         }
       >
         <form onSubmit={handleExportEncrypted} className="space-y-3.5">
           <div>
             <label className="block text-xs font-semibold text-[#5B6472] dark:text-[#9CA3AF] mb-1">
-              加密口令（至少 4 位）*
+              加密密码（至少 4 位）*
             </label>
             <input
               id="encrypt-passphrase-input"
@@ -1678,13 +1664,13 @@ export const TripsTab: React.FC = () => {
               minLength={4}
               value={exportPassphrase}
               onChange={(e) => setExportPassphrase(e.target.value)}
-              placeholder="请输入强口令"
+              placeholder="请输入加密密码"
               className="w-full min-h-[46px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-[16px] outline-none focus:border-[var(--accent-btn)]"
             />
           </div>
           <div>
             <label className="block text-xs font-semibold text-[#5B6472] dark:text-[#9CA3AF] mb-1">
-              口令提示（可选，明文存于文件头）
+              密码提示（可选，明文保存在文件头）
             </label>
             <input
               type="text"
@@ -1701,10 +1687,10 @@ export const TripsTab: React.FC = () => {
             className="w-full min-h-[48px] rounded-2xl bg-[var(--accent-btn)] text-white text-sm font-semibold disabled:opacity-60"
           >
             {exportBusy
-              ? '加密打包中…'
+              ? '正在加密打包…'
               : encryptExportTarget === 'workspace'
-                ? '生成并导出 .travel-backup.enc.json'
-                : '生成并导出 .enc.json'}
+                ? '生成并导出加密整库备份'
+                : '生成并导出加密备份'}
           </button>
         </form>
       </BottomSheet>
@@ -1716,11 +1702,11 @@ export const TripsTab: React.FC = () => {
           setWorkspacePassOpen(false);
           setWorkspacePassError('');
         }}
-        title="输入整库同步口令"
+        title="输入云端同步密码"
         subtitle={
           workspacePassHint
-            ? `口令提示：${workspacePassHint}`
-            : '检测到已开启加密同步或远端包含加密文件，请输入一次口令继续'
+            ? `密码提示：${workspacePassHint}`
+            : '检测到已开启加密同步或云端包含加密备份，请输入密码继续'
         }
       >
         <form
@@ -1732,7 +1718,7 @@ export const TripsTab: React.FC = () => {
         >
           <div>
             <label className="block text-xs font-semibold text-[#5B6472] dark:text-[#9CA3AF] mb-1">
-              同步加密口令（至少 4 位）*
+              同步加密密码（至少 4 位）*
             </label>
             <input
               id="workspace-sync-passphrase-input"
@@ -1742,12 +1728,12 @@ export const TripsTab: React.FC = () => {
               autoFocus
               value={workspacePassphrase}
               onChange={(e) => setWorkspacePassphrase(e.target.value)}
-              placeholder="输入加密同步口令…"
+              placeholder="输入加密同步密码…"
               className="w-full min-h-[46px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-[16px] outline-none focus:border-[var(--accent-btn)]"
             />
           </div>
           {workspacePassError && (
-            <p className="text-xs font-medium text-rose-600 dark:text-rose-400">
+            <p className="text-xs font-medium text-[var(--danger-text)]">
               {workspacePassError}
             </p>
           )}
@@ -1758,7 +1744,7 @@ export const TripsTab: React.FC = () => {
             className="w-full min-h-[48px] rounded-2xl bg-[var(--accent-btn)] text-white text-sm font-semibold flex items-center justify-center gap-2 disabled:opacity-60"
           >
             <KeyRound className="w-4 h-4" />
-            {syncBusy === 'workspace' ? '正在整库同步…' : '确认口令并继续同步'}
+            {syncBusy === 'workspace' ? '正在同步…' : '确认密码并继续同步'}
           </button>
         </form>
       </BottomSheet>
@@ -1778,7 +1764,7 @@ export const TripsTab: React.FC = () => {
       >
         {pendingBackupBundle && (
           <div className="space-y-3.5">
-            <div className="p-3 rounded-xl bg-black/[0.03] dark:bg-white/[0.05] border border-black/[0.05] dark:border-white/[0.07] space-y-1.5 text-xs">
+            <div className="p-3 rounded-xl bg-black/[0.03] dark:bg-white/[0.05] border border-black/[0.05] dark:border-white/[0.07] space-y-1.5 text-[13px]">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[#5B6472] dark:text-[#9CA3AF]">包含行程</span>
                 <span className="font-bold text-[#14181F] dark:text-[#F3F4F6] tabular-nums">
@@ -1810,7 +1796,7 @@ export const TripsTab: React.FC = () => {
                 <p className="text-sm font-bold">
                   {backupRestoreBusy ? '正在恢复整库数据…' : '合并恢复（推荐）'}
                 </p>
-                <p className="text-[11px] text-white/85 leading-snug">
+                <p className="text-xs text-white/85 leading-snug">
                   保留本机较新数据，合并备份中的行程、离线凭证图与主题偏好
                 </p>
               </button>
@@ -1820,14 +1806,14 @@ export const TripsTab: React.FC = () => {
                 type="button"
                 disabled={backupRestoreBusy}
                 onClick={() => void handleRestoreWorkspaceBackup('replace')}
-                className="w-full min-h-[52px] px-4 py-2.5 rounded-2xl bg-rose-500/10 text-rose-700 dark:text-rose-300 border border-rose-500/20 text-left space-y-0.5 disabled:opacity-60"
+                className="w-full min-h-[52px] px-4 py-2.5 rounded-2xl bg-[var(--danger-soft)] text-[var(--danger-text)] border border-[var(--danger-border)] text-left space-y-0.5 disabled:opacity-60"
               >
                 <p className="text-sm font-bold flex items-center gap-1.5">
-                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                  <Trash2 className="w-4 h-4 shrink-0" />
                   清空并整库覆盖
                 </p>
-                <p className="text-[11px] opacity-85 leading-snug">
-                  用备份包 1:1 完整还原（会清除本机现有行程与图片，但不清除 GitHub PAT）
+                <p className="text-xs opacity-90 leading-snug">
+                  用备份包 1:1 完整还原（会清除本机现有行程与图片，不影响同步令牌）
                 </p>
               </button>
             </div>
@@ -1839,7 +1825,7 @@ export const TripsTab: React.FC = () => {
       <BottomSheet
         open={pushPassOpen}
         onClose={() => setPushPassOpen(false)}
-        title="加密后推送到私有仓库"
+        title="加密后上传到私有仓库"
         subtitle={`目标：${syncConfig.owner}/${syncConfig.repo}/${syncConfig.filePath}`}
       >
         <form
@@ -1851,7 +1837,7 @@ export const TripsTab: React.FC = () => {
         >
           <div>
             <label className="block text-xs font-semibold text-[#5B6472] dark:text-[#9CA3AF] mb-1">
-              加密口令（至少 4 位）*
+              加密密码（至少 4 位）*
             </label>
             <input
               type="password"
@@ -1859,7 +1845,7 @@ export const TripsTab: React.FC = () => {
               minLength={4}
               value={pushPassphrase}
               onChange={(e) => setPushPassphrase(e.target.value)}
-              placeholder="输入本次推送加密口令"
+              placeholder="输入本次上传的加密密码"
               className="w-full min-h-[46px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-[16px] outline-none"
             />
           </div>
@@ -1868,7 +1854,7 @@ export const TripsTab: React.FC = () => {
             disabled={syncBusy === 'push'}
             className="w-full min-h-[48px] rounded-2xl bg-[var(--accent-btn)] text-white text-sm font-semibold"
           >
-            {syncBusy === 'push' ? '加密推送中…' : '确认加密并 Push'}
+            {syncBusy === 'push' ? '正在加密上传…' : '确认加密并上传'}
           </button>
         </form>
       </BottomSheet>
@@ -1881,7 +1867,7 @@ export const TripsTab: React.FC = () => {
         subtitle={pendingImportTrip ? `行程：${pendingImportTrip.title}` : ''}
       >
         <div className="space-y-3">
-          <p className="text-xs text-[#5B6472] dark:text-[#D1D5DB] leading-relaxed">
+          <p className="text-[13px] text-[#5B6472] dark:text-[#D1D5DB] leading-relaxed">
             本机已存在相同 ID 的行程，请选择直接覆盖更新原行程，还是保留原行程并另存为新副本：
           </p>
           <div className="grid grid-cols-2 gap-2.5">
@@ -1932,14 +1918,14 @@ export const TripsTab: React.FC = () => {
         subtitle={confirmDeleteTrip?.title}
       >
         <div className="space-y-3">
-          <p className="text-xs text-[#5B6472] dark:text-[#D1D5DB] leading-relaxed">
-            删除后将从本机 IndexedDB 移除此行程数据（若这是最后一个行程，系统会自动恢复内置京都示例行程）。建议先导出备份。
+          <p className="text-[13px] text-[#5B6472] dark:text-[#D1D5DB] leading-relaxed">
+            删除后将从本机离线存储中移除此行程数据（若这是最后一个行程，系统会自动恢复内置京都示例行程）。建议先导出备份。
           </p>
           <div className="grid grid-cols-2 gap-2.5">
             <button
               type="button"
               onClick={() => setConfirmDeleteTrip(null)}
-              className="min-h-[46px] rounded-xl bg-black/[0.06] dark:bg-white/[0.1] text-xs font-semibold"
+              className="min-h-[46px] rounded-xl bg-black/[0.06] dark:bg-white/[0.1] text-xs font-semibold text-[#14181F] dark:text-[#F3F4F6]"
             >
               取消
             </button>
@@ -1953,8 +1939,9 @@ export const TripsTab: React.FC = () => {
                   showToast(`已删除「${title}」`);
                 });
               }}
-              className="min-h-[46px] rounded-xl bg-rose-600 text-white text-xs font-semibold"
+              className="min-h-[46px] rounded-xl bg-[var(--danger-soft)] text-[var(--danger-text)] border border-[var(--danger-border)] text-xs font-semibold flex items-center justify-center gap-1.5"
             >
+              <Trash2 className="w-3.5 h-3.5" />
               确认删除
             </button>
           </div>

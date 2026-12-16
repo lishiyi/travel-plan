@@ -590,7 +590,7 @@ export function createDemoTrip(): Trip {
           id: 'doc-vjw',
           title: 'Visit Japan Web 入境 & 海关二维码',
           category: 'qr',
-          note: '点击下方上传你的离线截图，纯存本机 IndexedDB，入关无网秒开高亮展示。',
+          note: '点击下方上传你的离线截图，数据只存在本机，入关无网秒开高亮展示。',
         },
         {
           id: 'doc-haruka-qr',
@@ -777,7 +777,7 @@ export function createDemoTrip(): Trip {
         date: '2026-11-18',
         dayNumber: 1,
         title: '出发前的小期待',
-        content: '这是内置的京都秋日示例行程，所有数据仅保存在你的本机 IndexedDB 中。可以随时勾选日程、记一笔测试预算，或在「行程库」导入你自己的私有 .trip.json / .enc.json 文件。',
+        content: '这是内置的京都秋日示例行程，所有数据只存在你的本机。可以随时勾选日程、记一笔测试预算，或在「行程库」导入你自己的行程备份或加密备份。',
         rating: 5,
         tags: ['示例', '红叶季', '离线可用'],
         createdAt: '2026-10-15T10:30:00Z',

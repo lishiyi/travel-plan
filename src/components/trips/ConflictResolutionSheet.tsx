@@ -32,7 +32,7 @@ const CHOICE_OPTIONS: Array<{
   value: ConflictResolutionChoice;
   label: string;
 }> = [
-  { value: 'merge', label: '智能合并（推荐）' },
+  { value: 'merge', label: '智能合并' },
   { value: 'local', label: '留本机' },
   { value: 'remote', label: '用远端' },
 ];
@@ -88,13 +88,13 @@ export const ConflictResolutionSheet: React.FC<ConflictResolutionSheetProps> = (
                       {item.title}
                     </h3>
                   </div>
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-[#5B6472] dark:text-[#9CA3AF] tabular-nums">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-[#5B6472] dark:text-[#9CA3AF] tabular-nums">
                     <span className="inline-flex items-center gap-1">
-                      <Smartphone className="w-3 h-3 shrink-0" />
+                      <Smartphone className="w-3.5 h-3.5 shrink-0" />
                       本机：{formatConflictTime(item.localUpdatedAt)}
                     </span>
                     <span className="inline-flex items-center gap-1">
-                      <Cloud className="w-3 h-3 shrink-0" />
+                      <Cloud className="w-3.5 h-3.5 shrink-0" />
                       远端：{formatConflictTime(item.remoteUpdatedAt)}
                     </span>
                   </div>
@@ -103,10 +103,10 @@ export const ConflictResolutionSheet: React.FC<ConflictResolutionSheetProps> = (
                 {/* Local vs Remote Compact Comparison */}
                 <div className="grid grid-cols-2 gap-2">
                   <div className="p-2.5 rounded-xl bg-white/80 dark:bg-white/[0.05] border border-black/[0.05] dark:border-white/[0.07] space-y-1">
-                    <p className="text-[11px] font-bold text-[#14181F] dark:text-[#F3F4F6]">
+                    <p className="text-xs font-bold text-[#14181F] dark:text-[#F3F4F6]">
                       本机改动
                     </p>
-                    <ul className="space-y-0.5 text-[11px] text-[#5B6472] dark:text-[#D1D5DB] leading-snug">
+                    <ul className="space-y-0.5 text-xs text-[#5B6472] dark:text-[#D1D5DB] leading-snug">
                       {item.localSummary.map((line, i) => (
                         <li key={i}>• {line}</li>
                       ))}
@@ -114,10 +114,10 @@ export const ConflictResolutionSheet: React.FC<ConflictResolutionSheetProps> = (
                   </div>
 
                   <div className="p-2.5 rounded-xl bg-white/80 dark:bg-white/[0.05] border border-black/[0.05] dark:border-white/[0.07] space-y-1">
-                    <p className="text-[11px] font-bold text-[#14181F] dark:text-[#F3F4F6]">
+                    <p className="text-xs font-bold text-[#14181F] dark:text-[#F3F4F6]">
                       远端改动
                     </p>
-                    <ul className="space-y-0.5 text-[11px] text-[#5B6472] dark:text-[#D1D5DB] leading-snug">
+                    <ul className="space-y-0.5 text-xs text-[#5B6472] dark:text-[#D1D5DB] leading-snug">
                       {item.remoteSummary.map((line, i) => (
                         <li key={i}>• {line}</li>
                       ))}
@@ -127,11 +127,11 @@ export const ConflictResolutionSheet: React.FC<ConflictResolutionSheetProps> = (
 
                 {/* Smart Merge Preview */}
                 <div className="p-2.5 rounded-xl bg-[var(--accent-soft)] space-y-1">
-                  <p className="text-[11px] font-bold text-[var(--accent-text)] flex items-center gap-1">
+                  <p className="text-xs font-bold text-[var(--accent-text)] flex items-center gap-1">
                     <Sparkles className="w-3.5 h-3.5 shrink-0" />
                     智能合并预览
                   </p>
-                  <ul className="space-y-0.5 text-[11px] text-[#14181F] dark:text-[#E5E7EB] leading-snug">
+                  <ul className="space-y-0.5 text-xs text-[#14181F] dark:text-[#E5E7EB] leading-snug">
                     {item.mergePreviewSummary.map((line, i) => (
                       <li key={i}>• {line}</li>
                     ))}
@@ -159,9 +159,9 @@ export const ConflictResolutionSheet: React.FC<ConflictResolutionSheetProps> = (
                             [item.tripId]: value,
                           }))
                         }
-                        className={`min-h-[44px] px-1.5 rounded-xl text-[11px] font-semibold border transition-all disabled:opacity-60 ${
+                        className={`min-h-[44px] px-1.5 rounded-xl text-xs font-semibold border transition-all disabled:opacity-60 ${
                           active
-                            ? 'bg-[var(--accent-btn)] text-white border-[var(--accent-btn)] shadow-xs'
+                            ? 'bg-slate-900 text-white border-slate-900 dark:bg-slate-100 dark:text-slate-900 dark:border-slate-100 shadow-xs'
                             : 'bg-white/70 dark:bg-white/[0.05] border-black/10 dark:border-white/12 text-[#5B6472] dark:text-[#D1D5DB]'
                         }`}
                       >

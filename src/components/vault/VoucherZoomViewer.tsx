@@ -284,14 +284,14 @@ export const VoucherZoomViewer: React.FC<VoucherZoomViewerProps> = ({
             {isWakeLockActive && (
               <span
                 id="voucher-wakelock-pill"
-                className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/12 border border-amber-500/25 text-amber-800 text-[10px] font-semibold"
+                className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/12 border border-amber-500/25 text-amber-800 text-xs font-semibold"
               >
                 <Sun className="w-3 h-3 shrink-0" />
                 屏幕常亮
               </span>
             )}
           </div>
-          <p className="text-[11px] text-[#5B6472] mt-0.5 truncate">
+          <p className="text-xs text-[#5B6472] mt-0.5 truncate">
             高对比纯白底 · 双指捏合或双击缩放，单指拖拽查看细节
           </p>
         </div>

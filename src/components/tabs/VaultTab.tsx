@@ -580,11 +580,11 @@ export const VaultTab: React.FC = () => {
       <header className="sticky top-0 z-30 top-header-bar border-b border-black/[0.06] dark:border-white/[0.07] safe-top">
         <div className="px-4 pb-3 space-y-3">
           <div className="flex items-center justify-between gap-2">
-            <div>
-              <h1 className="text-[20px] font-bold tracking-tight text-[#14181F] dark:text-[#F3F4F6]">
+            <div className="min-w-0 flex-1">
+              <h1 className="text-[20px] font-bold tracking-tight text-[#14181F] dark:text-[#F3F4F6] leading-snug">
                 行程票夹与凭证
               </h1>
-              <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF]">
+              <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF] leading-snug">
                 航班、酒店模板、核销清单与 100% 本机离线二维码
               </p>
             </div>
@@ -598,7 +598,7 @@ export const VaultTab: React.FC = () => {
             </button>
           </div>
 
-          <div className="-mx-4 px-4 flex gap-2 overflow-x-auto no-scrollbar">
+          <div className="-mx-4 px-4 flex gap-1.5 overflow-x-auto no-scrollbar">
             {FILTER_OPTIONS.map((opt) => {
               const active = vaultFilter === opt.key;
               const OptIcon = opt.icon;
@@ -607,11 +607,9 @@ export const VaultTab: React.FC = () => {
                   key={opt.key}
                   type="button"
                   onClick={() => setVaultFilter(opt.key)}
-                  className={`shrink-0 min-h-[44px] px-3.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
+                  className={`shrink-0 min-h-[44px] px-3 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
                     active
-                      ? isVibrant
-                        ? 'bg-[var(--accent-btn)] text-white shadow-sm'
-                        : 'bg-[#14181F] text-white dark:bg-[#F3F4F6] dark:text-[#14181F]'
+                      ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 shadow-xs'
                       : 'bg-black/[0.05] dark:bg-white/[0.08] text-[#5B6472] dark:text-[#D1D5DB]'
                   }`}
                 >
@@ -661,10 +659,10 @@ export const VaultTab: React.FC = () => {
                     )}
                     <div className="relative z-10 flex items-center gap-2 min-w-0">
                       <span
-                        className={`shrink-0 text-[11px] font-bold px-2 py-0.5 rounded-full ${
+                        className={`shrink-0 text-xs font-bold px-2 py-0.5 rounded-full ${
                           isVibrant
                             ? 'bg-white/20 text-white border border-white/25 backdrop-blur-sm'
-                            : 'bg-[var(--accent-btn)] text-white'
+                            : 'bg-[var(--accent-soft)] text-[var(--accent-text)] border border-[var(--accent)]/25'
                         }`}
                       >
                         {DIRECTION_LABEL[flt.direction]}
@@ -738,13 +736,13 @@ export const VaultTab: React.FC = () => {
                     {(flt.terminal || flt.timeDiffNote) && (
                       <div className="mt-3 flex flex-wrap items-center gap-2">
                         {flt.terminal && (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-black/[0.045] dark:bg-white/[0.08] text-[11px] font-semibold text-[#14181F] dark:text-[#E5E7EB]">
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-black/[0.045] dark:bg-white/[0.08] text-xs font-semibold text-[#14181F] dark:text-[#E5E7EB]">
                             航站楼：{flt.terminal}
                           </span>
                         )}
                         {flt.timeDiffNote && (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-500/12 text-amber-800 dark:text-amber-300 text-[11px] font-semibold">
-                            <Clock className="w-3 h-3 shrink-0" />
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-500/12 text-amber-800 dark:text-amber-300 text-xs font-semibold">
+                            <Clock className="w-3.5 h-3.5 shrink-0" />
                             {flt.timeDiffNote}
                           </span>
                         )}
@@ -763,7 +761,7 @@ export const VaultTab: React.FC = () => {
                       className="pointer-events-none absolute -top-2.5 -right-2.5 w-5 h-5 rounded-full bg-[var(--surface-canvas)] border border-[var(--hairline)]"
                     />
                     <div>
-                      <p className="text-[10px] uppercase tracking-wider text-[#5B6472] dark:text-[#9CA3AF]">
+                      <p className="text-xs uppercase tracking-wider text-[#5B6472] dark:text-[#9CA3AF]">
                         预订确认码 PNR
                       </p>
                       <p className="text-base font-mono font-bold tracking-wider text-[#14181F] dark:text-[#F3F4F6]">
@@ -775,8 +773,8 @@ export const VaultTab: React.FC = () => {
                       onClick={() => copyWithFeedback(pnrCopyKey, flt.confirmationCode, '航班确认码')}
                       className={`min-h-[44px] px-3.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors ${
                         pnrCopied
-                          ? 'bg-emerald-600 text-white'
-                          : 'bg-[var(--accent-btn)] text-white'
+                          ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30'
+                          : 'bg-[var(--accent-soft)] text-[var(--accent-text)] border border-[var(--accent)]/25'
                       }`}
                     >
                       {pnrCopied ? (
@@ -794,7 +792,7 @@ export const VaultTab: React.FC = () => {
                   </div>
 
                   {flt.notes && flt.notes.length > 0 && (
-                    <ul className="px-4 py-2.5 border-t border-black/[0.05] dark:border-white/[0.06] text-xs text-[#5B6472] dark:text-[#9CA3AF] space-y-1 list-disc pl-8">
+                    <ul className="px-4 py-2.5 border-t border-black/[0.05] dark:border-white/[0.06] text-[13px] text-[#5B6472] dark:text-[#9CA3AF] space-y-1 list-disc pl-8">
                       {flt.notes.map((n, i) => (
                         <li key={i}>{n}</li>
                       ))}
@@ -850,7 +848,7 @@ export const VaultTab: React.FC = () => {
                   >
                     <div className="min-w-0">
                       {hotel.brandProgram && (
-                        <p className="text-[11px] font-semibold text-[var(--accent-text)]">
+                        <p className="text-xs font-semibold text-[var(--accent-text)]">
                           {hotel.brandProgram}
                         </p>
                       )}
@@ -862,7 +860,7 @@ export const VaultTab: React.FC = () => {
                       </p>
                     </div>
                     <span
-                      className={`shrink-0 text-[11px] font-semibold px-2.5 py-0.5 rounded-full ${
+                      className={`shrink-0 text-xs font-semibold px-2.5 py-0.5 rounded-full ${
                         hotel.status === 'confirmed'
                           ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
                           : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
@@ -873,7 +871,7 @@ export const VaultTab: React.FC = () => {
                   </div>
 
                   <div className={isVibrant ? 'p-4 pt-3 space-y-3' : 'space-y-3'}>
-                    <div className="text-xs space-y-1 text-[#5B6472] dark:text-[#D1D5DB]">
+                    <div className="text-[13px] space-y-1 text-[#5B6472] dark:text-[#D1D5DB]">
                       {hotel.roomType && <p>房型：{hotel.roomType}</p>}
                       <p>地址：{hotel.address}</p>
                       {hotel.loyaltyNumber && (
@@ -940,11 +938,11 @@ export const VaultTab: React.FC = () => {
                   {/* Perks & Warnings */}
                   {hotel.perks && hotel.perks.length > 0 && (
                     <div className="p-3 rounded-xl bg-emerald-500/8 space-y-1">
-                      <p className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 flex items-center gap-1">
+                      <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-300 flex items-center gap-1">
                         <CheckCircle2 className="w-3.5 h-3.5" />
                         包含礼遇
                       </p>
-                      <ul className="text-xs text-[#14181F]/90 dark:text-[#E5E7EB] space-y-0.5 list-disc pl-4">
+                      <ul className="text-[13px] text-[#14181F]/90 dark:text-[#E5E7EB] space-y-0.5 list-disc pl-4">
                         {hotel.perks.map((p, idx) => (
                           <li key={idx}>{p}</li>
                         ))}
@@ -954,11 +952,11 @@ export const VaultTab: React.FC = () => {
 
                   {hotel.warnings && hotel.warnings.length > 0 && (
                     <div className="p-3 rounded-xl bg-amber-500/10 space-y-1">
-                      <p className="text-[11px] font-semibold text-amber-800 dark:text-amber-300 flex items-center gap-1">
+                      <p className="text-xs font-semibold text-amber-800 dark:text-amber-300 flex items-center gap-1">
                         <AlertCircle className="w-3.5 h-3.5" />
                         入住提醒
                       </p>
-                      <ul className="text-xs text-amber-950 dark:text-amber-100 space-y-0.5 list-disc pl-4">
+                      <ul className="text-[13px] text-amber-950 dark:text-amber-100 space-y-0.5 list-disc pl-4">
                         {hotel.warnings.map((w, idx) => (
                           <li key={idx}>{w}</li>
                         ))}
@@ -994,8 +992,8 @@ export const VaultTab: React.FC = () => {
                                 onClick={() => copyWithFeedback(key, tpl.text, '沟通模板')}
                                 className={`shrink-0 min-h-[44px] px-3.5 rounded-xl text-xs font-semibold flex items-center gap-1 transition-colors ${
                                   tplCopied
-                                    ? 'bg-emerald-600 text-white'
-                                    : 'bg-[var(--accent-btn)] text-white'
+                                    ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30'
+                                    : 'bg-[var(--accent-soft)] text-[var(--accent-text)] border border-[var(--accent)]/25'
                                 }`}
                               >
                                 {tplCopied ? (
@@ -1012,7 +1010,7 @@ export const VaultTab: React.FC = () => {
                               </button>
                             </div>
                             {isOpen && (
-                              <pre className="text-[11px] whitespace-pre-wrap font-sans leading-relaxed text-[#5B6472] dark:text-[#D1D5DB] pt-2 pb-1 border-t border-black/[0.05] dark:border-white/[0.06]">
+                              <pre className="text-[13px] whitespace-pre-wrap font-sans leading-relaxed text-[#5B6472] dark:text-[#D1D5DB] pt-2 pb-1 border-t border-black/[0.05] dark:border-white/[0.06]">
                                 {tpl.text}
                               </pre>
                             )}
@@ -1071,7 +1069,7 @@ export const VaultTab: React.FC = () => {
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5 flex-wrap">
                         <span
-                          className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full ${bkVisual.pillCls}`}
+                          className={`inline-flex items-center gap-1 text-xs font-semibold px-2 py-0.5 rounded-full ${bkVisual.pillCls}`}
                         >
                           <BkIcon className="w-3 h-3 shrink-0" />
                           {bkVisual.label}
@@ -1098,7 +1096,7 @@ export const VaultTab: React.FC = () => {
                   </div>
 
                   {bk.pickupPoint && (
-                    <p className="text-xs text-[#5B6472] dark:text-[#D1D5DB]">
+                    <p className="text-[13px] text-[#5B6472] dark:text-[#D1D5DB]">
                       集合 / 核销点：<span className="font-medium text-[#14181F] dark:text-[#F3F4F6]">{bk.pickupPoint}</span>
                     </p>
                   )}
@@ -1150,7 +1148,7 @@ export const VaultTab: React.FC = () => {
                   )}
 
                   {bk.instructions && bk.instructions.length > 0 && (
-                    <ul className="text-xs text-[#5B6472] dark:text-[#D1D5DB] space-y-1 list-disc pl-4 leading-relaxed">
+                    <ul className="text-[13px] text-[#5B6472] dark:text-[#D1D5DB] space-y-1 list-disc pl-4 leading-relaxed">
                       {bk.instructions.map((ins, idx) => (
                         <li key={idx}>{ins}</li>
                       ))}
@@ -1225,13 +1223,13 @@ export const VaultTab: React.FC = () => {
                   离线凭证与二维码库
                 </h2>
               </div>
-              <span className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF]">纯存本机 · 无网可亮码</span>
+              <span className="text-xs text-[#5B6472] dark:text-[#9CA3AF]">纯存本机 · 无网可亮码</span>
             </div>
 
             {documents.length === 0 ? (
               <div className="surface-card rounded-2xl p-6 text-center space-y-2">
                 <p className="text-sm font-medium">还没有离线凭证图片</p>
-                <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF]">
+                <p className="text-[13px] text-[#5B6472] dark:text-[#9CA3AF]">
                   上传入境二维码、离境税凭证或电子保单图片 / PDF，飞机上/入关无信号秒开。
                 </p>
               </div>
@@ -1273,7 +1271,7 @@ export const VaultTab: React.FC = () => {
                                 alt={doc.title}
                                 className="max-h-full max-w-full object-contain rounded"
                               />
-                              <span className="absolute top-2 left-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/75 text-white text-[10px] font-semibold">
+                              <span className="absolute top-2 left-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/75 text-white text-xs font-semibold">
                                 <DocIcon className="w-3 h-3 shrink-0" />
                                 {docVisual.label}
                               </span>
@@ -1282,11 +1280,11 @@ export const VaultTab: React.FC = () => {
                               </span>
                             </div>
                             <div className="p-2.5 flex-1">
-                              <h3 className="text-xs font-bold text-[#14181F] dark:text-[#F3F4F6] line-clamp-2 leading-snug">
+                              <h3 className="text-[13px] font-bold text-[#14181F] dark:text-[#F3F4F6] line-clamp-2 leading-snug">
                                 {doc.title}
                               </h3>
                               {doc.note && (
-                                <p className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF] mt-1 line-clamp-1">
+                                <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF] mt-1 line-clamp-1">
                                   {doc.note}
                                 </p>
                               )}
@@ -1298,7 +1296,7 @@ export const VaultTab: React.FC = () => {
                               type="button"
                               onClick={() => triggerUploadForDoc(doc.id)}
                               aria-label={`更换 ${doc.title} 图片`}
-                              className="min-w-[44px] min-h-[44px] px-2 text-[11px] font-medium text-[#5B6472] dark:text-[#D1D5DB] flex items-center justify-center gap-1"
+                              className="min-w-[44px] min-h-[44px] px-2 text-xs font-medium text-[#5B6472] dark:text-[#D1D5DB] flex items-center justify-center gap-1"
                             >
                               <Upload className="w-3.5 h-3.5" />
                               换图
@@ -1307,7 +1305,7 @@ export const VaultTab: React.FC = () => {
                               type="button"
                               onClick={() => setPendingDeleteDoc(doc)}
                               aria-label={`删除 ${doc.title}`}
-                              className="min-w-[44px] min-h-[44px] flex items-center justify-center text-[#5B6472] dark:text-[#9CA3AF] hover:text-rose-600"
+                              className="min-w-[44px] min-h-[44px] flex items-center justify-center text-[var(--danger-text)]/80 active:bg-[var(--danger-soft)] rounded-xl"
                             >
                               <Trash2 className="w-4 h-4" />
                             </button>
@@ -1343,7 +1341,7 @@ export const VaultTab: React.FC = () => {
                           <div className="flex items-start justify-between gap-2">
                             <div className="min-w-0">
                               <span
-                                className={`inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full ${docVisual.pillCls}`}
+                                className={`inline-flex items-center gap-1 text-xs font-semibold px-2 py-0.5 rounded-full ${docVisual.pillCls}`}
                               >
                                 <DocIcon className="w-3 h-3 shrink-0" />
                                 {docVisual.label}
@@ -1352,7 +1350,7 @@ export const VaultTab: React.FC = () => {
                                 {doc.title}
                               </h3>
                               {doc.note && (
-                                <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF] mt-0.5 leading-relaxed">
+                                <p className="text-[13px] text-[#5B6472] dark:text-[#9CA3AF] mt-0.5 leading-relaxed">
                                   {doc.note}
                                 </p>
                               )}
@@ -1361,7 +1359,7 @@ export const VaultTab: React.FC = () => {
                               type="button"
                               onClick={() => setPendingDeleteDoc(doc)}
                               aria-label={`删除 ${doc.title}`}
-                              className="min-w-[44px] min-h-[44px] -mr-2 flex items-center justify-center text-[#5B6472] hover:text-rose-600 shrink-0"
+                              className="min-w-[44px] min-h-[44px] -mr-2 flex items-center justify-center text-[var(--danger-text)]/80 active:bg-[var(--danger-soft)] rounded-xl shrink-0"
                             >
                               <Trash2 className="w-4 h-4" />
                             </button>
@@ -1403,7 +1401,7 @@ export const VaultTab: React.FC = () => {
           if (!isProcessingFile) setNewDocOpen(false);
         }}
         title="添加离线凭证图"
-        subtitle="支持图片或 PDF（离线转图压缩），仅保存在本机 IndexedDB"
+        subtitle="支持图片或 PDF（离线转图压缩），数据只存在本机"
       >
         <form onSubmit={handleCreateDoc} className="space-y-3.5">
           <div>
@@ -1435,7 +1433,7 @@ export const VaultTab: React.FC = () => {
                     onClick={() => setNewDocCategory(cat)}
                     className={`min-h-[44px] px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 ${
                       newDocCategory === cat
-                        ? 'bg-[var(--accent-btn)] text-white'
+                        ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
                         : 'bg-black/[0.04] dark:bg-white/[0.08] text-[#5B6472] dark:text-[#D1D5DB]'
                     }`}
                   >
@@ -1472,7 +1470,7 @@ export const VaultTab: React.FC = () => {
               className="w-full text-[16px] file:mr-3 file:min-h-[44px] file:px-3.5 file:rounded-xl file:border-0 file:bg-[var(--accent-soft)] file:text-[var(--accent-text)] file:text-xs file:font-semibold"
             />
             {newDocFile && isPdfFile(newDocFile) && (
-              <p className="mt-1.5 text-[11px] text-[var(--accent-text)] flex items-center gap-1">
+              <p className="mt-1.5 text-xs text-[var(--accent-text)] flex items-center gap-1">
                 <FileText className="w-3.5 h-3.5 shrink-0" />
                 将离线把 PDF 渲染压缩为清晰凭证图（多页可自由选页）
               </p>
@@ -1504,8 +1502,8 @@ export const VaultTab: React.FC = () => {
         subtitle={pendingDeleteDoc?.title}
       >
         <div className="space-y-4">
-          <div className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/20 text-xs text-rose-800 dark:text-rose-200 leading-relaxed">
-            删除后本机 IndexedDB 中保存的离线图片也将一并移除，且无法恢复。建议确认不再需要扫码后再删除。
+          <div className="p-3.5 rounded-xl bg-[var(--danger-soft)] border border-[var(--danger-border)] text-[13px] text-[var(--danger-text)] leading-relaxed">
+            删除后本机离线保存的图片也将一并移除，且无法恢复。建议确认不再需要扫码后再删除。
           </div>
           <div className="grid grid-cols-2 gap-2.5">
             <button
@@ -1524,8 +1522,9 @@ export const VaultTab: React.FC = () => {
                 if (viewerDoc?.id === doc.id) setViewerDoc(null);
                 await handleDeleteDoc(doc);
               }}
-              className="min-h-[48px] rounded-2xl bg-rose-600 text-white text-sm font-semibold"
+              className="min-h-[48px] rounded-2xl bg-[var(--danger-soft)] text-[var(--danger-text)] border border-[var(--danger-border)] text-sm font-semibold flex items-center justify-center gap-1.5"
             >
+              <Trash2 className="w-4 h-4" />
               确认删除
             </button>
           </div>

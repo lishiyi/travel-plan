@@ -130,7 +130,7 @@ export const BudgetEditSheet: React.FC<BudgetEditSheetProps> = ({
             >
               总预算（{baseCurrency}）
             </label>
-            <span className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF]">
+            <span className="text-xs text-[#5B6472] dark:text-[#9CA3AF]">
               留空表示不设上限
             </span>
           </div>
@@ -153,7 +153,7 @@ export const BudgetEditSheet: React.FC<BudgetEditSheetProps> = ({
             <h3 className="text-xs font-bold text-[#14181F] dark:text-[#F3F4F6]">
               分类预算（可选）
             </h3>
-            <span className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF]">
+            <span className="text-xs text-[#5B6472] dark:text-[#9CA3AF]">
               留空或 0 不单独限额
             </span>
           </div>

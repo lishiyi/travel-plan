@@ -278,7 +278,7 @@ export const MealEditSheet: React.FC<MealEditSheetProps> = ({
         {formError && (
           <div
             role="alert"
-            className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/25 text-xs font-medium text-rose-700 dark:text-rose-300"
+            className="p-3 rounded-xl bg-[var(--danger-soft)] border border-[var(--danger-border)] text-xs font-medium text-[var(--danger-text)]"
           >
             {formError}
           </div>
@@ -516,7 +516,7 @@ export const MealEditSheet: React.FC<MealEditSheetProps> = ({
                             {opt.name.trim() || `备选餐厅 #${idx + 1}`}
                           </p>
                           {opt.priceRange.trim() && (
-                            <p className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF] truncate">
+                            <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF] truncate">
                               {opt.priceRange}
                             </p>
                           )}
@@ -531,7 +531,7 @@ export const MealEditSheet: React.FC<MealEditSheetProps> = ({
                         type="button"
                         onClick={() => handleRemoveOption(opt.key)}
                         aria-label={`删除备选餐厅 ${opt.name || idx + 1}`}
-                        className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-rose-600 dark:text-rose-400 active:bg-rose-500/10"
+                        className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-[var(--danger-text)] active:bg-[var(--danger-soft)]"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
@@ -615,7 +615,7 @@ export const MealEditSheet: React.FC<MealEditSheetProps> = ({
             <button
               type="button"
               onClick={() => onDelete(meal.id)}
-              className="w-full min-h-[44px] rounded-2xl bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20 text-xs font-semibold flex items-center justify-center gap-1.5 active:scale-[0.99] transition-transform"
+              className="w-full min-h-[44px] rounded-2xl bg-[var(--danger-soft)] text-[var(--danger-text)] border border-[var(--danger-border)] text-xs font-semibold flex items-center justify-center gap-1.5 active:scale-[0.99] transition-transform"
             >
               <Trash2 className="w-4 h-4" />
               删除此餐饮

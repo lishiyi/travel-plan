@@ -223,7 +223,7 @@ export const GlobalSearchSheet: React.FC = () => {
                 onClick={() => setQuickFilter(f.key)}
                 className={`shrink-0 min-h-[44px] px-3.5 rounded-full text-xs font-semibold transition-colors ${
                   active
-                    ? 'bg-[var(--accent-btn)] text-white shadow-xs'
+                    ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 shadow-xs'
                     : 'bg-black/[0.045] dark:bg-white/[0.08] text-[#14181F] dark:text-[#E5E7EB]'
                 }`}
               >
@@ -258,7 +258,7 @@ export const GlobalSearchSheet: React.FC = () => {
                       <p className="text-[13px] font-bold text-[#14181F] dark:text-[#F3F4F6] truncate">
                         {card.title}
                       </p>
-                      <p className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF] truncate mt-0.5">
+                      <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF] truncate mt-0.5">
                         {card.desc}
                       </p>
                     </div>
@@ -266,7 +266,7 @@ export const GlobalSearchSheet: React.FC = () => {
                 );
               })}
             </div>
-            <p className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF] text-center pt-1">
+            <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF] text-center pt-1">
               纯离线检索 · 支持空格多词组合，如「雨天 博物馆」或确认码片段
             </p>
           </div>
@@ -292,7 +292,7 @@ export const GlobalSearchSheet: React.FC = () => {
           </div>
         ) : (
           <div className="space-y-4">
-            <div className="flex items-center justify-between text-[11px] text-[#5B6472] dark:text-[#9CA3AF]">
+            <div className="flex items-center justify-between text-xs text-[#5B6472] dark:text-[#9CA3AF]">
               <span>
                 共命中 <strong className="tabular-nums text-[#14181F] dark:text-[#F3F4F6]">{results.length}</strong> 条
               </span>
@@ -305,7 +305,7 @@ export const GlobalSearchSheet: React.FC = () => {
                   <h3 className="text-xs font-bold text-[#5B6472] dark:text-[#9CA3AF]">
                     {group.label}
                   </h3>
-                  <span className="text-[11px] tabular-nums text-[#5B6472]/80 dark:text-[#9CA3AF]/80">
+                  <span className="text-xs tabular-nums text-[#5B6472]/80 dark:text-[#9CA3AF]/80">
                     {group.items.length}
                   </span>
                 </div>
@@ -338,23 +338,23 @@ export const GlobalSearchSheet: React.FC = () => {
                                 {item.title}
                               </span>
                               {item.badge && (
-                                <span className="shrink-0 text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent-text)]">
+                                <span className="shrink-0 text-xs font-semibold px-1.5 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent-text)]">
                                   {item.badge}
                                 </span>
                               )}
                             </div>
                             {item.subtitle && (
-                              <p className="text-[11.5px] text-[#5B6472] dark:text-[#9CA3AF] truncate">
+                              <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF] truncate">
                                 {item.subtitle}
                               </p>
                             )}
                             {item.snippet && (
-                              <p className="text-[11px] text-[#5B6472]/90 dark:text-[#9CA3AF]/90 line-clamp-2 leading-relaxed">
+                              <p className="text-xs text-[#5B6472]/90 dark:text-[#9CA3AF]/90 line-clamp-2 leading-relaxed">
                                 {item.snippet}
                               </p>
                             )}
                             {item.confirmationCode && (
-                              <p className="pt-0.5 text-[11px] font-mono font-semibold text-[var(--accent-text)] truncate">
+                              <p className="pt-0.5 text-xs font-mono font-semibold text-[var(--accent-text)] truncate">
                                 确认码：{item.confirmationCode}
                               </p>
                             )}
@@ -368,7 +368,7 @@ export const GlobalSearchSheet: React.FC = () => {
                               type="button"
                               onClick={(e) => handleCopyCode(e, item)}
                               aria-label={`复制确认码 ${item.confirmationCode}`}
-                              className={`min-h-[44px] px-2.5 rounded-xl text-[11px] font-semibold inline-flex items-center gap-1 transition-colors ${
+                              className={`min-h-[44px] px-2.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1 transition-colors ${
                                 copied
                                   ? 'bg-emerald-600 text-white'
                                   : 'bg-[var(--accent-soft)] text-[var(--accent-text)] active:opacity-80'
@@ -391,7 +391,7 @@ export const GlobalSearchSheet: React.FC = () => {
                               type="button"
                               onClick={(e) => handleOpenBlobViewer(e, item)}
                               aria-label={`全屏亮码 ${item.title}`}
-                              className="min-h-[44px] px-3 rounded-xl bg-[var(--accent-btn)] text-white text-[11px] font-semibold inline-flex items-center gap-1 active:opacity-85"
+                              className="min-h-[44px] px-3 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] border border-[var(--accent)]/25 text-xs font-semibold inline-flex items-center gap-1 active:opacity-85"
                             >
                               <QrCode className="w-3.5 h-3.5" />
                               亮码
@@ -401,7 +401,7 @@ export const GlobalSearchSheet: React.FC = () => {
                               type="button"
                               onClick={() => handleSelectItem(item)}
                               aria-label={`全屏打开大字沟通卡 ${item.title}`}
-                              className="min-h-[44px] px-2.5 rounded-xl bg-rose-500/12 text-rose-700 dark:text-rose-300 text-[11px] font-semibold inline-flex items-center gap-1 active:opacity-80"
+                              className="min-h-[44px] px-2.5 rounded-xl bg-rose-500/12 text-rose-700 dark:text-rose-300 text-xs font-semibold inline-flex items-center gap-1 active:opacity-80"
                             >
                               <Maximize2 className="w-3.5 h-3.5" />
                               大字

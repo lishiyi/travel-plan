@@ -424,7 +424,7 @@ export const ActivityEditSheet: React.FC<ActivityEditSheetProps> = ({
         {formError && (
           <div
             role="alert"
-            className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/25 text-xs font-medium text-rose-700 dark:text-rose-300"
+            className="p-3 rounded-xl bg-[var(--danger-soft)] border border-[var(--danger-border)] text-xs font-medium text-[var(--danger-text)]"
           >
             {formError}
           </div>
@@ -639,7 +639,7 @@ export const ActivityEditSheet: React.FC<ActivityEditSheetProps> = ({
                     >
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5">
-                          <span className="shrink-0 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent-text)]">
+                          <span className="shrink-0 text-xs font-semibold px-2 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent-text)]">
                             {alt.label.trim() || `备选 ${idx + 1}`}
                           </span>
                           <span className="text-xs font-semibold text-[#14181F] dark:text-[#F3F4F6] truncate">
@@ -668,7 +668,7 @@ export const ActivityEditSheet: React.FC<ActivityEditSheetProps> = ({
                           <button
                             type="button"
                             onClick={() => handleRemoveAlternative(alt.id)}
-                            className="min-h-[44px] px-3 rounded-xl text-xs font-semibold bg-rose-500/10 text-rose-600 dark:text-rose-400 flex items-center gap-1.5 ml-auto active:scale-[0.98] transition-transform"
+                            className="min-h-[44px] px-3 rounded-xl text-xs font-semibold bg-[var(--danger-soft)] text-[var(--danger-text)] border border-[var(--danger-border)] flex items-center gap-1.5 ml-auto active:scale-[0.98] transition-transform"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                             删除备选
@@ -870,7 +870,7 @@ export const ActivityEditSheet: React.FC<ActivityEditSheetProps> = ({
               <button
                 type="button"
                 onClick={() => onDelete(activity.id)}
-                className="w-full min-h-[44px] px-4 rounded-xl bg-rose-500/10 text-rose-600 dark:text-rose-400 text-sm font-semibold flex items-center justify-center gap-1.5 active:scale-[0.98] transition-transform"
+                className="w-full min-h-[44px] px-4 rounded-xl bg-[var(--danger-soft)] text-[var(--danger-text)] border border-[var(--danger-border)] text-sm font-semibold flex items-center justify-center gap-1.5 active:scale-[0.98] transition-transform"
               >
                 <Trash2 className="w-4 h-4" />
                 删除此活动

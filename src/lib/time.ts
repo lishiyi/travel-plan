@@ -21,6 +21,13 @@ export interface ActivityCountdown {
   tone: CountdownTone;
 }
 
+export interface NextUpActivityCandidate {
+  id: string;
+  time: string;
+  endTime?: string;
+  completed?: boolean;
+}
+
 function pad2(n: number): string {
   return String(n).padStart(2, '0');
 }
@@ -212,4 +219,50 @@ export function getNextActivityCountdown(
   }
 
   return { label: '已到点', tone: 'passed' };
+}
+
+export function findNextUpActivityId(
+  dayDate: string,
+  activities: ReadonlyArray<NextUpActivityCandidate>,
+  destTz?: string,
+  now: Date = new Date()
+): string | null {
+  if (!destTz || !dayDate || activities.length === 0) return null;
+  const zonedNow = getZonedNowParts(destTz, now);
+  if (!zonedNow || zonedNow.dateStr !== dayDate) return null;
+
+  const nowMin = zonedNow.minutesOfDay;
+  const incomplete = activities.filter((a) => a.completed !== true);
+  if (incomplete.length === 0) return null;
+
+  // 1. Prefer an activity currently in progress (startMin <= nowMin <= endMin)
+  for (const act of incomplete) {
+    const startMin = parseFirstTimeMinutes(act.time);
+    const endMin = parseFirstTimeMinutes(act.endTime);
+    if (startMin !== null && endMin !== null && startMin <= nowMin && nowMin <= endMin) {
+      return act.id;
+    }
+  }
+
+  // 2. Next, pick the nearest upcoming activity (startMin >= nowMin)
+  //    or an activity without endTime that started within the past 30 minutes.
+  let bestId: string | null = null;
+  let bestStartMin = Number.POSITIVE_INFINITY;
+
+  for (const act of incomplete) {
+    const startMin = parseFirstTimeMinutes(act.time);
+    if (startMin === null) continue;
+    const endMin = parseFirstTimeMinutes(act.endTime);
+
+    const isUpcoming = startMin >= nowMin;
+    const isRecentlyStartedWithoutEnd =
+      endMin === null && nowMin > startMin && nowMin - startMin <= 30;
+
+    if ((isUpcoming || isRecentlyStartedWithoutEnd) && startMin < bestStartMin) {
+      bestStartMin = startMin;
+      bestId = act.id;
+    }
+  }
+
+  return bestId;
 }

@@ -17,6 +17,10 @@
   --ink-primary: #14181F;
   --ink-secondary: #5B6472;
   --hairline: rgba(20, 24, 31, 0.08);
+  --danger: #DC2626;
+  --danger-text: #B91C1C;
+  --danger-soft: rgba(220, 38, 38, 0.09);
+  --danger-border: rgba(220, 38, 38, 0.28);
 }
 
 .dark {
@@ -33,6 +37,10 @@
   --ink-primary: #F3F4F6;
   --ink-secondary: #9CA3AF;
   --hairline: rgba(255, 255, 255, 0.09);
+  --danger: #F43F5E;
+  --danger-text: #FDA4AF;
+  --danger-soft: rgba(244, 63, 94, 0.14);
+  --danger-border: rgba(251, 113, 133, 0.34);
 }
 
 html,

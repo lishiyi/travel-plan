@@ -43,6 +43,7 @@ import {
 } from '../../lib/icons';
 import { useCopyFeedback } from '../../lib/useCopyFeedback';
 import {
+  findNextUpActivityId,
   getDualTimezoneSnapshot,
   getNextActivityCountdown,
   type CountdownTone,
@@ -107,6 +108,7 @@ export const ItineraryTab: React.FC = () => {
   const [highlightedSearchId, setHighlightedSearchId] = useState<string | null>(null);
   const [expandedActivities, setExpandedActivities] = useState<Record<string, boolean>>({});
   const [expandedAltMeals, setExpandedAltMeals] = useState<Record<string, boolean>>({});
+  const [alertsExpanded, setAlertsExpanded] = useState(false);
   const [showOverview, setShowOverview] = useState(false);
   const [showCompactTitle, setShowCompactTitle] = useState(false);
   const [activitySheetOpen, setActivitySheetOpen] = useState(false);
@@ -190,6 +192,7 @@ export const ItineraryTab: React.FC = () => {
 
   // Keep active day pill centered horizontally when selection changes
   useEffect(() => {
+    setAlertsExpanded(false);
     const pill = dayPillRefs.current[selectedDayNum];
     if (pill) {
       pill.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
@@ -273,6 +276,7 @@ export const ItineraryTab: React.FC = () => {
     setEditingActivityId(null);
     setMealSheetOpen(false);
     setEditingMealId(null);
+    setAlertsExpanded(false);
     setSelectedDayNum(dayNumber);
     dayPillRefs.current[dayNumber]?.scrollIntoView({
       behavior: 'smooth',
@@ -297,6 +301,22 @@ export const ItineraryTab: React.FC = () => {
 
   const scrollToTop = () => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const scrollToActivityCard = (actId: string) => {
+    const searchId = `itinerary-activity-${actId}`;
+    const el = document.querySelector(`[data-search-id="${searchId}"]`);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+    setHighlightedSearchId(searchId);
+    if (highlightTimerRef.current) {
+      window.clearTimeout(highlightTimerRef.current);
+    }
+    highlightTimerRef.current = window.setTimeout(() => {
+      setHighlightedSearchId(null);
+      highlightTimerRef.current = null;
+    }, 1500);
   };
 
   const toggleActivityDone = (actId: string) => {
@@ -660,7 +680,34 @@ export const ItineraryTab: React.FC = () => {
 
   const carryCheckedCount = currentDay.dailyCarry.filter((c) => c.checked).length;
   const completedActsCount = currentDay.activities.filter((a) => a.completed).length;
-  const nextUpActivityId = currentDay.activities.find((a) => !a.completed)?.id ?? null;
+  const isTripActiveForNextUp = phase.kind !== 'archived' && phase.kind !== 'after';
+  const nextUpActivityId = isTripActiveForNextUp
+    ? findNextUpActivityId(
+        currentDay.date,
+        currentDay.activities,
+        activeTrip.timezone,
+        nowTick
+      )
+    : null;
+  const nextUpActivity = nextUpActivityId
+    ? currentDay.activities.find((a) => a.id === nextUpActivityId) ?? null
+    : null;
+  const nextUpView = nextUpActivity ? resolveActivityView(nextUpActivity) : null;
+  const nextUpCardCountdown = nextUpActivity
+    ? getNextActivityCountdown(
+        currentDay.date,
+        nextUpActivity.time,
+        nextUpActivity.endTime,
+        activeTrip.timezone,
+        nowTick
+      )
+    : null;
+  const nextUpMapTarget = nextUpView ? nextUpView.mapQuery || nextUpView.location : undefined;
+  const nextUpCopyKey =
+    nextUpActivity && nextUpView
+      ? `nextup-code-${nextUpActivity.id}-${nextUpView.activeOptionId ?? 'primary'}`
+      : '';
+  const nextUpCopied = nextUpCopyKey ? isCopied(nextUpCopyKey) : false;
   const editingActivityIndex = editingActivityId
     ? currentDay.activities.findIndex((a) => a.id === editingActivityId)
     : -1;
@@ -696,9 +743,9 @@ export const ItineraryTab: React.FC = () => {
   return (
     <div className="w-full">
       {/* Normal-Flow Top Hero Header (Scrolls away to free vertical viewport) */}
-      <header className="safe-top px-4 pb-2.5">
+      <header className="safe-top px-4 pb-2">
         {isVibrant ? (
-          <div className="relative overflow-hidden rounded-3xl hero-gradient text-white p-4 shadow-md">
+          <div className="relative overflow-hidden rounded-3xl hero-gradient text-white p-3.5 shadow-md">
             {/* Offline decorative topographic / wave SVG */}
             <svg
               aria-hidden="true"
@@ -728,21 +775,23 @@ export const ItineraryTab: React.FC = () => {
               <circle cx="314" cy="34" r="24" fill="none" stroke="white" strokeWidth="1" />
             </svg>
 
-            {/* Trip title & overview button (observed sentinel for compact sticky title) */}
-            <div ref={titleSentinelRef} className="relative z-10 flex items-start justify-between gap-2.5">
-              <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <h1 className="text-[21px] font-bold tracking-tight text-white leading-tight truncate">
-                    {activeTrip.title}
-                  </h1>
+            {/* Trip title & compact icon buttons (observed sentinel for compact sticky title) */}
+            <div ref={titleSentinelRef} className="relative z-10 flex items-start justify-between gap-2">
+              <div className="min-w-0 flex-1">
+                <h1 className="text-[19px] font-bold tracking-tight text-white leading-snug line-clamp-2">
+                  {activeTrip.title}
                   {activeTrip.isDemo && (
-                    <span className="shrink-0 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-white/20 text-white border border-white/25">
+                    <span className="inline-flex align-middle ml-1.5 text-xs font-semibold px-2 py-0.5 rounded-full bg-white/20 text-white border border-white/25 leading-none">
                       示例
                     </span>
                   )}
-                </div>
-                <p className="text-xs text-white/85 mt-1 truncate tabular-nums">
-                  {activeTrip.destination} · {activeTrip.startDate} 至 {activeTrip.endDate}
+                </h1>
+                <p className="text-xs text-white/90 mt-1 leading-snug tabular-nums flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                  <span>{activeTrip.destination}</span>
+                  <span aria-hidden="true" className="opacity-65">·</span>
+                  <span className="whitespace-nowrap">
+                    {activeTrip.startDate} 至 {activeTrip.endDate}
+                  </span>
                 </p>
               </div>
               <div className="shrink-0 flex items-center gap-1.5">
@@ -751,6 +800,7 @@ export const ItineraryTab: React.FC = () => {
                   id="itinerary-hero-search-btn"
                   onClick={openSearch}
                   aria-label="全局搜索"
+                  title="全局搜索"
                   className="shrink-0 min-w-[44px] min-h-[44px] rounded-2xl bg-white/18 hover:bg-white/25 text-white border border-white/25 flex items-center justify-center transition-colors active:scale-[0.98]"
                 >
                   <Search className="w-4 h-4 text-white" />
@@ -758,12 +808,18 @@ export const ItineraryTab: React.FC = () => {
                 {activeTrip.overview && (
                   <button
                     type="button"
+                    id="itinerary-hero-overview-btn"
                     onClick={() => setShowOverview((v) => !v)}
                     aria-expanded={showOverview}
-                    className="shrink-0 min-h-[44px] px-3 rounded-2xl text-xs font-semibold bg-white/18 hover:bg-white/25 text-white border border-white/25 flex items-center gap-1.5 transition-colors active:scale-[0.98]"
+                    aria-label={showOverview ? '收起行程总览' : '查看行程总览'}
+                    title="行程总览"
+                    className={`shrink-0 min-w-[44px] min-h-[44px] rounded-2xl border flex items-center justify-center transition-colors active:scale-[0.98] ${
+                      showOverview
+                        ? 'bg-white text-[#14181F] border-white'
+                        : 'bg-white/18 hover:bg-white/25 text-white border-white/25'
+                    }`}
                   >
-                    <Sparkles className="w-3.5 h-3.5 text-white" />
-                    总览
+                    <Sparkles className="w-4 h-4" />
                   </button>
                 )}
               </div>
@@ -771,12 +827,12 @@ export const ItineraryTab: React.FC = () => {
 
             {/* Dual Timezone Clock Capsule */}
             {dualClock && (
-              <div className="relative z-10 mt-2.5 flex">
+              <div className="relative z-10 mt-2 flex">
                 <div
-                  className="inline-flex max-w-full flex-wrap items-center gap-x-1.5 gap-y-0.5 px-2.5 py-1 rounded-full bg-white/16 border border-white/22 text-[11px] font-medium text-white tabular-nums"
+                  className="inline-flex max-w-full flex-wrap items-center gap-x-1.5 gap-y-0.5 px-2.5 py-0.5 rounded-full bg-white/16 border border-white/22 text-xs font-medium text-white tabular-nums"
                   aria-label="目的地与家乡实时时钟"
                 >
-                  <Clock className="w-3 h-3 shrink-0 text-white/90" />
+                  <Clock className="w-3.5 h-3.5 shrink-0 text-white/90" />
                   {dualClock.hasDiff && dualClock.home ? (
                     <>
                       <span>当地 {dualClock.dest.timeStr}</span>
@@ -794,12 +850,12 @@ export const ItineraryTab: React.FC = () => {
             )}
 
             {/* Trip Phase Status Banner (Frosted White Capsule) */}
-            <div className="relative z-10 mt-2.5">
+            <div className="relative z-10 mt-2">
               {phase.kind === 'before' && (
                 <button
                   type="button"
                   onClick={jumpToPreTripChecklist}
-                  className="w-full min-h-[44px] px-3.5 py-2 rounded-2xl bg-white/18 text-white border border-white/25 flex items-center justify-between gap-2 text-left active:bg-white/25 transition-colors"
+                  className="w-full min-h-[44px] px-3 py-2 rounded-2xl bg-white/18 text-white border border-white/25 flex items-center justify-between gap-2 text-left active:bg-white/25 transition-colors"
                 >
                   <div className="flex items-center gap-2 min-w-0">
                     <Clock className="w-4 h-4 shrink-0 text-white" />
@@ -811,18 +867,18 @@ export const ItineraryTab: React.FC = () => {
                 </button>
               )}
               {phase.kind === 'during' && (
-                <div className="w-full px-3.5 py-2.5 rounded-2xl bg-white/18 text-white border border-white/25 flex items-center justify-between text-xs font-semibold">
-                  <span className="flex items-center gap-2">
-                    <span className="w-2 h-2 rounded-full bg-emerald-300 ring-2 ring-white/35" />
-                    旅途进行中 · 当前为 Day {phase.dayNumber}
+                <div className="w-full px-3 py-2 rounded-2xl bg-white/18 text-white border border-white/25 flex items-center justify-between gap-2 text-xs font-semibold">
+                  <span className="flex items-center gap-2 min-w-0">
+                    <span className="w-2 h-2 rounded-full bg-emerald-300 ring-2 ring-white/35 shrink-0" />
+                    <span className="truncate">旅途进行中 · 当前为 Day {phase.dayNumber}</span>
                   </span>
-                  <span className="tabular-nums text-white/85">{activeTrip.timezone}</span>
+                  <span className="tabular-nums text-white/85 shrink-0">{activeTrip.timezone}</span>
                 </div>
               )}
               {(phase.kind === 'after' || phase.kind === 'archived') && (
-                <div className="w-full px-3.5 py-2.5 rounded-2xl bg-white/15 text-white/95 border border-white/20 flex items-center justify-between text-xs font-medium">
+                <div className="w-full px-3 py-2 rounded-2xl bg-white/15 text-white/95 border border-white/20 flex items-center justify-between text-xs font-medium">
                   <span className="flex items-center gap-1.5">
-                    <Archive className="w-3.5 h-3.5" />
+                    <Archive className="w-3.5 h-3.5 shrink-0" />
                     {phase.kind === 'archived' ? '已归档行程 · 随时回看回忆与票据' : '行程已圆满结束 · 可在行程库归档'}
                   </span>
                 </div>
@@ -833,19 +889,21 @@ export const ItineraryTab: React.FC = () => {
           <>
             {/* Minimal Mode Clean Header */}
             <div ref={titleSentinelRef} className="flex items-start justify-between gap-2">
-              <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <h1 className="text-[20px] font-bold tracking-tight text-[#14181F] dark:text-[#F3F4F6] truncate">
-                    {activeTrip.title}
-                  </h1>
+              <div className="min-w-0 flex-1">
+                <h1 className="text-[19px] font-bold tracking-tight text-[#14181F] dark:text-[#F3F4F6] leading-snug line-clamp-2">
+                  {activeTrip.title}
                   {activeTrip.isDemo && (
-                    <span className="shrink-0 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent-text)]">
+                    <span className="inline-flex align-middle ml-1.5 text-xs font-semibold px-2 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent-text)] leading-none">
                       示例
                     </span>
                   )}
-                </div>
-                <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF] mt-0.5 truncate tabular-nums">
-                  {activeTrip.destination} · {activeTrip.startDate} 至 {activeTrip.endDate}
+                </h1>
+                <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF] mt-1 leading-snug tabular-nums flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                  <span>{activeTrip.destination}</span>
+                  <span aria-hidden="true">·</span>
+                  <span className="whitespace-nowrap">
+                    {activeTrip.startDate} 至 {activeTrip.endDate}
+                  </span>
                 </p>
               </div>
               <div className="shrink-0 flex items-center gap-1.5">
@@ -854,19 +912,26 @@ export const ItineraryTab: React.FC = () => {
                   id="itinerary-hero-search-btn"
                   onClick={openSearch}
                   aria-label="全局搜索"
-                  className="shrink-0 min-w-[44px] min-h-[44px] rounded-xl bg-black/[0.04] dark:bg-white/[0.07] text-[#14181F] dark:text-[#F3F4F6] flex items-center justify-center active:opacity-75"
+                  title="全局搜索"
+                  className="shrink-0 min-w-[44px] min-h-[44px] rounded-xl bg-black/[0.045] dark:bg-white/[0.08] text-[#14181F] dark:text-[#F3F4F6] flex items-center justify-center active:opacity-75"
                 >
                   <Search className="w-4 h-4 text-[var(--accent-text)]" />
                 </button>
                 {activeTrip.overview && (
                   <button
                     type="button"
+                    id="itinerary-hero-overview-btn"
                     onClick={() => setShowOverview((v) => !v)}
                     aria-expanded={showOverview}
-                    className="shrink-0 min-h-[44px] px-3 rounded-xl text-xs font-medium bg-black/[0.04] dark:bg-white/[0.07] text-[#14181F] dark:text-[#F3F4F6] flex items-center gap-1.5"
+                    aria-label={showOverview ? '收起行程总览' : '查看行程总览'}
+                    title="行程总览"
+                    className={`shrink-0 min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center transition-colors ${
+                      showOverview
+                        ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
+                        : 'bg-black/[0.045] dark:bg-white/[0.08] text-[var(--accent-text)]'
+                    }`}
                   >
-                    <Sparkles className="w-3.5 h-3.5 text-[var(--accent-text)]" />
-                    总览
+                    <Sparkles className="w-4 h-4" />
                   </button>
                 )}
               </div>
@@ -874,12 +939,12 @@ export const ItineraryTab: React.FC = () => {
 
             {/* Dual Timezone Clock Capsule (Minimal Mode) */}
             {dualClock && (
-              <div className="mt-2 flex">
+              <div className="mt-1.5 flex">
                 <div
-                  className="inline-flex max-w-full flex-wrap items-center gap-x-1.5 gap-y-0.5 px-2.5 py-1 rounded-full bg-black/[0.045] dark:bg-white/[0.07] border border-black/[0.06] dark:border-white/[0.08] text-[11px] font-medium text-[#14181F] dark:text-[#E5E7EB] tabular-nums"
+                  className="inline-flex max-w-full flex-wrap items-center gap-x-1.5 gap-y-0.5 px-2.5 py-0.5 rounded-full bg-black/[0.045] dark:bg-white/[0.07] border border-black/[0.06] dark:border-white/[0.08] text-xs font-medium text-[#14181F] dark:text-[#E5E7EB] tabular-nums"
                   aria-label="目的地与家乡实时时钟"
                 >
-                  <Clock className="w-3 h-3 shrink-0 text-[var(--accent-text)]" />
+                  <Clock className="w-3.5 h-3.5 shrink-0 text-[var(--accent-text)]" />
                   {dualClock.hasDiff && dualClock.home ? (
                     <>
                       <span>当地 {dualClock.dest.timeStr}</span>
@@ -897,12 +962,12 @@ export const ItineraryTab: React.FC = () => {
             )}
 
             {/* Trip Phase Status Banner */}
-            <div className="mt-2.5">
+            <div className="mt-2">
               {phase.kind === 'before' && (
                 <button
                   type="button"
                   onClick={jumpToPreTripChecklist}
-                  className="w-full min-h-[44px] px-3.5 py-2 rounded-2xl bg-[var(--accent-soft)] text-[var(--accent-text)] flex items-center justify-between gap-2 text-left active:opacity-80"
+                  className="w-full min-h-[44px] px-3 py-2 rounded-2xl bg-[var(--accent-soft)] text-[var(--accent-text)] flex items-center justify-between gap-2 text-left active:opacity-80"
                 >
                   <div className="flex items-center gap-2 min-w-0">
                     <Clock className="w-4 h-4 shrink-0" />
@@ -914,18 +979,18 @@ export const ItineraryTab: React.FC = () => {
                 </button>
               )}
               {phase.kind === 'during' && (
-                <div className="w-full px-3.5 py-2.5 rounded-2xl bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 flex items-center justify-between text-xs font-semibold">
-                  <span className="flex items-center gap-2">
-                    <span className="w-2 h-2 rounded-full bg-emerald-500" />
-                    旅途进行中 · 当前为 Day {phase.dayNumber}
+                <div className="w-full px-3 py-2 rounded-2xl bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 flex items-center justify-between gap-2 text-xs font-semibold">
+                  <span className="flex items-center gap-2 min-w-0">
+                    <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
+                    <span className="truncate">旅途进行中 · 当前为 Day {phase.dayNumber}</span>
                   </span>
-                  <span className="tabular-nums opacity-80">{activeTrip.timezone}</span>
+                  <span className="tabular-nums opacity-80 shrink-0">{activeTrip.timezone}</span>
                 </div>
               )}
               {(phase.kind === 'after' || phase.kind === 'archived') && (
-                <div className="w-full px-3.5 py-2.5 rounded-2xl bg-stone-500/12 text-stone-700 dark:text-stone-300 flex items-center justify-between text-xs font-medium">
+                <div className="w-full px-3 py-2 rounded-2xl bg-stone-500/12 text-stone-700 dark:text-stone-300 flex items-center justify-between text-xs font-medium">
                   <span className="flex items-center gap-1.5">
-                    <Archive className="w-3.5 h-3.5" />
+                    <Archive className="w-3.5 h-3.5 shrink-0" />
                     {phase.kind === 'archived' ? '已归档行程 · 随时回看回忆与票据' : '行程已圆满结束 · 可在行程库归档'}
                   </span>
                 </div>
@@ -936,7 +1001,7 @@ export const ItineraryTab: React.FC = () => {
 
         {/* Collapsible Overview */}
         {showOverview && activeTrip.overview && (
-          <div className="mt-2.5 p-3 rounded-2xl surface-card text-xs space-y-1.5">
+          <div className="mt-2 p-3 rounded-2xl surface-card text-[13px] space-y-1.5 leading-relaxed">
             {activeTrip.overview.strategy && (
               <p className="text-[#14181F] dark:text-[#F3F4F6]">
                 <span className="font-semibold text-[var(--accent-text)]">核心策略：</span>
@@ -954,7 +1019,7 @@ export const ItineraryTab: React.FC = () => {
                 {activeTrip.overview.highlights.map((h) => (
                   <span
                     key={h}
-                    className="px-2 py-0.5 rounded-full bg-black/[0.04] dark:bg-white/[0.08] text-[11px] text-[#14181F] dark:text-[#E5E7EB]"
+                    className="px-2.5 py-0.5 rounded-full bg-black/[0.04] dark:bg-white/[0.08] text-xs text-[#14181F] dark:text-[#E5E7EB]"
                   >
                     {h}
                   </span>
@@ -982,7 +1047,7 @@ export const ItineraryTab: React.FC = () => {
                 {activeTrip.title}
               </span>
               <span className="shrink-0 inline-flex items-center gap-1.5">
-                <span className="text-[11px] font-bold tabular-nums px-2 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent-text)]">
+                <span className="text-xs font-bold tabular-nums px-2 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent-text)]">
                   Day {currentDay.dayNumber}
                 </span>
                 <ArrowUp className="w-3.5 h-3.5 text-[#5B6472] dark:text-[#9CA3AF]" />
@@ -1001,7 +1066,7 @@ export const ItineraryTab: React.FC = () => {
         )}
 
         {/* Horizontal Scrollable Day Capsules */}
-        <div className="px-4 py-2 flex gap-2 overflow-x-auto no-scrollbar">
+        <div className="px-4 py-1.5 flex gap-1.5 overflow-x-auto no-scrollbar">
           {activeTrip.days.map((day) => {
             const isSelected = day.dayNumber === currentDay.dayNumber;
             const paceStyle = PACE_STYLE[day.pace];
@@ -1016,7 +1081,7 @@ export const ItineraryTab: React.FC = () => {
                 id={`day-pill-${day.dayNumber}`}
                 type="button"
                 onClick={() => handleSelectDay(day.dayNumber)}
-                className={`shrink-0 min-h-[48px] px-3.5 py-2 rounded-2xl border text-left transition-all ${
+                className={`shrink-0 min-h-[46px] px-3 py-1.5 rounded-2xl border text-left transition-all ${
                   isSelected
                     ? `${isVibrant ? paceStyle.vibrantActiveBg : paceStyle.activeBg} shadow-sm`
                     : 'bg-white/90 dark:bg-[#161A22] border-black/[0.08] dark:border-white/[0.09] text-[#14181F] dark:text-[#F3F4F6]'
@@ -1028,7 +1093,7 @@ export const ItineraryTab: React.FC = () => {
                   />
                   <span className="text-xs font-bold tabular-nums">D{day.dayNumber}</span>
                   <span
-                    className={`inline-flex items-center gap-0.5 text-[10px] ${
+                    className={`inline-flex items-center gap-0.5 text-xs ${
                       isSelected ? 'text-white/90' : 'text-[#5B6472] dark:text-[#9CA3AF]'
                     }`}
                   >
@@ -1037,7 +1102,7 @@ export const ItineraryTab: React.FC = () => {
                   </span>
                 </div>
                 <div
-                  className={`text-[11px] mt-0.5 tabular-nums ${
+                  className={`text-xs mt-0.5 tabular-nums ${
                     isSelected ? 'text-white/90' : 'text-[#5B6472] dark:text-[#9CA3AF]'
                   }`}
                 >
@@ -1050,15 +1115,129 @@ export const ItineraryTab: React.FC = () => {
       </div>
 
       {/* Main Single-Page Panorama */}
-      <div className="px-4 pt-4 space-y-5">
+      <div className="px-4 pt-3 space-y-4">
+        {/* Pinned Next-Up Focus Card (Only rendered on today's active itinerary when an activity is live/upcoming) */}
+        {nextUpActivity && nextUpView && (
+          <section
+            id="itinerary-next-up-card"
+            aria-label="下一站快捷卡"
+            className="surface-card rounded-2xl p-3.5 border border-[var(--accent)]/30 space-y-2.5 shadow-sm"
+            style={{
+              backgroundImage: isVibrant
+                ? 'linear-gradient(135deg, var(--accent-tint) 0%, transparent 65%)'
+                : undefined,
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => scrollToActivityCard(nextUpActivity.id)}
+              className="w-full text-left space-y-1 active:opacity-80 transition-opacity"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+                  <span className="inline-flex items-center gap-1 text-xs font-bold px-2 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent-text)] border border-[var(--accent)]/25">
+                    下一站
+                  </span>
+                  <span className="text-xs font-bold tabular-nums text-[#14181F] dark:text-[#F3F4F6]">
+                    {nextUpActivity.time}
+                    {nextUpActivity.endTime ? `–${nextUpActivity.endTime}` : ''}
+                  </span>
+                  {nextUpCardCountdown && (
+                    <span
+                      className={`inline-flex items-center gap-1 text-xs font-bold px-2 py-0.5 rounded-full tabular-nums ${COUNTDOWN_TONE_CLS[nextUpCardCountdown.tone]}`}
+                    >
+                      {nextUpCardCountdown.tone === 'live' && (
+                        <span
+                          aria-hidden="true"
+                          className="w-1.5 h-1.5 rounded-full bg-current opacity-90"
+                        />
+                      )}
+                      {nextUpCardCountdown.label}
+                    </span>
+                  )}
+                </div>
+                <span className="shrink-0 inline-flex items-center gap-0.5 text-xs font-medium text-[#5B6472] dark:text-[#9CA3AF]">
+                  定位
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </span>
+              </div>
+              <h3 className="text-[15px] font-bold leading-snug text-[#14181F] dark:text-[#F3F4F6]">
+                {nextUpView.title}
+              </h3>
+              {nextUpView.location && (
+                <p className="text-[13px] text-[#5B6472] dark:text-[#9CA3AF] flex items-center gap-1 truncate">
+                  <MapPin className="w-3.5 h-3.5 shrink-0 text-[var(--accent-text)]" />
+                  <span className="truncate">{nextUpView.location}</span>
+                </p>
+              )}
+            </button>
+
+            <div className="flex flex-wrap items-center gap-2 pt-0.5">
+              {nextUpMapTarget ? (
+                <a
+                  href={buildMapUrl(nextUpMapTarget, preferences.mapApp)}
+                  target={preferences.mapApp === 'google' ? '_blank' : undefined}
+                  rel="noopener noreferrer"
+                  className="min-h-[44px] px-3.5 rounded-xl bg-[var(--accent-btn)] text-white text-xs font-semibold inline-flex items-center gap-1.5 active:scale-[0.98] transition-transform"
+                >
+                  <MapPin className="w-3.5 h-3.5" />
+                  一键导航
+                </a>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => scrollToActivityCard(nextUpActivity.id)}
+                  className="min-h-[44px] px-3.5 rounded-xl bg-[var(--accent-btn)] text-white text-xs font-semibold inline-flex items-center gap-1.5 active:scale-[0.98] transition-transform"
+                >
+                  查看时间轴详情
+                </button>
+              )}
+              {nextUpView.confirmationCode && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    void copyWithFeedback(nextUpCopyKey, nextUpView.confirmationCode!, '确认码')
+                  }
+                  className={`min-h-[44px] px-3 rounded-xl text-xs font-mono font-semibold inline-flex items-center gap-1.5 active:scale-[0.98] transition-colors ${
+                    nextUpCopied
+                      ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                      : 'bg-black/[0.045] dark:bg-white/[0.08] text-[#14181F] dark:text-[#F3F4F6]'
+                  }`}
+                >
+                  {nextUpCopied ? (
+                    <>
+                      <Check className="w-3.5 h-3.5" />
+                      已复制
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                      {nextUpView.confirmationCode}
+                    </>
+                  )}
+                </button>
+              )}
+              {nextUpMapTarget && (
+                <button
+                  type="button"
+                  onClick={() => scrollToActivityCard(nextUpActivity.id)}
+                  className="min-h-[44px] px-3 rounded-xl bg-black/[0.045] dark:bg-white/[0.08] text-xs font-medium text-[#14181F] dark:text-[#E5E7EB] inline-flex items-center gap-1 ml-auto"
+                >
+                  跳到卡片
+                </button>
+              )}
+            </div>
+          </section>
+        )}
+
         {/* Day Title Header + In-Page Quick Anchor Pills */}
-        <div ref={dayContentTopRef} className="itinerary-anchor-target space-y-2">
-          <section className="space-y-1.5">
+        <div ref={dayContentTopRef} className="itinerary-anchor-target space-y-1.5">
+          <section className="space-y-1">
             <div className="flex items-center gap-2 flex-wrap">
               <span
-                className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-0.5 rounded-full ${currentPaceVisual.pillCls}`}
+                className={`inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-0.5 rounded-full ${currentPaceVisual.pillCls}`}
               >
-                <CurrentPaceIcon className="w-3 h-3 shrink-0" />
+                <CurrentPaceIcon className="w-3.5 h-3.5 shrink-0" />
                 Day {currentDay.dayNumber} · {currentPaceVisual.label}日
               </span>
               {currentDay.departTimeLabel && (
@@ -1068,18 +1247,20 @@ export const ItineraryTab: React.FC = () => {
                 </span>
               )}
             </div>
-            <h2 className="text-[19px] font-bold tracking-tight text-[#14181F] dark:text-[#F3F4F6]">
+            <h2 className="text-[18px] font-bold tracking-tight leading-snug text-[#14181F] dark:text-[#F3F4F6]">
               {currentDay.title}
             </h2>
             {currentDay.subtitle && (
-              <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF]">{currentDay.subtitle}</p>
+              <p className="text-[13px] leading-snug text-[#5B6472] dark:text-[#9CA3AF]">
+                {currentDay.subtitle}
+              </p>
             )}
           </section>
 
           {/* Compact In-Page Quick Anchor Bar (44px vertical tap target) */}
           <nav
             aria-label="当日模块快捷跳转"
-            className="-mx-4 px-4 flex items-center gap-1.5 overflow-x-auto no-scrollbar"
+            className="-mx-4 px-4 -my-1 flex items-center gap-1.5 overflow-x-auto no-scrollbar"
           >
             {quickAnchors.map((anchor) => {
               const AnchorIcon = anchor.icon;
@@ -1090,7 +1271,7 @@ export const ItineraryTab: React.FC = () => {
                   onClick={() => scrollToSection(anchor.id)}
                   className="shrink-0 min-h-[44px] flex items-center active:scale-[0.97] transition-transform"
                 >
-                  <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/[0.045] dark:bg-white/[0.08] border border-black/[0.06] dark:border-white/[0.09] text-xs font-medium text-[#14181F] dark:text-[#E5E7EB] tabular-nums whitespace-nowrap">
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/[0.045] dark:bg-white/[0.08] border border-black/[0.06] dark:border-white/[0.09] text-xs font-medium text-[#14181F] dark:text-[#E5E7EB] tabular-nums whitespace-nowrap">
                     <AnchorIcon className="w-3.5 h-3.5 shrink-0 text-[var(--accent-text)]" />
                     {anchor.label}
                   </span>
@@ -1100,38 +1281,77 @@ export const ItineraryTab: React.FC = () => {
           </nav>
         </div>
 
-        {/* Pinned Day Alerts */}
-        {currentDay.alerts && currentDay.alerts.length > 0 && (
-          <section aria-label="当日重要提醒" className="space-y-2.5">
-            {currentDay.alerts.map((alert) => {
-              const isCritical = alert.level === 'critical';
-              const isWarning = alert.level === 'warning';
-              const Icon = isCritical ? ShieldAlert : isWarning ? AlertTriangle : Info;
-              const styleCls = isCritical
-                ? 'bg-rose-500/10 border-rose-500/25 text-rose-900 dark:text-rose-200'
-                : isWarning
-                  ? 'bg-amber-500/10 border-amber-500/25 text-amber-950 dark:text-amber-200'
-                  : 'bg-sky-500/10 border-sky-500/25 text-sky-950 dark:text-sky-200';
-              const iconCls = isCritical
-                ? 'text-rose-600 dark:text-rose-400'
-                : isWarning
-                  ? 'text-amber-600 dark:text-amber-400'
-                  : 'text-sky-600 dark:text-sky-400';
+        {/* Collapsible Day Alerts (Default 1-row bar to save first-screen viewport) */}
+        {currentDay.alerts && currentDay.alerts.length > 0 && (() => {
+          const hasCritical = currentDay.alerts.some((a) => a.level === 'critical');
+          const HeaderIcon = hasCritical ? ShieldAlert : AlertTriangle;
+          const barToneCls = hasCritical
+            ? 'bg-rose-500/[0.08] border-rose-500/25 text-rose-900 dark:text-rose-200'
+            : 'bg-amber-500/[0.09] border-amber-500/25 text-amber-950 dark:text-amber-200';
+          const barIconCls = hasCritical
+            ? 'text-rose-600 dark:text-rose-400'
+            : 'text-amber-600 dark:text-amber-400';
 
-              return (
-                <div key={alert.id} className={`p-3.5 rounded-2xl border ${styleCls}`}>
-                  <div className="flex items-start gap-2.5">
-                    <Icon className={`w-4 h-4 mt-0.5 shrink-0 ${iconCls}`} />
-                    <div className="min-w-0 space-y-0.5">
-                      <p className="text-[13px] font-semibold leading-snug">{alert.title}</p>
-                      <p className="text-xs opacity-85 leading-relaxed">{alert.body}</p>
-                    </div>
-                  </div>
+          return (
+            <section aria-label="当日重要提醒" className="space-y-2">
+              <button
+                id="day-alerts-toggle"
+                type="button"
+                aria-expanded={alertsExpanded}
+                onClick={() => setAlertsExpanded((v) => !v)}
+                className={`w-full min-h-[44px] px-3.5 py-2 rounded-2xl border flex items-center gap-2 text-left transition-colors active:opacity-85 ${barToneCls}`}
+              >
+                <HeaderIcon className={`w-4 h-4 shrink-0 ${barIconCls}`} />
+                <span className="shrink-0 text-xs font-bold tabular-nums">
+                  当日 {currentDay.alerts.length} 条提醒
+                </span>
+                <span className="min-w-0 flex-1 truncate text-xs opacity-85">
+                  · {currentDay.alerts[0].title}
+                </span>
+                <span className="shrink-0 inline-flex items-center gap-0.5 text-xs font-semibold">
+                  {alertsExpanded ? '收起' : '展开'}
+                  <ChevronDown
+                    className={`w-4 h-4 transition-transform duration-200 ${
+                      alertsExpanded ? 'rotate-180' : ''
+                    }`}
+                  />
+                </span>
+              </button>
+
+              {alertsExpanded && (
+                <div className="space-y-2">
+                  {currentDay.alerts.map((alert) => {
+                    const isCritical = alert.level === 'critical';
+                    const isWarning = alert.level === 'warning';
+                    const Icon = isCritical ? ShieldAlert : isWarning ? AlertTriangle : Info;
+                    const styleCls = isCritical
+                      ? 'bg-rose-500/10 border-rose-500/25 text-rose-900 dark:text-rose-200'
+                      : isWarning
+                        ? 'bg-amber-500/10 border-amber-500/25 text-amber-950 dark:text-amber-200'
+                        : 'bg-sky-500/10 border-sky-500/25 text-sky-950 dark:text-sky-200';
+                    const iconCls = isCritical
+                      ? 'text-rose-600 dark:text-rose-400'
+                      : isWarning
+                        ? 'text-amber-600 dark:text-amber-400'
+                        : 'text-sky-600 dark:text-sky-400';
+
+                    return (
+                      <div key={alert.id} className={`p-3.5 rounded-2xl border ${styleCls}`}>
+                        <div className="flex items-start gap-2.5">
+                          <Icon className={`w-4 h-4 mt-0.5 shrink-0 ${iconCls}`} />
+                          <div className="min-w-0 space-y-0.5">
+                            <p className="text-[13px] font-semibold leading-snug">{alert.title}</p>
+                            <p className="text-[13px] opacity-85 leading-relaxed">{alert.body}</p>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
-              );
-            })}
-          </section>
-        )}
+              )}
+            </section>
+          );
+        })()}
 
         {/* Interactive Visual Timeline */}
         <section
@@ -1164,7 +1384,7 @@ export const ItineraryTab: React.FC = () => {
               <button
                 type="button"
                 onClick={openCreateActivity}
-                className="min-h-[44px] px-4 rounded-xl bg-[var(--accent-btn)] text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-xs active:scale-[0.98] transition-transform"
+                className="min-h-[44px] px-4 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] border border-[var(--accent)]/25 text-xs font-semibold inline-flex items-center gap-1.5 active:scale-[0.98] transition-transform"
               >
                 <Plus className="w-4 h-4" />
                 添加第一条活动
@@ -1237,7 +1457,7 @@ export const ItineraryTab: React.FC = () => {
                       className="relative z-10 mt-1 min-w-[44px] min-h-[44px] -mx-2 flex items-center justify-center self-start"
                     >
                       {act.completed ? (
-                        <span className="w-6 h-6 rounded-full bg-[var(--accent-btn)] border-2 border-[var(--accent-btn)] text-white flex items-center justify-center shadow-xs transition-colors">
+                        <span className="w-6 h-6 rounded-full bg-emerald-600 border-2 border-emerald-600 text-white flex items-center justify-center shadow-xs transition-colors">
                           <Check className="w-3.5 h-3.5 stroke-[3]" />
                         </span>
                       ) : isNextUp ? (
@@ -1296,13 +1516,13 @@ export const ItineraryTab: React.FC = () => {
                               {act.endTime ? `–${act.endTime}` : ''}
                             </span>
                             {isNextUp && (
-                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[var(--accent-btn)] text-white">
+                              <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent-text)] border border-[var(--accent)]/30">
                                 下一站
                               </span>
                             )}
                             {nextUpCountdown && (
                               <span
-                                className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full tabular-nums ${COUNTDOWN_TONE_CLS[nextUpCountdown.tone]}`}
+                                className={`inline-flex items-center gap-1 text-xs font-bold px-2 py-0.5 rounded-full tabular-nums ${COUNTDOWN_TONE_CLS[nextUpCountdown.tone]}`}
                               >
                                 {nextUpCountdown.tone === 'live' && (
                                   <span
@@ -1314,14 +1534,14 @@ export const ItineraryTab: React.FC = () => {
                               </span>
                             )}
                             <span
-                              className={`inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full ${actVisual.pillCls}`}
+                              className={`inline-flex items-center gap-1 text-xs font-medium px-2 py-0.5 rounded-full ${actVisual.pillCls}`}
                             >
                               <ActIcon className="w-3 h-3 shrink-0" />
                               {actVisual.label}
                             </span>
                             {view.bookingStatus && (
                               <span
-                                className={`text-[11px] font-medium px-2 py-0.5 rounded-full ${
+                                className={`text-xs font-medium px-2 py-0.5 rounded-full ${
                                   BOOKING_STATUS_META[view.bookingStatus].cls
                                 }`}
                               >
@@ -1364,9 +1584,9 @@ export const ItineraryTab: React.FC = () => {
                               className="shrink-0 min-h-[44px] flex items-center active:scale-[0.97] transition-transform"
                             >
                               <span
-                                className={`inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap transition-colors ${
+                                className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold whitespace-nowrap transition-colors ${
                                   view.activeOptionId === null
-                                    ? 'bg-[var(--accent-btn)] text-white shadow-xs'
+                                    ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 shadow-xs'
                                     : 'bg-black/[0.045] dark:bg-white/[0.08] text-[#5B6472] dark:text-[#D1D5DB] border border-black/[0.06] dark:border-white/[0.09]'
                                 }`}
                               >
@@ -1384,9 +1604,9 @@ export const ItineraryTab: React.FC = () => {
                                   className="shrink-0 min-h-[44px] flex items-center active:scale-[0.97] transition-transform"
                                 >
                                   <span
-                                    className={`inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap transition-colors ${
+                                    className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold whitespace-nowrap transition-colors ${
                                       isSelectedAlt
-                                        ? 'bg-[var(--accent-btn)] text-white shadow-xs'
+                                        ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 shadow-xs'
                                         : 'bg-black/[0.045] dark:bg-white/[0.08] text-[#5B6472] dark:text-[#D1D5DB] border border-black/[0.06] dark:border-white/[0.09]'
                                     }`}
                                   >
@@ -1408,13 +1628,13 @@ export const ItineraryTab: React.FC = () => {
                       )}
 
                       {view.summary && (
-                        <p className="text-xs leading-relaxed text-[#5B6472] dark:text-[#9CA3AF]">
+                        <p className="text-[13px] leading-relaxed text-[#5B6472] dark:text-[#9CA3AF]">
                           {view.summary}
                         </p>
                       )}
 
                       {view.costNote && (
-                        <p className="text-xs font-medium text-[#14181F]/80 dark:text-[#E5E7EB]/85">
+                        <p className="text-[13px] font-medium text-[#14181F]/80 dark:text-[#E5E7EB]/85">
                           费用参考：{view.costNote}
                         </p>
                       )}
@@ -1491,7 +1711,7 @@ export const ItineraryTab: React.FC = () => {
                       {isExpanded && hasExtra && (
                         <div className="mt-2 pt-2.5 border-t border-black/[0.06] dark:border-white/[0.08] space-y-2">
                           {view.details && view.details.length > 0 && (
-                            <ul className="space-y-1.5 text-xs text-[#14181F]/90 dark:text-[#D1D5DB] list-disc pl-4">
+                            <ul className="space-y-1.5 text-[13px] text-[#14181F]/90 dark:text-[#D1D5DB] list-disc pl-4">
                               {view.details.map((line, i) => (
                                 <li key={i} className="leading-relaxed">
                                   {line}
@@ -1572,7 +1792,7 @@ export const ItineraryTab: React.FC = () => {
                         onClick={() => setCarryGroup(grpKey)}
                         className={`min-h-[44px] px-3 rounded-xl text-xs font-medium inline-flex items-center gap-1.5 transition-colors ${
                           carryGroup === grpKey
-                            ? 'bg-[var(--accent-btn)] text-white'
+                            ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
                             : 'bg-white dark:bg-[#161A22] text-[#5B6472] dark:text-[#9CA3AF]'
                         }`}
                       >
@@ -1609,9 +1829,9 @@ export const ItineraryTab: React.FC = () => {
                 return (
                   <div key={grpKey} className="space-y-1">
                     <span
-                      className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-md ${grpVisual.pillCls}`}
+                      className={`inline-flex items-center gap-1 text-xs font-semibold px-2 py-0.5 rounded-md ${grpVisual.pillCls}`}
                     >
-                      <GrpIcon className="w-3 h-3 shrink-0" />
+                      <GrpIcon className="w-3.5 h-3.5 shrink-0" />
                       {grpVisual.label}
                     </span>
                     <div className="divide-y divide-black/[0.05] dark:divide-white/[0.06]">
@@ -1630,7 +1850,7 @@ export const ItineraryTab: React.FC = () => {
                           <span
                             className={`mt-0.5 w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition-colors ${
                               item.checked
-                                ? 'bg-[var(--accent-btn)] border-[var(--accent-btn)] text-white'
+                                ? 'bg-emerald-600 border-emerald-600 text-white'
                                 : 'border-black/20 dark:border-white/25'
                             }`}
                           >
@@ -1638,7 +1858,7 @@ export const ItineraryTab: React.FC = () => {
                           </span>
                           <div className="min-w-0 flex-1">
                             <p
-                              className={`text-[13px] leading-snug ${
+                              className={`text-[13.5px] leading-snug ${
                                 item.checked
                                   ? 'line-through text-[#5B6472] dark:text-[#9CA3AF]'
                                   : 'text-[#14181F] dark:text-[#F3F4F6]'
@@ -1647,7 +1867,7 @@ export const ItineraryTab: React.FC = () => {
                               {item.text}
                             </p>
                             {item.note && (
-                              <p className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF] mt-0.5">
+                              <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF] mt-0.5">
                                 {item.note}
                               </p>
                             )}
@@ -1696,7 +1916,7 @@ export const ItineraryTab: React.FC = () => {
               <button
                 type="button"
                 onClick={openCreateMeal}
-                className="min-h-[44px] px-4 rounded-xl bg-[var(--accent-btn)] text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-xs active:scale-[0.98] transition-transform"
+                className="min-h-[44px] px-4 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] border border-[var(--accent)]/25 text-xs font-semibold inline-flex items-center gap-1.5 active:scale-[0.98] transition-transform"
               >
                 <Plus className="w-4 h-4" />
                 添加第一餐
@@ -1741,13 +1961,13 @@ export const ItineraryTab: React.FC = () => {
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5 flex-wrap">
                         <span
-                          className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full ${mealVisual.pillCls}`}
+                          className={`inline-flex items-center gap-1 text-xs font-semibold px-2 py-0.5 rounded-full ${mealVisual.pillCls}`}
                         >
                           <MealIcon className="w-3 h-3 shrink-0" />
                           {mealVisual.label}
                         </span>
                         <span
-                          className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${
+                          className={`text-xs font-semibold px-2 py-0.5 rounded-full ${
                             meal.status === 'confirmed'
                               ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
                               : meal.status === 'pending'
@@ -1792,20 +2012,20 @@ export const ItineraryTab: React.FC = () => {
                   </div>
 
                   {meal.dressCode && (
-                    <p className="text-xs text-amber-700 dark:text-amber-300">
+                    <p className="text-[13px] text-amber-700 dark:text-amber-300">
                       着装提示：{meal.dressCode}
                     </p>
                   )}
                   {meal.bookedUnder && (
-                    <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF]">
+                    <p className="text-[13px] text-[#5B6472] dark:text-[#9CA3AF]">
                       预订人：{meal.bookedUnder}
                     </p>
                   )}
                   {meal.address && (
-                    <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF]">{meal.address}</p>
+                    <p className="text-[13px] text-[#5B6472] dark:text-[#9CA3AF]">{meal.address}</p>
                   )}
                   {meal.notes && (
-                    <p className="text-xs leading-relaxed text-[#14181F]/85 dark:text-[#D1D5DB]">
+                    <p className="text-[13px] leading-relaxed text-[#14181F]/85 dark:text-[#D1D5DB]">
                       {meal.notes}
                     </p>
                   )}
@@ -1898,14 +2118,14 @@ export const ItineraryTab: React.FC = () => {
                               className="p-3 rounded-xl bg-black/[0.025] dark:bg-white/[0.04] space-y-2"
                             >
                               <div className="min-w-0 space-y-0.5">
-                                <p className="text-xs font-semibold text-[#14181F] dark:text-[#F3F4F6]">
+                                <p className="text-[13px] font-semibold text-[#14181F] dark:text-[#F3F4F6]">
                                   {opt.name}
                                 </p>
-                                <p className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF] leading-relaxed">
+                                <p className="text-[13px] text-[#5B6472] dark:text-[#9CA3AF] leading-relaxed">
                                   {opt.description}
                                 </p>
                                 {opt.priceRange && (
-                                  <p className="text-[11px] font-medium text-[#5B6472] dark:text-[#9CA3AF]">
+                                  <p className="text-xs font-medium text-[#5B6472] dark:text-[#9CA3AF]">
                                     {opt.priceRange}
                                   </p>
                                 )}
@@ -1974,7 +2194,7 @@ export const ItineraryTab: React.FC = () => {
                     <Building2 className="w-5 h-5" />
                   </div>
                   <div className="min-w-0">
-                    <p className="text-[11px] font-semibold text-white/85">当晚入住 · 点击看票夹详情</p>
+                    <p className="text-xs font-semibold text-white/85">当晚入住 · 点击看票夹详情</p>
                     <p className="text-sm font-bold text-white truncate mt-0.5">
                       {dayHotel.name}
                     </p>
@@ -1996,7 +2216,7 @@ export const ItineraryTab: React.FC = () => {
                     <Building2 className="w-5 h-5" />
                   </div>
                   <div className="min-w-0">
-                    <p className="text-[11px] font-semibold text-[var(--accent-text)]">当晚入住 · 点击看票夹详情</p>
+                    <p className="text-xs font-semibold text-[var(--accent-text)]">当晚入住 · 点击看票夹详情</p>
                     <p className="text-sm font-bold text-[#14181F] dark:text-[#F3F4F6] truncate mt-0.5">
                       {dayHotel.name}
                     </p>
@@ -2042,7 +2262,7 @@ export const ItineraryTab: React.FC = () => {
 
           {currentDay.dayNotes && (
             <p
-              className={`text-xs leading-relaxed px-3 py-2.5 rounded-xl text-[#5B6472] dark:text-[#D1D5DB] ${
+              className={`text-[13px] leading-relaxed px-3 py-2.5 rounded-xl text-[#5B6472] dark:text-[#D1D5DB] ${
                 isVibrant
                   ? 'bg-white/70 dark:bg-white/[0.05] border border-amber-200/50 dark:border-amber-500/15'
                   : 'bg-black/[0.03] dark:bg-white/[0.05]'
@@ -2116,16 +2336,16 @@ export const ItineraryTab: React.FC = () => {
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <p className="text-xs font-semibold text-[#14181F] dark:text-[#F3F4F6]">
+                    <p className="text-[13px] font-semibold text-[#14181F] dark:text-[#F3F4F6]">
                       {entry.title || `${entry.date} 随手记`}
                     </p>
                     {entry.rating && (
-                      <span className="text-[11px] text-amber-500 tabular-nums">
+                      <span className="text-xs text-amber-500 tabular-nums">
                         {'★'.repeat(entry.rating)}
                       </span>
                     )}
                   </div>
-                  <p className="text-xs leading-relaxed text-[#5B6472] dark:text-[#D1D5DB] whitespace-pre-line">
+                  <p className="text-[13px] leading-relaxed text-[#5B6472] dark:text-[#D1D5DB] whitespace-pre-line">
                     {entry.content}
                   </p>
                 </div>
@@ -2133,7 +2353,7 @@ export const ItineraryTab: React.FC = () => {
             </div>
           ) : (
             !showJournalForm && (
-              <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF]">
+              <p className="text-[13px] text-[#5B6472] dark:text-[#9CA3AF]">
                 还没有今日随手记，点击右上角「记一条」记录旅途灵感。
               </p>
             )

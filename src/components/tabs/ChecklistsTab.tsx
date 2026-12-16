@@ -326,13 +326,13 @@ export const ChecklistsTab: React.FC = () => {
       <header className="sticky top-0 z-30 top-header-bar border-b border-black/[0.06] dark:border-white/[0.07] safe-top">
         <div className="px-4 pb-3 space-y-3">
           <div className="flex items-center justify-between gap-2">
-            <div>
-              <h1 className="text-[20px] font-bold tracking-tight text-[#14181F] dark:text-[#F3F4F6]">
+            <div className="min-w-0 flex-1">
+              <h1 className="text-[20px] font-bold tracking-tight text-[#14181F] dark:text-[#F3F4F6] leading-snug">
                 行前与行李清单
               </h1>
-              <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF] truncate">{activeTrip.title}</p>
+              <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF] leading-snug line-clamp-1">{activeTrip.title}</p>
             </div>
-            <div className="flex items-center gap-1.5">
+            <div className="shrink-0 flex items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => setSectionSheetOpen(true)}
@@ -435,7 +435,7 @@ export const ChecklistsTab: React.FC = () => {
                   </span>
                 </p>
                 {isVibrant && allDone && (
-                  <span className="vibrant-only inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
+                  <span className="vibrant-only inline-flex items-center gap-1 text-xs font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
                     <Check className="w-3 h-3" />
                     全部完成，准备出发
                   </span>
@@ -448,7 +448,7 @@ export const ChecklistsTab: React.FC = () => {
               aria-pressed={onlyUnchecked}
               className={`shrink-0 whitespace-nowrap min-h-[44px] px-3.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition-colors ${
                 onlyUnchecked
-                  ? 'bg-[var(--accent-btn)] text-white border-[var(--accent-btn)]'
+                  ? 'bg-slate-900 text-white border-slate-900 dark:bg-slate-100 dark:text-slate-900 dark:border-slate-100'
                   : 'bg-transparent border-black/10 dark:border-white/15 text-[#14181F] dark:text-[#E5E7EB]'
               }`}
             >
@@ -460,18 +460,17 @@ export const ChecklistsTab: React.FC = () => {
           <div className="w-full h-2 rounded-full bg-black/[0.06] dark:bg-white/[0.08] overflow-hidden">
             <div
               className={`h-full rounded-full transition-all duration-300 ${
-                isVibrant ? '' : 'bg-[var(--accent-btn)]'
+                allDone ? 'bg-emerald-500' : 'bg-sky-600 dark:bg-sky-400'
               }`}
-              style={
-                isVibrant
-                  ? {
-                      width: `${progressPct}%`,
-                      background: allDone
-                        ? 'linear-gradient(90deg, #10B981, #0D9488)'
-                        : 'linear-gradient(90deg, var(--hero-from), var(--hero-to))',
-                    }
-                  : { width: `${progressPct}%` }
-              }
+              style={{
+                width: `${progressPct}%`,
+                background:
+                  isVibrant && allDone
+                    ? 'linear-gradient(90deg, #10B981, #0D9488)'
+                    : isVibrant
+                      ? 'linear-gradient(90deg, #0284C7, #0EA5E9)'
+                      : undefined,
+              }}
             />
           </div>
 
@@ -532,7 +531,7 @@ export const ChecklistsTab: React.FC = () => {
                       <span
                         aria-hidden="true"
                         className={`vibrant-only w-1 h-4 rounded-full shrink-0 mt-0.5 transition-colors ${
-                          secComplete ? 'bg-emerald-500' : 'bg-[var(--accent-btn)]'
+                          secComplete ? 'bg-emerald-500' : 'bg-sky-500/80'
                         }`}
                       />
                     )}
@@ -541,7 +540,7 @@ export const ChecklistsTab: React.FC = () => {
                         {section.title}
                       </h2>
                       {section.subtitle && (
-                        <p className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF] mt-0.5">
+                        <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF] mt-0.5">
                           {section.subtitle}
                         </p>
                       )}
@@ -569,7 +568,7 @@ export const ChecklistsTab: React.FC = () => {
                 </div>
 
                 {visibleItems.length === 0 ? (
-                  <p className="px-4 py-4 text-xs text-[#5B6472] dark:text-[#9CA3AF]">
+                  <p className="px-4 py-4 text-[13px] text-[#5B6472] dark:text-[#9CA3AF]">
                     {onlyUnchecked && section.items.length > 0 ? '本组已全部完成 🎉' : '暂无条目'}
                   </p>
                 ) : (
@@ -595,7 +594,7 @@ export const ChecklistsTab: React.FC = () => {
                           <span
                             className={`w-5 h-5 rounded-md border flex items-center justify-center transition-colors ${
                               item.checked
-                                ? 'bg-[var(--accent-btn)] border-[var(--accent-btn)] text-white'
+                                ? 'bg-emerald-600 border-emerald-600 text-white'
                                 : 'border-black/20 dark:border-white/25'
                             }`}
                           >
@@ -609,12 +608,12 @@ export const ChecklistsTab: React.FC = () => {
                         >
                           <div className="flex items-center gap-1.5 flex-wrap">
                             {item.priority === 'critical' && (
-                              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-600 dark:text-rose-300">
+                              <span className="text-xs font-bold px-1.5 py-0.5 rounded bg-[var(--danger-soft)] text-[var(--danger-text)]">
                                 重要
                               </span>
                             )}
                             {item.tag && (
-                              <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-black/[0.05] dark:bg-white/[0.08] text-[#5B6472] dark:text-[#D1D5DB]">
+                              <span className="text-xs font-medium px-1.5 py-0.5 rounded bg-black/[0.05] dark:bg-white/[0.08] text-[#5B6472] dark:text-[#D1D5DB]">
                                 {item.tag}
                               </span>
                             )}
@@ -629,7 +628,7 @@ export const ChecklistsTab: React.FC = () => {
                             {item.text}
                           </p>
                           {item.note && (
-                            <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF] mt-0.5 leading-relaxed">
+                            <p className="text-[13px] text-[#5B6472] dark:text-[#9CA3AF] mt-0.5 leading-relaxed">
                               {item.note}
                             </p>
                           )}
@@ -648,7 +647,7 @@ export const ChecklistsTab: React.FC = () => {
                             type="button"
                             onClick={() => handleDeleteItem(section.id, item.id)}
                             aria-label={`删除 ${item.text}`}
-                            className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center text-[#5B6472]/70 hover:text-rose-600 dark:text-[#9CA3AF]/75 active:bg-rose-500/10"
+                            className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center text-[var(--danger-text)]/80 active:bg-[var(--danger-soft)]"
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>
@@ -777,7 +776,7 @@ export const ChecklistsTab: React.FC = () => {
                   setSheetOpen(false);
                   handleDeleteItem(secId, id);
                 }}
-                className="w-full min-h-[44px] rounded-2xl bg-rose-500/10 text-rose-600 dark:text-rose-400 text-sm font-semibold flex items-center justify-center gap-1.5"
+                className="w-full min-h-[44px] rounded-2xl bg-[var(--danger-soft)] text-[var(--danger-text)] border border-[var(--danger-border)] text-sm font-semibold flex items-center justify-center gap-1.5"
               >
                 <Trash2 className="w-4 h-4" />
                 删除此条目

@@ -600,11 +600,11 @@ export const ToolsTab: React.FC = () => {
       <header className="sticky top-0 z-30 top-header-bar border-b border-black/[0.06] dark:border-white/[0.07] safe-top">
         <div className="px-4 pb-3 space-y-3">
           <div className="flex items-center justify-between gap-2">
-            <div>
-              <h1 className="text-[20px] font-bold tracking-tight text-[#14181F] dark:text-[#F3F4F6]">
+            <div className="min-w-0 flex-1">
+              <h1 className="text-[20px] font-bold tracking-tight text-[#14181F] dark:text-[#F3F4F6] leading-snug">
                 记账与离线工具
               </h1>
-              <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF]">
+              <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF] leading-snug">
                 预算追踪 · 三币速算 · 避坑指南与全屏大字沟通卡
               </p>
             </div>
@@ -716,11 +716,11 @@ export const ToolsTab: React.FC = () => {
                           key={s.key}
                           type="button"
                           onClick={() => setBudgetScope(s.key)}
-                          className={`min-h-[44px] px-2.5 rounded-xl text-[11px] font-semibold transition-all ${
+                          className={`min-h-[44px] px-2.5 rounded-xl text-xs font-semibold transition-all ${
                             budgetScope === s.key
                               ? isVibrant
                                 ? 'bg-white/25 text-white border border-white/35 backdrop-blur-sm shadow-sm'
-                                : 'bg-[var(--accent-btn)] text-white'
+                                : 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
                               : isVibrant
                                 ? 'text-white/80 hover:text-white'
                                 : 'bg-black/[0.05] dark:bg-white/[0.08] text-[#5B6472] dark:text-[#D1D5DB]'
@@ -797,15 +797,17 @@ export const ToolsTab: React.FC = () => {
                                 ? 'bg-amber-300'
                                 : 'bg-white'
                               : overBudget
-                                ? 'bg-rose-600'
-                                : 'bg-[var(--accent-btn)]'
+                                ? 'bg-[var(--danger)]'
+                                : budgetPct >= 85
+                                  ? 'bg-amber-500'
+                                  : 'bg-sky-600 dark:bg-sky-400'
                           }`}
                           style={{ width: `${budgetPct}%` }}
                         />
                       </div>
                       <div className="flex items-center justify-between gap-2 pt-0.5">
                         <p
-                          className={`text-[11px] tabular-nums ${
+                          className={`text-xs tabular-nums ${
                             isVibrant ? 'text-white/85' : 'text-[#5B6472] dark:text-[#9CA3AF]'
                           }`}
                         >
@@ -854,7 +856,7 @@ export const ToolsTab: React.FC = () => {
                   {/* Multi-Color Stacked Category Breakdown Bar */}
                   {isVibrant && categoryTotals.length > 0 && scopedTotal > 0 && (
                     <div className="vibrant-only space-y-1.5 pt-0.5">
-                      <div className="flex items-center justify-between text-[10px] font-semibold text-white/80">
+                      <div className="flex items-center justify-between text-xs font-semibold text-white/85">
                         <span>支出构成</span>
                         <span className="tabular-nums">{categoryTotals.length} 个分类</span>
                       </div>
@@ -984,7 +986,7 @@ export const ToolsTab: React.FC = () => {
               </div>
 
               {filteredExpenses.length === 0 ? (
-                <div className="surface-card rounded-2xl p-6 text-center text-xs text-[#5B6472] dark:text-[#9CA3AF]">
+                <div className="surface-card rounded-2xl p-6 text-center text-[13px] text-[#5B6472] dark:text-[#9CA3AF]">
                   暂无符合筛选条件的支出记录
                 </div>
               ) : (
@@ -1008,16 +1010,16 @@ export const ToolsTab: React.FC = () => {
                         </span>
                         <div className="min-w-0 flex-1 space-y-1">
                           <div className="flex items-center gap-1.5 flex-wrap">
-                            <span className="text-[11px] font-semibold text-[#5B6472] dark:text-[#9CA3AF]">
+                            <span className="text-xs font-semibold text-[#5B6472] dark:text-[#9CA3AF]">
                               {catVisual.label}
                             </span>
                             {exp.dayNumber && (
-                              <span className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF] tabular-nums">
+                              <span className="text-xs text-[#5B6472] dark:text-[#9CA3AF] tabular-nums">
                                 · D{exp.dayNumber}
                               </span>
                             )}
                             {exp.paymentMethod && (
-                              <span className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF]">
+                              <span className="text-xs text-[#5B6472] dark:text-[#9CA3AF]">
                                 · {PAYMENT_LABEL[exp.paymentMethod]}
                               </span>
                             )}
@@ -1026,7 +1028,7 @@ export const ToolsTab: React.FC = () => {
                             {exp.title}
                           </p>
                           {exp.note && (
-                            <p className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF] truncate">{exp.note}</p>
+                            <p className="text-[13px] text-[#5B6472] dark:text-[#9CA3AF] truncate">{exp.note}</p>
                           )}
                         </div>
                       </div>
@@ -1036,7 +1038,7 @@ export const ToolsTab: React.FC = () => {
                           {formatMoney(exp.amount, exp.currency)}
                         </p>
                         {exp.currency !== baseCurrency && (
-                          <p className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF] tabular-nums">
+                          <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF] tabular-nums">
                             ≈ {formatMoney(exp.amountInBase, baseCurrency)}
                           </p>
                         )}
@@ -1048,7 +1050,7 @@ export const ToolsTab: React.FC = () => {
                             className="min-w-[44px] min-h-[44px] px-1 flex items-center justify-center"
                           >
                             <span
-                              className={`px-2.5 py-1 rounded-md text-[11px] font-semibold ${
+                              className={`px-2.5 py-1 rounded-md text-xs font-semibold ${
                                 STATUS_LABEL[exp.status].cls
                               }`}
                             >
@@ -1059,7 +1061,7 @@ export const ToolsTab: React.FC = () => {
                             type="button"
                             onClick={() => handleDeleteExpense(exp.id)}
                             aria-label={`删除 ${exp.title}`}
-                            className="min-w-[44px] min-h-[44px] flex items-center justify-center text-[#5B6472] hover:text-rose-600"
+                            className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center text-[var(--danger-text)]/80 active:bg-[var(--danger-soft)]"
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>
@@ -1108,7 +1110,7 @@ export const ToolsTab: React.FC = () => {
                   </p>
                   <div className="grid grid-cols-2 gap-2.5">
                     <div>
-                      <label className="block text-[11px] font-medium mb-1">
+                      <label className="block text-xs font-medium mb-1">
                         1 {baseCurrency} = ? {localCurrency}
                       </label>
                       <input
@@ -1121,7 +1123,7 @@ export const ToolsTab: React.FC = () => {
                     </div>
                     {secondaryCurrency && (
                       <div>
-                        <label className="block text-[11px] font-medium mb-1">
+                        <label className="block text-xs font-medium mb-1">
                           1 {baseCurrency} = ? {secondaryCurrency}
                         </label>
                         <input
@@ -1136,7 +1138,7 @@ export const ToolsTab: React.FC = () => {
                   </div>
                   <button
                     type="submit"
-                    className="w-full min-h-[44px] rounded-xl bg-[var(--accent-btn)] text-white text-xs font-semibold"
+                    className="w-full min-h-[44px] rounded-xl bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 text-xs font-semibold"
                   >
                     保存离线汇率
                   </button>
@@ -1148,7 +1150,7 @@ export const ToolsTab: React.FC = () => {
                 <div className="p-3 rounded-2xl bg-black/[0.03] dark:bg-white/[0.05] flex items-center justify-between gap-3">
                   <div className="shrink-0">
                     <p className="text-sm font-bold text-[#14181F] dark:text-[#F3F4F6]">{localCurrency}</p>
-                    <p className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF]">当地货币</p>
+                    <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF]">当地货币</p>
                   </div>
                   <input
                     type="number"
@@ -1169,7 +1171,7 @@ export const ToolsTab: React.FC = () => {
                 >
                   <div className="shrink-0">
                     <p className="text-sm font-bold text-[#14181F] dark:text-[#F3F4F6]">{baseCurrency}</p>
-                    <p className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF]">基准货币</p>
+                    <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF]">基准货币</p>
                   </div>
                   <input
                     type="number"
@@ -1187,7 +1189,7 @@ export const ToolsTab: React.FC = () => {
                       <p className="text-sm font-bold text-[#14181F] dark:text-[#F3F4F6]">
                         {secondaryCurrency}
                       </p>
-                      <p className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF]">参考货币</p>
+                      <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF]">参考货币</p>
                     </div>
                     <input
                       type="number"
@@ -1203,7 +1205,7 @@ export const ToolsTab: React.FC = () => {
 
               {/* Quick Local Amount Chips */}
               <div className="space-y-1.5">
-                <p className="text-[11px] font-semibold text-[#5B6472] dark:text-[#9CA3AF]">
+                <p className="text-xs font-semibold text-[#5B6472] dark:text-[#9CA3AF]">
                   常用 {localCurrency} 快捷金额
                 </p>
                 <div className="grid grid-cols-3 gap-2">
@@ -1249,7 +1251,7 @@ export const ToolsTab: React.FC = () => {
                     onClick={() => setSelectedTipPct(pct)}
                     className={`min-h-[44px] rounded-xl text-xs font-bold tabular-nums transition-colors ${
                       selectedTipPct === pct
-                        ? 'bg-[var(--accent-btn)] text-white'
+                        ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
                         : 'bg-black/[0.04] dark:bg-white/[0.08] text-[#14181F] dark:text-[#F3F4F6]'
                     }`}
                   >
@@ -1260,7 +1262,7 @@ export const ToolsTab: React.FC = () => {
 
               <div className="grid grid-cols-2 gap-3 pt-1">
                 <div className="p-3 rounded-xl bg-black/[0.03] dark:bg-white/[0.05]">
-                  <p className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF]">小费金额（{selectedTipPct}%）</p>
+                  <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF]">小费金额（{selectedTipPct}%）</p>
                   <p className="text-base font-bold tabular-nums mt-0.5 text-[#14181F] dark:text-[#F3F4F6]">
                     {formatMoney(tipLocal, localCurrency)}
                   </p>
@@ -1272,11 +1274,11 @@ export const ToolsTab: React.FC = () => {
                       : 'bg-[var(--accent-soft)]'
                   }`}
                 >
-                  <p className="text-[11px] text-[var(--accent-text)] font-medium">含小费总计</p>
+                  <p className="text-xs text-[var(--accent-text)] font-medium">含小费总计</p>
                   <p className="text-base font-bold tabular-nums mt-0.5 text-[var(--accent-text)]">
                     {formatMoney(totalWithTipLocal, localCurrency)}
                   </p>
-                  <p className="text-[11px] text-[#5B6472] dark:text-[#D1D5DB] tabular-nums">
+                  <p className="text-xs text-[#5B6472] dark:text-[#D1D5DB] tabular-nums">
                     ≈ {formatMoney(totalWithTipBase, baseCurrency)}
                   </p>
                 </div>
@@ -1292,7 +1294,7 @@ export const ToolsTab: React.FC = () => {
                     note: `含 ${selectedTipPct}% 小费（小费 ${formatMoney(tipLocal, localCurrency)}）`,
                   })
                 }
-                className="w-full min-h-[48px] px-4 rounded-2xl bg-[var(--accent-btn)] disabled:opacity-45 text-white text-sm font-semibold flex items-center justify-center gap-1.5"
+                className="w-full min-h-[48px] px-4 rounded-2xl bg-[var(--accent-soft)] text-[var(--accent-text)] border border-[var(--accent)]/30 disabled:opacity-45 text-sm font-semibold flex items-center justify-center gap-1.5"
               >
                 <Plus className="w-4 h-4" />
                 按含小费总额记一笔（{formatMoney(totalWithTipLocal, localCurrency)}）
@@ -1311,7 +1313,7 @@ export const ToolsTab: React.FC = () => {
                   <Languages className="w-4 h-4 text-[var(--accent-text)]" />
                   全屏超大字沟通卡
                 </h2>
-                <span className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF]">点击卡片全屏亮给对方看</span>
+                <span className="text-xs text-[#5B6472] dark:text-[#9CA3AF]">点击卡片全屏亮给对方看</span>
               </div>
 
               <div className="grid grid-cols-1 gap-2.5">
@@ -1353,13 +1355,13 @@ export const ToolsTab: React.FC = () => {
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-1.5">
                           {card.urgent && (
-                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-600 text-white">
+                            <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-[var(--danger-soft)] text-[var(--danger-text)] border border-[var(--danger-border)]">
                               重要
                             </span>
                           )}
                           <span className="text-xs font-bold text-[var(--accent-text)]">{card.label}</span>
                         </div>
-                        <span className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF] flex items-center gap-1">
+                        <span className="text-xs text-[#5B6472] dark:text-[#9CA3AF] flex items-center gap-1">
                           <Maximize2 className="w-3.5 h-3.5" />
                           全屏展示
                         </span>
@@ -1367,7 +1369,7 @@ export const ToolsTab: React.FC = () => {
                       <p className="text-base font-bold leading-snug text-[#14181F] dark:text-[#F3F4F6] whitespace-pre-line">
                         {card.localText}
                       </p>
-                      <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF]">{card.translation}</p>
+                      <p className="text-[13px] text-[#5B6472] dark:text-[#9CA3AF]">{card.translation}</p>
                     </div>
                   </button>
                   );
@@ -1402,7 +1404,7 @@ export const ToolsTab: React.FC = () => {
                       >
                         <div className="flex items-center gap-2 min-w-0">
                           {tip.priority === 'critical' && (
-                            <span className="shrink-0 text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300">
+                            <span className="shrink-0 text-xs font-bold px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300">
                               必看
                             </span>
                           )}
@@ -1417,7 +1419,7 @@ export const ToolsTab: React.FC = () => {
                         />
                       </button>
                       {isOpen && (
-                        <ul className="px-4 pb-4 pt-1 border-t border-black/[0.05] dark:border-white/[0.06] space-y-2 text-xs leading-relaxed text-[#14181F]/90 dark:text-[#D1D5DB] list-disc pl-8">
+                        <ul className="px-4 pb-4 pt-1 border-t border-black/[0.05] dark:border-white/[0.06] space-y-2 text-[13px] leading-relaxed text-[#14181F]/90 dark:text-[#D1D5DB] list-disc pl-8">
                           {tip.points.map((pt, idx) => (
                             <li key={idx}>{pt}</li>
                           ))}
@@ -1459,7 +1461,7 @@ export const ToolsTab: React.FC = () => {
                     </p>
                   )}
                   {activeTrip.guide.emergency.insurance.coverageSummary && (
-                    <p className="text-xs leading-relaxed text-[#14181F]/85 dark:text-[#D1D5DB]">
+                    <p className="text-[13px] leading-relaxed text-[#14181F]/85 dark:text-[#D1D5DB]">
                       {activeTrip.guide.emergency.insurance.coverageSummary}
                     </p>
                   )}
@@ -1494,7 +1496,7 @@ export const ToolsTab: React.FC = () => {
                       </p>
                       <p className="text-xs font-mono text-[var(--accent-text)] mt-0.5">{c.number}</p>
                       {c.note && (
-                        <p className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF] mt-0.5">{c.note}</p>
+                        <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF] mt-0.5">{c.note}</p>
                       )}
                     </div>
                     <a
@@ -1620,12 +1622,12 @@ export const ToolsTab: React.FC = () => {
                     onClick={() => setExpCategory(cat)}
                     className={`min-h-[44px] px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 ${
                       active
-                        ? 'bg-[var(--accent-btn)] text-white'
+                        ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
                         : 'bg-black/[0.04] dark:bg-white/[0.08] text-[#5B6472] dark:text-[#D1D5DB]'
                     }`}
                   >
                     <CatIcon
-                      className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-white' : catVisual.iconCls}`}
+                      className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-current' : catVisual.iconCls}`}
                     />
                     {catVisual.label}
                   </button>
@@ -1712,7 +1714,7 @@ export const ToolsTab: React.FC = () => {
                 setExpenseSheetOpen(false);
                 handleDeleteExpense(targetId);
               }}
-              className="w-full min-h-[44px] rounded-2xl bg-rose-500/10 text-rose-700 dark:text-rose-300 text-xs font-semibold flex items-center justify-center gap-1.5"
+              className="w-full min-h-[44px] rounded-2xl bg-[var(--danger-soft)] text-[var(--danger-text)] border border-[var(--danger-border)] text-xs font-semibold flex items-center justify-center gap-1.5"
             >
               <Trash2 className="w-4 h-4" />
               删除这笔账目
@@ -1829,14 +1831,14 @@ export const ToolsTab: React.FC = () => {
               {(activePhrase.urgent || isPhraseWakeLockActive) && (
                 <div className="flex items-center gap-1.5 flex-wrap">
                   {activePhrase.urgent && (
-                    <span className="shrink-0 px-2 py-0.5 rounded-full bg-rose-600 text-white text-[11px] font-bold">
+                    <span className="shrink-0 px-2 py-0.5 rounded-full bg-rose-600 text-white text-xs font-bold">
                       IMPORTANT
                     </span>
                   )}
                   {isPhraseWakeLockActive && (
                     <span
                       id="phrase-wakelock-pill"
-                      className={`shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border ${
+                      className={`shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold border ${
                         phraseDarkBg
                           ? 'bg-amber-400/15 border-amber-300/35 text-amber-200'
                           : 'bg-amber-500/12 border-amber-600/25 text-amber-800'

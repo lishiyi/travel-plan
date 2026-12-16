@@ -150,7 +150,7 @@ export const ShareSanitizedSheet: React.FC<ShareSanitizedSheetProps> = ({
             <ShieldCheck className="w-4 h-4 shrink-0" />
             <span>脱敏审计摘要（实时刷新）</span>
           </div>
-          <p className="text-[11px] leading-relaxed text-emerald-800 dark:text-emerald-200 tabular-nums">
+          <p className="text-xs leading-relaxed text-emerald-800 dark:text-emerald-200 tabular-nums">
             {auditBadges.join(' · ')}
           </p>
         </div>
@@ -170,10 +170,10 @@ export const ShareSanitizedSheet: React.FC<ShareSanitizedSheetProps> = ({
                 className="w-full min-h-[52px] px-3.5 py-2.5 rounded-xl bg-black/[0.03] dark:bg-white/[0.05] border border-black/[0.06] dark:border-white/[0.08] flex items-center justify-between gap-3 text-left transition-colors active:scale-[0.995]"
               >
                 <div className="min-w-0">
-                  <p className="text-xs font-semibold text-[#14181F] dark:text-[#F3F4F6]">
+                  <p className="text-[13px] font-semibold text-[#14181F] dark:text-[#F3F4F6]">
                     {label}
                   </p>
-                  <p className="text-[11px] text-[#5B6472] dark:text-[#9CA3AF] leading-snug mt-0.5">
+                  <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF] leading-snug mt-0.5">
                     {desc}
                   </p>
                 </div>
@@ -181,7 +181,7 @@ export const ShareSanitizedSheet: React.FC<ShareSanitizedSheetProps> = ({
                   aria-hidden="true"
                   className={`shrink-0 w-10 h-6 rounded-full p-0.5 transition-colors flex items-center ${
                     checked
-                      ? 'bg-[var(--accent-btn)] justify-end'
+                      ? 'bg-emerald-600 justify-end'
                       : 'bg-black/20 dark:bg-white/20 justify-start'
                   }`}
                 >
@@ -214,7 +214,7 @@ export const ShareSanitizedSheet: React.FC<ShareSanitizedSheetProps> = ({
           {previewExpanded && (
             <pre
               id="sanitize-preview-text"
-              className="max-h-[180px] overflow-y-auto p-3 text-[11px] leading-relaxed font-mono whitespace-pre-wrap break-words text-[#14181F] dark:text-[#E5E7EB] bg-[var(--surface-canvas)]"
+              className="max-h-[180px] overflow-y-auto p-3 text-xs leading-relaxed font-mono whitespace-pre-wrap break-words text-[#14181F] dark:text-[#E5E7EB] bg-[var(--surface-canvas)]"
             >
               {plainTextGuide}
             </pre>
@@ -231,7 +231,7 @@ export const ShareSanitizedSheet: React.FC<ShareSanitizedSheetProps> = ({
             className="w-full min-h-[48px] px-4 rounded-2xl bg-[var(--accent-btn)] text-white text-sm font-bold flex items-center justify-center gap-2 transition-transform active:scale-[0.99] disabled:opacity-60"
           >
             <Upload className="w-4 h-4 shrink-0" />
-            {exporting ? '正在生成脱敏文件…' : '导出脱敏 .trip.json'}
+            {exporting ? '正在生成脱敏文件…' : '导出脱敏行程文件'}
           </button>
 
           <div className={canSystemShareText ? 'grid grid-cols-[1fr_auto] gap-2' : ''}>
