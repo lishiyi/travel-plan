@@ -1640,71 +1640,73 @@ export const ItineraryTab: React.FC = () => {
                       )}
 
                       {/* Quick Action Row (>= 44px touch targets) */}
-                      <div className="flex flex-wrap items-center gap-2 pt-1">
-                        {view.confirmationCode && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              void copyWithFeedback(copyKey, view.confirmationCode!, '确认码')
-                            }
-                            className={`min-h-[44px] px-3 rounded-xl text-xs font-mono font-semibold flex items-center gap-1.5 active:scale-[0.98] transition-colors ${
-                              copied
-                                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                                : 'bg-black/[0.04] dark:bg-white/[0.08] text-[#14181F] dark:text-[#F3F4F6]'
-                            }`}
-                          >
-                            {copied ? (
-                              <>
-                                <Check className="w-3.5 h-3.5" />
-                                已复制
-                              </>
-                            ) : (
-                              <>
-                                <Copy className="w-3.5 h-3.5 text-[var(--accent-text)]" />
-                                {view.confirmationCode}
-                              </>
-                            )}
-                          </button>
-                        )}
-                        {mapTarget && (
-                          <a
-                            href={buildMapUrl(mapTarget, preferences.mapApp)}
-                            target={preferences.mapApp === 'google' ? '_blank' : undefined}
-                            rel="noopener noreferrer"
-                            className="min-h-[44px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.08] text-xs font-medium text-[#14181F] dark:text-[#F3F4F6] flex items-center gap-1 active:scale-[0.98]"
-                          >
-                            <MapPin className="w-3.5 h-3.5 text-[var(--accent-text)]" />
-                            导航
-                          </a>
-                        )}
-                        {hasExtra && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setExpandedActivities((prev) => ({
-                                ...prev,
-                                [act.id]: !prev[act.id],
-                              }))
-                            }
-                            aria-expanded={isExpanded}
-                            className="min-h-[44px] px-3 rounded-xl text-xs font-medium text-[#5B6472] dark:text-[#9CA3AF] flex items-center gap-1"
-                          >
-                            {isExpanded ? '收起详情' : '展开详情'}
-                            <ChevronDown
-                              className={`w-3.5 h-3.5 transition-transform ${
-                                isExpanded ? 'rotate-180' : ''
+                      <div className="flex items-center justify-between gap-1 pt-1">
+                        <div className="flex-1 min-w-0 flex flex-wrap items-center gap-1">
+                          {view.confirmationCode && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void copyWithFeedback(copyKey, view.confirmationCode!, '确认码')
+                              }
+                              className={`min-h-[44px] px-2 rounded-xl text-xs font-mono font-semibold flex items-center gap-1 active:scale-[0.98] transition-colors ${
+                                copied
+                                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                  : 'bg-black/[0.04] dark:bg-white/[0.08] text-[#14181F] dark:text-[#F3F4F6]'
                               }`}
-                            />
-                          </button>
-                        )}
+                            >
+                              {copied ? (
+                                <>
+                                  <Check className="w-3.5 h-3.5 shrink-0" />
+                                  已复制
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="w-3.5 h-3.5 shrink-0 text-[var(--accent-text)]" />
+                                  {view.confirmationCode}
+                                </>
+                              )}
+                            </button>
+                          )}
+                          {mapTarget && (
+                            <a
+                              href={buildMapUrl(mapTarget, preferences.mapApp)}
+                              target={preferences.mapApp === 'google' ? '_blank' : undefined}
+                              rel="noopener noreferrer"
+                              className="min-h-[44px] px-2 rounded-xl bg-black/[0.04] dark:bg-white/[0.08] text-xs font-medium text-[#14181F] dark:text-[#F3F4F6] flex items-center gap-1 active:scale-[0.98]"
+                            >
+                              <MapPin className="w-3.5 h-3.5 shrink-0 text-[var(--accent-text)]" />
+                              导航
+                            </a>
+                          )}
+                          {hasExtra && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setExpandedActivities((prev) => ({
+                                  ...prev,
+                                  [act.id]: !prev[act.id],
+                                }))
+                              }
+                              aria-expanded={isExpanded}
+                              className="min-h-[44px] px-1.5 rounded-xl text-xs font-medium text-[#5B6472] dark:text-[#9CA3AF] flex items-center gap-0.5"
+                            >
+                              {isExpanded ? '收起' : '详情'}
+                              <ChevronDown
+                                className={`w-3.5 h-3.5 shrink-0 transition-transform ${
+                                  isExpanded ? 'rotate-180' : ''
+                                }`}
+                              />
+                            </button>
+                          )}
+                        </div>
                         <button
                           type="button"
                           onClick={() => openEditActivity(act.id)}
-                          aria-label={`编辑活动 ${view.title}`}
-                          className="min-h-[44px] px-3 rounded-xl text-xs font-medium text-[#5B6472] dark:text-[#9CA3AF] hover:text-[#14181F] dark:hover:text-[#F3F4F6] flex items-center gap-1 ml-auto active:scale-[0.98] transition-transform"
+                          aria-label="编辑活动"
+                          title="编辑"
+                          className="shrink-0 min-w-[44px] min-h-[44px] -mr-2 rounded-xl text-[#5B6472] dark:text-[#9CA3AF] hover:text-[#14181F] dark:hover:text-[#F3F4F6] flex items-center justify-center active:scale-[0.98] transition-transform"
                         >
-                          <Pencil className="w-3.5 h-3.5" />
-                          编辑
+                          <Pencil className="w-4 h-4" />
                         </button>
                       </div>
 
