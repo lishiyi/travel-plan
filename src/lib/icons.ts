@@ -50,7 +50,6 @@ export interface SemanticVisual {
   pillCls: string;
   stripCls: string;
   tintCls: string;
-  dotCls: string;
 }
 
 export interface ExpenseVisual extends SemanticVisual {
@@ -76,7 +75,6 @@ const TRANSPORT_VISUALS: Record<TransportMode, SemanticVisual> = {
     pillCls: 'bg-indigo-500/12 text-indigo-700 dark:bg-indigo-400/18 dark:text-indigo-300',
     stripCls: 'bg-indigo-500',
     tintCls: 'bg-indigo-500/[0.045] dark:bg-indigo-400/[0.07]',
-    dotCls: 'border-indigo-500 bg-indigo-500/15 dark:border-indigo-400 dark:bg-indigo-400/20',
   },
   ferry: {
     icon: Ship,
@@ -85,7 +83,6 @@ const TRANSPORT_VISUALS: Record<TransportMode, SemanticVisual> = {
     pillCls: 'bg-cyan-500/12 text-cyan-700 dark:bg-cyan-400/18 dark:text-cyan-300',
     stripCls: 'bg-cyan-500',
     tintCls: 'bg-cyan-500/[0.045] dark:bg-cyan-400/[0.07]',
-    dotCls: 'border-cyan-500 bg-cyan-500/15 dark:border-cyan-400 dark:bg-cyan-400/20',
   },
   subway: {
     icon: TramFront,
@@ -94,7 +91,6 @@ const TRANSPORT_VISUALS: Record<TransportMode, SemanticVisual> = {
     pillCls: 'bg-violet-500/12 text-violet-700 dark:bg-violet-400/18 dark:text-violet-300',
     stripCls: 'bg-violet-500',
     tintCls: 'bg-violet-500/[0.045] dark:bg-violet-400/[0.07]',
-    dotCls: 'border-violet-500 bg-violet-500/15 dark:border-violet-400 dark:bg-violet-400/20',
   },
   train: {
     icon: TrainFront,
@@ -103,7 +99,6 @@ const TRANSPORT_VISUALS: Record<TransportMode, SemanticVisual> = {
     pillCls: 'bg-blue-600/12 text-blue-800 dark:bg-blue-400/18 dark:text-blue-300',
     stripCls: 'bg-blue-600',
     tintCls: 'bg-blue-600/[0.045] dark:bg-blue-400/[0.07]',
-    dotCls: 'border-blue-600 bg-blue-600/15 dark:border-blue-400 dark:bg-blue-400/20',
   },
   bus: {
     icon: Bus,
@@ -112,7 +107,6 @@ const TRANSPORT_VISUALS: Record<TransportMode, SemanticVisual> = {
     pillCls: 'bg-sky-500/12 text-sky-700 dark:bg-sky-400/18 dark:text-sky-300',
     stripCls: 'bg-sky-500',
     tintCls: 'bg-sky-500/[0.045] dark:bg-sky-400/[0.07]',
-    dotCls: 'border-sky-500 bg-sky-500/15 dark:border-sky-400 dark:bg-sky-400/20',
   },
   car: {
     icon: Car,
@@ -121,7 +115,6 @@ const TRANSPORT_VISUALS: Record<TransportMode, SemanticVisual> = {
     pillCls: 'bg-blue-500/12 text-blue-700 dark:bg-blue-400/18 dark:text-blue-300',
     stripCls: 'bg-blue-500',
     tintCls: 'bg-blue-500/[0.045] dark:bg-blue-400/[0.07]',
-    dotCls: 'border-blue-500 bg-blue-500/15 dark:border-blue-400 dark:bg-blue-400/20',
   },
   walk: {
     icon: Footprints,
@@ -130,7 +123,6 @@ const TRANSPORT_VISUALS: Record<TransportMode, SemanticVisual> = {
     pillCls: 'bg-slate-500/12 text-slate-700 dark:bg-slate-400/18 dark:text-slate-300',
     stripCls: 'bg-slate-500',
     tintCls: 'bg-slate-500/[0.04] dark:bg-slate-400/[0.06]',
-    dotCls: 'border-slate-500 bg-slate-500/15 dark:border-slate-400 dark:bg-slate-400/20',
   },
 };
 
@@ -141,7 +133,6 @@ const FALLBACK_TRANSPORT_VISUAL: SemanticVisual = {
   pillCls: 'bg-sky-500/12 text-sky-700 dark:bg-sky-400/18 dark:text-sky-300',
   stripCls: 'bg-sky-500',
   tintCls: 'bg-sky-500/[0.045] dark:bg-sky-400/[0.07]',
-  dotCls: 'border-sky-500 bg-sky-500/15 dark:border-sky-400 dark:bg-sky-400/20',
 };
 
 const RE_GROUND_TRANSFER =
@@ -238,7 +229,6 @@ export function resolveActivityVisual(
         pillCls: 'bg-teal-500/12 text-teal-700 dark:bg-teal-400/18 dark:text-teal-300',
         stripCls: 'bg-teal-500',
         tintCls: 'bg-teal-500/[0.045] dark:bg-teal-400/[0.07]',
-        dotCls: 'border-teal-500 bg-teal-500/15 dark:border-teal-400 dark:bg-teal-400/20',
       };
     case 'meal': {
       const isCoffee = RE_COFFEE_MEAL.test(act.title);
@@ -249,7 +239,6 @@ export function resolveActivityVisual(
         pillCls: 'bg-orange-500/12 text-orange-700 dark:bg-orange-400/18 dark:text-orange-300',
         stripCls: 'bg-orange-500',
         tintCls: 'bg-orange-500/[0.045] dark:bg-orange-400/[0.07]',
-        dotCls: 'border-orange-500 bg-orange-500/15 dark:border-orange-400 dark:bg-orange-400/20',
       };
     }
     case 'sightseeing':
@@ -260,7 +249,6 @@ export function resolveActivityVisual(
         pillCls: 'bg-purple-500/12 text-purple-700 dark:bg-purple-400/18 dark:text-purple-300',
         stripCls: 'bg-purple-500',
         tintCls: 'bg-purple-500/[0.045] dark:bg-purple-400/[0.07]',
-        dotCls: 'border-purple-500 bg-purple-500/15 dark:border-purple-400 dark:bg-purple-400/20',
       };
     case 'activity': {
       const isWater = RE_WATER_ACTIVITY.test(`${act.title} ${act.summary}`);
@@ -271,7 +259,6 @@ export function resolveActivityVisual(
         pillCls: 'bg-rose-500/12 text-rose-700 dark:bg-rose-400/18 dark:text-rose-300',
         stripCls: 'bg-rose-500',
         tintCls: 'bg-rose-500/[0.045] dark:bg-rose-400/[0.07]',
-        dotCls: 'border-rose-500 bg-rose-500/15 dark:border-rose-400 dark:bg-rose-400/20',
       };
     }
     case 'shopping':
@@ -282,7 +269,6 @@ export function resolveActivityVisual(
         pillCls: 'bg-pink-500/12 text-pink-700 dark:bg-pink-400/18 dark:text-pink-300',
         stripCls: 'bg-pink-500',
         tintCls: 'bg-pink-500/[0.045] dark:bg-pink-400/[0.07]',
-        dotCls: 'border-pink-500 bg-pink-500/15 dark:border-pink-400 dark:bg-pink-400/20',
       };
     case 'free':
       return {
@@ -292,7 +278,6 @@ export function resolveActivityVisual(
         pillCls: 'bg-emerald-500/12 text-emerald-700 dark:bg-emerald-400/18 dark:text-emerald-300',
         stripCls: 'bg-emerald-500',
         tintCls: 'bg-emerald-500/[0.045] dark:bg-emerald-400/[0.07]',
-        dotCls: 'border-emerald-500 bg-emerald-500/15 dark:border-emerald-400 dark:bg-emerald-400/20',
       };
     case 'tip':
     default:
@@ -303,7 +288,6 @@ export function resolveActivityVisual(
         pillCls: 'bg-sky-500/12 text-sky-700 dark:bg-sky-400/18 dark:text-sky-300',
         stripCls: 'bg-sky-500',
         tintCls: 'bg-sky-500/[0.045] dark:bg-sky-400/[0.07]',
-        dotCls: 'border-sky-500 bg-sky-500/15 dark:border-sky-400 dark:bg-sky-400/20',
       };
   }
 }
@@ -318,7 +302,6 @@ export function resolveMealVisual(mealType: MealType): SemanticVisual {
         pillCls: 'bg-amber-500/12 text-amber-700 dark:bg-amber-400/18 dark:text-amber-300',
         stripCls: 'bg-amber-500',
         tintCls: 'bg-amber-500/[0.045] dark:bg-amber-400/[0.07]',
-        dotCls: 'border-amber-500 bg-amber-500/15 dark:border-amber-400 dark:bg-amber-400/20',
       };
     case 'lunch':
       return {
@@ -328,7 +311,6 @@ export function resolveMealVisual(mealType: MealType): SemanticVisual {
         pillCls: 'bg-orange-500/12 text-orange-700 dark:bg-orange-400/18 dark:text-orange-300',
         stripCls: 'bg-orange-500',
         tintCls: 'bg-orange-500/[0.045] dark:bg-orange-400/[0.07]',
-        dotCls: 'border-orange-500 bg-orange-500/15 dark:border-orange-400 dark:bg-orange-400/20',
       };
     case 'dinner':
       return {
@@ -338,7 +320,6 @@ export function resolveMealVisual(mealType: MealType): SemanticVisual {
         pillCls: 'bg-rose-500/12 text-rose-700 dark:bg-rose-400/18 dark:text-rose-300',
         stripCls: 'bg-rose-500',
         tintCls: 'bg-rose-500/[0.045] dark:bg-rose-400/[0.07]',
-        dotCls: 'border-rose-500 bg-rose-500/15 dark:border-rose-400 dark:bg-rose-400/20',
       };
     case 'snack':
     default:
@@ -349,7 +330,6 @@ export function resolveMealVisual(mealType: MealType): SemanticVisual {
         pillCls: 'bg-pink-500/12 text-pink-700 dark:bg-pink-400/18 dark:text-pink-300',
         stripCls: 'bg-pink-500',
         tintCls: 'bg-pink-500/[0.045] dark:bg-pink-400/[0.07]',
-        dotCls: 'border-pink-500 bg-pink-500/15 dark:border-pink-400 dark:bg-pink-400/20',
       };
   }
 }
@@ -364,7 +344,6 @@ export function resolvePaceVisual(pace: DayPace): SemanticVisual {
         pillCls: 'bg-amber-500/12 text-amber-700 dark:bg-amber-400/18 dark:text-amber-300',
         stripCls: 'bg-amber-500',
         tintCls: 'bg-amber-500/[0.045] dark:bg-amber-400/[0.07]',
-        dotCls: 'border-amber-500 bg-amber-500/15 dark:border-amber-400 dark:bg-amber-400/20',
       };
     case 'relaxed':
       return {
@@ -374,7 +353,6 @@ export function resolvePaceVisual(pace: DayPace): SemanticVisual {
         pillCls: 'bg-emerald-500/12 text-emerald-700 dark:bg-emerald-400/18 dark:text-emerald-300',
         stripCls: 'bg-emerald-500',
         tintCls: 'bg-emerald-500/[0.045] dark:bg-emerald-400/[0.07]',
-        dotCls: 'border-emerald-500 bg-emerald-500/15 dark:border-emerald-400 dark:bg-emerald-400/20',
       };
     case 'transit':
     default:
@@ -385,7 +363,6 @@ export function resolvePaceVisual(pace: DayPace): SemanticVisual {
         pillCls: 'bg-sky-500/12 text-sky-700 dark:bg-sky-400/18 dark:text-sky-300',
         stripCls: 'bg-sky-500',
         tintCls: 'bg-sky-500/[0.045] dark:bg-sky-400/[0.07]',
-        dotCls: 'border-sky-500 bg-sky-500/15 dark:border-sky-400 dark:bg-sky-400/20',
       };
   }
 }
@@ -400,7 +377,6 @@ export function resolveCarryGroupVisual(group: DailyCarryGroup): SemanticVisual 
         pillCls: 'bg-rose-500/12 text-rose-700 dark:bg-rose-400/18 dark:text-rose-300',
         stripCls: 'bg-rose-500',
         tintCls: 'bg-rose-500/[0.045] dark:bg-rose-400/[0.07]',
-        dotCls: 'border-rose-500 bg-rose-500/15 dark:border-rose-400 dark:bg-rose-400/20',
       };
     case 'wear':
       return {
@@ -410,7 +386,6 @@ export function resolveCarryGroupVisual(group: DailyCarryGroup): SemanticVisual 
         pillCls: 'bg-amber-500/12 text-amber-700 dark:bg-amber-400/18 dark:text-amber-300',
         stripCls: 'bg-amber-500',
         tintCls: 'bg-amber-500/[0.045] dark:bg-amber-400/[0.07]',
-        dotCls: 'border-amber-500 bg-amber-500/15 dark:border-amber-400 dark:bg-amber-400/20',
       };
     case 'bag':
       return {
@@ -420,7 +395,6 @@ export function resolveCarryGroupVisual(group: DailyCarryGroup): SemanticVisual 
         pillCls: 'bg-sky-500/12 text-sky-700 dark:bg-sky-400/18 dark:text-sky-300',
         stripCls: 'bg-sky-500',
         tintCls: 'bg-sky-500/[0.045] dark:bg-sky-400/[0.07]',
-        dotCls: 'border-sky-500 bg-sky-500/15 dark:border-sky-400 dark:bg-sky-400/20',
       };
     case 'optional':
     default:
@@ -431,7 +405,6 @@ export function resolveCarryGroupVisual(group: DailyCarryGroup): SemanticVisual 
         pillCls: 'bg-stone-500/12 text-stone-700 dark:bg-stone-400/18 dark:text-stone-300',
         stripCls: 'bg-stone-500',
         tintCls: 'bg-stone-500/[0.04] dark:bg-stone-400/[0.06]',
-        dotCls: 'border-stone-500 bg-stone-500/15 dark:border-stone-400 dark:bg-stone-400/20',
       };
   }
 }
@@ -465,7 +438,6 @@ export function resolveBookingVisual(
         pillCls: 'bg-cyan-500/12 text-cyan-700 dark:bg-cyan-400/18 dark:text-cyan-300',
         stripCls: 'bg-cyan-500',
         tintCls: 'bg-cyan-500/[0.045] dark:bg-cyan-400/[0.07]',
-        dotCls: 'border-cyan-500 bg-cyan-500/15 dark:border-cyan-400 dark:bg-cyan-400/20',
       };
     }
     if (RE_WATER_ACTIVITY.test(fullText)) {
@@ -476,7 +448,6 @@ export function resolveBookingVisual(
         pillCls: 'bg-teal-500/12 text-teal-700 dark:bg-teal-400/18 dark:text-teal-300',
         stripCls: 'bg-teal-500',
         tintCls: 'bg-teal-500/[0.045] dark:bg-teal-400/[0.07]',
-        dotCls: 'border-teal-500 bg-teal-500/15 dark:border-teal-400 dark:bg-teal-400/20',
       };
     }
     return {
@@ -486,7 +457,6 @@ export function resolveBookingVisual(
       pillCls: 'bg-purple-500/12 text-purple-700 dark:bg-purple-400/18 dark:text-purple-300',
       stripCls: 'bg-purple-500',
       tintCls: 'bg-purple-500/[0.045] dark:bg-purple-400/[0.07]',
-      dotCls: 'border-purple-500 bg-purple-500/15 dark:border-purple-400 dark:bg-purple-400/20',
     };
   }
 
@@ -498,7 +468,6 @@ export function resolveBookingVisual(
       pillCls: 'bg-rose-500/12 text-rose-700 dark:bg-rose-400/18 dark:text-rose-300',
       stripCls: 'bg-rose-500',
       tintCls: 'bg-rose-500/[0.045] dark:bg-rose-400/[0.07]',
-      dotCls: 'border-rose-500 bg-rose-500/15 dark:border-rose-400 dark:bg-rose-400/20',
     };
   }
 
@@ -509,7 +478,6 @@ export function resolveBookingVisual(
     pillCls: 'bg-slate-500/12 text-slate-700 dark:bg-slate-400/18 dark:text-slate-300',
     stripCls: 'bg-slate-500',
     tintCls: 'bg-slate-500/[0.04] dark:bg-slate-400/[0.06]',
-    dotCls: 'border-slate-500 bg-slate-500/15 dark:border-slate-400 dark:bg-slate-400/20',
   };
 }
 
@@ -523,7 +491,6 @@ export function resolveDocumentVisual(category: VaultDocument['category']): Sema
         pillCls: 'bg-indigo-500/12 text-indigo-700 dark:bg-indigo-400/18 dark:text-indigo-300',
         stripCls: 'bg-indigo-500',
         tintCls: 'bg-indigo-500/[0.045] dark:bg-indigo-400/[0.07]',
-        dotCls: 'border-indigo-500 bg-indigo-500/15 dark:border-indigo-400 dark:bg-indigo-400/20',
       };
     case 'boarding':
       return {
@@ -533,7 +500,6 @@ export function resolveDocumentVisual(category: VaultDocument['category']): Sema
         pillCls: 'bg-blue-500/12 text-blue-700 dark:bg-blue-400/18 dark:text-blue-300',
         stripCls: 'bg-blue-500',
         tintCls: 'bg-blue-500/[0.045] dark:bg-blue-400/[0.07]',
-        dotCls: 'border-blue-500 bg-blue-500/15 dark:border-blue-400 dark:bg-blue-400/20',
       };
     case 'voucher':
       return {
@@ -543,7 +509,6 @@ export function resolveDocumentVisual(category: VaultDocument['category']): Sema
         pillCls: 'bg-teal-500/12 text-teal-700 dark:bg-teal-400/18 dark:text-teal-300',
         stripCls: 'bg-teal-500',
         tintCls: 'bg-teal-500/[0.045] dark:bg-teal-400/[0.07]',
-        dotCls: 'border-teal-500 bg-teal-500/15 dark:border-teal-400 dark:bg-teal-400/20',
       };
     case 'insurance':
       return {
@@ -553,7 +518,6 @@ export function resolveDocumentVisual(category: VaultDocument['category']): Sema
         pillCls: 'bg-emerald-500/12 text-emerald-700 dark:bg-emerald-400/18 dark:text-emerald-300',
         stripCls: 'bg-emerald-500',
         tintCls: 'bg-emerald-500/[0.045] dark:bg-emerald-400/[0.07]',
-        dotCls: 'border-emerald-500 bg-emerald-500/15 dark:border-emerald-400 dark:bg-emerald-400/20',
       };
     case 'other':
     default:
@@ -564,7 +528,6 @@ export function resolveDocumentVisual(category: VaultDocument['category']): Sema
         pillCls: 'bg-slate-500/12 text-slate-700 dark:bg-slate-400/18 dark:text-slate-300',
         stripCls: 'bg-slate-500',
         tintCls: 'bg-slate-500/[0.04] dark:bg-slate-400/[0.06]',
-        dotCls: 'border-slate-500 bg-slate-500/15 dark:border-slate-400 dark:bg-slate-400/20',
       };
   }
 }
@@ -579,7 +542,6 @@ const EXPENSE_VISUALS: Record<ExpenseCategory, ExpenseVisual> = {
     pillCls: 'bg-blue-600/12 text-blue-700 dark:bg-blue-400/18 dark:text-blue-300',
     stripCls: 'bg-blue-600',
     tintCls: 'bg-blue-600/[0.045] dark:bg-blue-400/[0.07]',
-    dotCls: 'border-blue-600 bg-blue-600/15 dark:border-blue-400 dark:bg-blue-400/20',
   },
   hotel: {
     icon: BedDouble,
@@ -590,7 +552,6 @@ const EXPENSE_VISUALS: Record<ExpenseCategory, ExpenseVisual> = {
     pillCls: 'bg-teal-600/12 text-teal-700 dark:bg-teal-400/18 dark:text-teal-300',
     stripCls: 'bg-teal-600',
     tintCls: 'bg-teal-600/[0.045] dark:bg-teal-400/[0.07]',
-    dotCls: 'border-teal-600 bg-teal-600/15 dark:border-teal-400 dark:bg-teal-400/20',
   },
   transport: {
     icon: Car,
@@ -601,7 +562,6 @@ const EXPENSE_VISUALS: Record<ExpenseCategory, ExpenseVisual> = {
     pillCls: 'bg-sky-600/12 text-sky-700 dark:bg-sky-400/18 dark:text-sky-300',
     stripCls: 'bg-sky-600',
     tintCls: 'bg-sky-600/[0.045] dark:bg-sky-400/[0.07]',
-    dotCls: 'border-sky-600 bg-sky-600/15 dark:border-sky-400 dark:bg-sky-400/20',
   },
   food: {
     icon: Utensils,
@@ -612,7 +572,6 @@ const EXPENSE_VISUALS: Record<ExpenseCategory, ExpenseVisual> = {
     pillCls: 'bg-orange-600/12 text-orange-700 dark:bg-orange-400/18 dark:text-orange-300',
     stripCls: 'bg-orange-600',
     tintCls: 'bg-orange-600/[0.045] dark:bg-orange-400/[0.07]',
-    dotCls: 'border-orange-600 bg-orange-600/15 dark:border-orange-400 dark:bg-orange-400/20',
   },
   activity: {
     icon: Ticket,
@@ -623,7 +582,6 @@ const EXPENSE_VISUALS: Record<ExpenseCategory, ExpenseVisual> = {
     pillCls: 'bg-rose-600/12 text-rose-700 dark:bg-rose-400/18 dark:text-rose-300',
     stripCls: 'bg-rose-600',
     tintCls: 'bg-rose-600/[0.045] dark:bg-rose-400/[0.07]',
-    dotCls: 'border-rose-600 bg-rose-600/15 dark:border-rose-400 dark:bg-rose-400/20',
   },
   shopping: {
     icon: ShoppingBag,
@@ -634,7 +592,6 @@ const EXPENSE_VISUALS: Record<ExpenseCategory, ExpenseVisual> = {
     pillCls: 'bg-amber-600/12 text-amber-700 dark:bg-amber-400/18 dark:text-amber-300',
     stripCls: 'bg-amber-600',
     tintCls: 'bg-amber-600/[0.045] dark:bg-amber-400/[0.07]',
-    dotCls: 'border-amber-600 bg-amber-600/15 dark:border-amber-400 dark:bg-amber-400/20',
   },
   tips: {
     icon: Coins,
@@ -645,7 +602,6 @@ const EXPENSE_VISUALS: Record<ExpenseCategory, ExpenseVisual> = {
     pillCls: 'bg-lime-600/12 text-lime-700 dark:bg-lime-400/18 dark:text-lime-300',
     stripCls: 'bg-lime-600',
     tintCls: 'bg-lime-600/[0.045] dark:bg-lime-400/[0.07]',
-    dotCls: 'border-lime-600 bg-lime-600/15 dark:border-lime-400 dark:bg-lime-400/20',
   },
   gear: {
     icon: Backpack,
@@ -656,7 +612,6 @@ const EXPENSE_VISUALS: Record<ExpenseCategory, ExpenseVisual> = {
     pillCls: 'bg-slate-600/12 text-slate-700 dark:bg-slate-400/18 dark:text-slate-300',
     stripCls: 'bg-slate-600',
     tintCls: 'bg-slate-600/[0.04] dark:bg-slate-400/[0.06]',
-    dotCls: 'border-slate-600 bg-slate-600/15 dark:border-slate-400 dark:bg-slate-400/20',
   },
   other: {
     icon: Receipt,
@@ -667,7 +622,6 @@ const EXPENSE_VISUALS: Record<ExpenseCategory, ExpenseVisual> = {
     pillCls: 'bg-slate-500/12 text-slate-700 dark:bg-slate-400/18 dark:text-slate-300',
     stripCls: 'bg-slate-500',
     tintCls: 'bg-slate-500/[0.04] dark:bg-slate-400/[0.06]',
-    dotCls: 'border-slate-500 bg-slate-500/15 dark:border-slate-400 dark:bg-slate-400/20',
   },
 };
 

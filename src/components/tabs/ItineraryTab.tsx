@@ -1392,7 +1392,7 @@ export const ItineraryTab: React.FC = () => {
             </div>
           ) : (
           <div className="space-y-3">
-            {currentDay.activities.map((act, idx) => {
+            {currentDay.activities.map((act) => {
               const view = resolveActivityView(act);
               const isExpanded = Boolean(expandedActivities[act.id]);
               const hasAlternatives = Boolean(act.alternatives && act.alternatives.length > 0);
@@ -1400,8 +1400,6 @@ export const ItineraryTab: React.FC = () => {
                 (view.details && view.details.length > 0) || (view.links && view.links.length > 0)
               );
               const mapTarget = view.mapQuery || view.location;
-              const isFirst = idx === 0;
-              const isLast = idx === currentDay.activities.length - 1;
               const isNextUp = act.id === nextUpActivityId;
               const nextUpCountdown = isNextUp
                 ? getNextActivityCountdown(
@@ -1412,155 +1410,102 @@ export const ItineraryTab: React.FC = () => {
                     nowTick
                   )
                 : null;
-              const prevCompleted = idx > 0 && Boolean(currentDay.activities[idx - 1].completed);
               const copyKey = `act-code-${act.id}-${view.activeOptionId ?? 'primary'}`;
               const copied = isCopied(copyKey);
               const actVisual = resolveActivityVisual(view);
               const ActIcon = actVisual.icon;
 
               return (
-                <div key={act.id} className="relative flex items-stretch gap-2.5">
-                  {/* Continuous Timeline Rail + Status Node */}
-                  <div className="w-7 shrink-0 relative flex justify-center">
-                    {!isFirst && (
+                <article
+                  key={act.id}
+                  data-search-id={`itinerary-activity-${act.id}`}
+                  className={`relative overflow-hidden w-full surface-card rounded-2xl transition-all ${
+                    isVibrant && !act.completed ? 'p-3.5 pl-4' : 'p-3.5'
+                  } ${
+                    highlightedSearchId === `itinerary-activity-${act.id}`
+                      ? 'ring-2 ring-[var(--accent)] search-highlight-ring'
+                      : act.completed
+                        ? 'opacity-65 saturate-50'
+                        : isNextUp
+                          ? isVibrant
+                            ? 'ring-1.5 ring-[var(--accent)]/45 shadow-[0_8px_22px_-12px_var(--accent)]'
+                            : 'ring-1 ring-[var(--accent)]/40'
+                          : ''
+                  }`}
+                >
+                  {isVibrant && !act.completed && (
+                    <>
                       <span
                         aria-hidden="true"
-                        className={`absolute -top-3 h-[38px] left-1/2 -translate-x-1/2 w-[2px] ${
-                          prevCompleted
-                            ? isVibrant
-                              ? 'bg-[var(--accent)]/60'
-                              : 'bg-[var(--accent)]/45'
-                            : isVibrant
-                              ? 'bg-[var(--accent)]/22 dark:bg-[var(--accent)]/30'
-                              : 'bg-black/10 dark:bg-white/15'
-                        }`}
+                        className={`vibrant-only absolute left-0 top-0 bottom-0 w-1 ${actVisual.stripCls}`}
                       />
-                    )}
-                    {!isLast && (
                       <span
                         aria-hidden="true"
-                        className={`absolute top-[26px] bottom-0 left-1/2 -translate-x-1/2 w-[2px] ${
-                          act.completed
-                            ? isVibrant
-                              ? 'bg-[var(--accent)]/60'
-                              : 'bg-[var(--accent)]/45'
-                            : isVibrant
-                              ? 'bg-[var(--accent)]/22 dark:bg-[var(--accent)]/30'
-                              : 'bg-black/10 dark:bg-white/15'
-                        }`}
+                        className={`vibrant-only pointer-events-none absolute inset-0 ${actVisual.tintCls}`}
                       />
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => toggleActivityDone(act.id)}
-                      aria-label={act.completed ? `取消完成 ${view.title}` : `标记完成 ${view.title}`}
-                      className="relative z-10 mt-1 min-w-[44px] min-h-[44px] -mx-2 flex items-center justify-center self-start"
-                    >
-                      {act.completed ? (
-                        <span className="w-6 h-6 rounded-full bg-emerald-600 border-2 border-emerald-600 text-white flex items-center justify-center shadow-xs transition-colors">
-                          <Check className="w-3.5 h-3.5 stroke-[3]" />
+                    </>
+                  )}
+                  <div className="relative z-10 min-w-0 space-y-1.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex-1 min-w-0 min-h-8 flex flex-wrap items-center gap-1.5">
+                        <span className="text-[13px] font-bold tabular-nums tracking-tight text-[var(--accent-text)]">
+                          {act.time}
+                          {act.endTime ? `–${act.endTime}` : ''}
                         </span>
-                      ) : isNextUp ? (
-                        <span className="w-6 h-6 rounded-full bg-[var(--accent-btn)] ring-4 ring-[var(--accent-soft)] flex items-center justify-center shadow-sm transition-all">
-                          <span className="w-2 h-2 rounded-full bg-white" />
+                        <span
+                          className={`inline-flex items-center gap-1 text-xs font-medium px-2 py-0.5 rounded-full ${actVisual.pillCls}`}
+                        >
+                          <ActIcon className="w-3 h-3 shrink-0" />
+                          {actVisual.label}
                         </span>
-                      ) : isVibrant ? (
-                        <span className="w-5 h-5 rounded-full bg-[var(--surface-canvas)] flex items-center justify-center">
+                        {view.bookingStatus && (
                           <span
-                            className={`w-5 h-5 rounded-full border-2 flex items-center justify-center transition-colors ${actVisual.dotCls}`}
+                            className={`text-xs font-medium px-2 py-0.5 rounded-full ${
+                              BOOKING_STATUS_META[view.bookingStatus].cls
+                            }`}
                           >
-                            <span className={`w-1.5 h-1.5 rounded-full ${actVisual.stripCls}`} />
+                            {BOOKING_STATUS_META[view.bookingStatus].label}
                           </span>
-                        </span>
-                      ) : (
-                        <span className="w-5 h-5 rounded-full bg-[var(--surface-card)] border-2 border-black/25 dark:border-white/30 transition-colors" />
-                      )}
-                    </button>
-                  </div>
-
-                  {/* Activity Card */}
-                  <article
-                    data-search-id={`itinerary-activity-${act.id}`}
-                    className={`relative overflow-hidden flex-1 min-w-0 surface-card rounded-2xl transition-all ${
-                      isVibrant && !act.completed ? 'p-3.5 pl-4' : 'p-3.5'
-                    } ${
-                      highlightedSearchId === `itinerary-activity-${act.id}`
-                        ? 'ring-2 ring-[var(--accent)] search-highlight-ring'
-                        : act.completed
-                          ? 'opacity-65 saturate-50'
-                          : isNextUp
-                            ? isVibrant
-                              ? 'ring-1.5 ring-[var(--accent)]/45 shadow-[0_8px_22px_-12px_var(--accent)]'
-                              : 'ring-1 ring-[var(--accent)]/40'
-                            : ''
-                    }`}
-                  >
-                    {isVibrant && !act.completed && (
-                      <>
-                        <span
-                          aria-hidden="true"
-                          className={`vibrant-only absolute left-0 top-0 bottom-0 w-1 ${actVisual.stripCls}`}
-                        />
-                        <span
-                          aria-hidden="true"
-                          className={`vibrant-only pointer-events-none absolute inset-0 ${actVisual.tintCls}`}
-                        />
-                      </>
-                    )}
-                    <div className="relative z-10 min-w-0 space-y-1.5">
-                      <div className="flex items-start justify-between gap-2.5">
-                        <div className="min-w-0 flex-1 space-y-1">
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <span className="text-xs font-bold tabular-nums text-[var(--accent-text)]">
-                              {act.time}
-                              {act.endTime ? `–${act.endTime}` : ''}
-                            </span>
-                            {isNextUp && (
-                              <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent-text)] border border-[var(--accent)]/30">
-                                下一站
-                              </span>
-                            )}
-                            {nextUpCountdown && (
+                        )}
+                        {isNextUp && (
+                          <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent-text)] border border-[var(--accent)]/30">
+                            下一站
+                          </span>
+                        )}
+                        {nextUpCountdown && (
+                          <span
+                            className={`inline-flex items-center gap-1 text-xs font-bold px-2 py-0.5 rounded-full tabular-nums ${COUNTDOWN_TONE_CLS[nextUpCountdown.tone]}`}
+                          >
+                            {nextUpCountdown.tone === 'live' && (
                               <span
-                                className={`inline-flex items-center gap-1 text-xs font-bold px-2 py-0.5 rounded-full tabular-nums ${COUNTDOWN_TONE_CLS[nextUpCountdown.tone]}`}
-                              >
-                                {nextUpCountdown.tone === 'live' && (
-                                  <span
-                                    aria-hidden="true"
-                                    className="w-1.5 h-1.5 rounded-full bg-current opacity-90"
-                                  />
-                                )}
-                                {nextUpCountdown.label}
-                              </span>
+                                aria-hidden="true"
+                                className="w-1.5 h-1.5 rounded-full bg-current opacity-90"
+                              />
                             )}
-                            <span
-                              className={`inline-flex items-center gap-1 text-xs font-medium px-2 py-0.5 rounded-full ${actVisual.pillCls}`}
-                            >
-                              <ActIcon className="w-3 h-3 shrink-0" />
-                              {actVisual.label}
-                            </span>
-                            {view.bookingStatus && (
-                              <span
-                                className={`text-xs font-medium px-2 py-0.5 rounded-full ${
-                                  BOOKING_STATUS_META[view.bookingStatus].cls
-                                }`}
-                              >
-                                {BOOKING_STATUS_META[view.bookingStatus].label}
-                              </span>
-                            )}
-                          </div>
+                            {nextUpCountdown.label}
+                          </span>
+                        )}
+                      </div>
 
-                          {!hasAlternatives && (
-                            <h4
-                              className={`text-[15px] font-semibold leading-snug text-[#14181F] dark:text-[#F3F4F6] ${
-                                act.completed ? 'line-through' : ''
-                              }`}
-                            >
-                              {view.title}
-                            </h4>
+                      <div className="shrink-0 flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => toggleActivityDone(act.id)}
+                          aria-pressed={act.completed}
+                          aria-label={act.completed ? '标记为未完成' : '标记为已完成'}
+                          title={act.completed ? '标记为未完成' : '标记为已完成'}
+                          className="min-w-[44px] min-h-[44px] -my-1.5 -ml-2 -mr-1 flex items-center justify-center rounded-full active:scale-95 transition-transform"
+                        >
+                          {act.completed ? (
+                            <span className="w-[22px] h-[22px] rounded-full bg-emerald-600 dark:bg-emerald-500 text-white flex items-center justify-center shadow-xs transition-colors">
+                              <Check className="w-3.5 h-3.5 stroke-[3]" />
+                            </span>
+                          ) : isNextUp ? (
+                            <span className="w-[22px] h-[22px] rounded-full border-2 border-[var(--accent-btn)] bg-[var(--accent-soft)] ring-2 ring-[var(--accent)]/25 transition-all" />
+                          ) : (
+                            <span className="w-[22px] h-[22px] rounded-full border-2 border-slate-500/65 dark:border-slate-400/65 bg-white/60 dark:bg-white/[0.04] transition-colors" />
                           )}
-                        </div>
-
+                        </button>
                         <span
                           aria-hidden="true"
                           className={`w-8 h-8 rounded-xl shrink-0 flex items-center justify-center ${actVisual.badgeCls}`}
@@ -1568,180 +1513,190 @@ export const ItineraryTab: React.FC = () => {
                           <ActIcon className="w-4 h-4" />
                         </span>
                       </div>
+                    </div>
 
-                      {/* Slot-Level Alternative Plan Switcher */}
-                      {hasAlternatives && act.alternatives && (
-                        <>
-                          <div
-                            role="group"
-                            aria-label="切换该时段方案"
-                            className="flex items-center gap-1.5 overflow-x-auto no-scrollbar -my-1.5"
+                    {!hasAlternatives && (
+                      <h4
+                        className={`text-[15px] font-semibold leading-snug text-[#14181F] dark:text-[#F3F4F6] ${
+                          act.completed ? 'line-through' : ''
+                        }`}
+                      >
+                        {view.title}
+                      </h4>
+                    )}
+
+                    {/* Slot-Level Alternative Plan Switcher */}
+                    {hasAlternatives && act.alternatives && (
+                      <>
+                        <div
+                          role="group"
+                          aria-label="切换该时段方案"
+                          className="flex items-center gap-1.5 overflow-x-auto no-scrollbar -my-1.5"
+                        >
+                          <button
+                            type="button"
+                            aria-pressed={view.activeOptionId === null}
+                            onClick={() => selectActivityAlternative(act.id, null)}
+                            className="shrink-0 min-h-[44px] flex items-center active:scale-[0.97] transition-transform"
                           >
-                            <button
-                              type="button"
-                              aria-pressed={view.activeOptionId === null}
-                              onClick={() => selectActivityAlternative(act.id, null)}
-                              className="shrink-0 min-h-[44px] flex items-center active:scale-[0.97] transition-transform"
-                            >
-                              <span
-                                className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold whitespace-nowrap transition-colors ${
-                                  view.activeOptionId === null
-                                    ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 shadow-xs'
-                                    : 'bg-black/[0.045] dark:bg-white/[0.08] text-[#5B6472] dark:text-[#D1D5DB] border border-black/[0.06] dark:border-white/[0.09]'
-                                }`}
-                              >
-                                {act.planLabel?.trim() || '主方案'}
-                              </span>
-                            </button>
-                            {act.alternatives.map((alt) => {
-                              const isSelectedAlt = view.activeOptionId === alt.id;
-                              return (
-                                <button
-                                  key={alt.id}
-                                  type="button"
-                                  aria-pressed={isSelectedAlt}
-                                  onClick={() => selectActivityAlternative(act.id, alt.id)}
-                                  className="shrink-0 min-h-[44px] flex items-center active:scale-[0.97] transition-transform"
-                                >
-                                  <span
-                                    className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold whitespace-nowrap transition-colors ${
-                                      isSelectedAlt
-                                        ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 shadow-xs'
-                                        : 'bg-black/[0.045] dark:bg-white/[0.08] text-[#5B6472] dark:text-[#D1D5DB] border border-black/[0.06] dark:border-white/[0.09]'
-                                    }`}
-                                  >
-                                    {alt.label.trim() || '备选方案'}
-                                  </span>
-                                </button>
-                              );
-                            })}
-                          </div>
-
-                          <h4
-                            className={`text-[15px] font-semibold leading-snug text-[#14181F] dark:text-[#F3F4F6] ${
-                              act.completed ? 'line-through' : ''
-                            }`}
-                          >
-                            {view.title}
-                          </h4>
-                        </>
-                      )}
-
-                      {view.summary && (
-                        <p className="text-[13px] leading-relaxed text-[#5B6472] dark:text-[#9CA3AF]">
-                          {view.summary}
-                        </p>
-                      )}
-
-                      {view.costNote && (
-                        <p className="text-[13px] font-medium text-[#14181F]/80 dark:text-[#E5E7EB]/85">
-                          费用参考：{view.costNote}
-                        </p>
-                      )}
-
-                      {/* Quick Action Row (>= 44px touch targets) */}
-                      <div className="flex items-center justify-between gap-1 pt-1">
-                        <div className="flex-1 min-w-0 flex flex-wrap items-center gap-1">
-                          {view.confirmationCode && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                void copyWithFeedback(copyKey, view.confirmationCode!, '确认码')
-                              }
-                              className={`min-h-[44px] px-2 rounded-xl text-xs font-mono font-semibold flex items-center gap-1 active:scale-[0.98] transition-colors ${
-                                copied
-                                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                                  : 'bg-black/[0.04] dark:bg-white/[0.08] text-[#14181F] dark:text-[#F3F4F6]'
+                            <span
+                              className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold whitespace-nowrap transition-colors ${
+                                view.activeOptionId === null
+                                  ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 shadow-xs'
+                                  : 'bg-black/[0.045] dark:bg-white/[0.08] text-[#5B6472] dark:text-[#D1D5DB] border border-black/[0.06] dark:border-white/[0.09]'
                               }`}
                             >
-                              {copied ? (
-                                <>
-                                  <Check className="w-3.5 h-3.5 shrink-0" />
-                                  已复制
-                                </>
-                              ) : (
-                                <>
-                                  <Copy className="w-3.5 h-3.5 shrink-0 text-[var(--accent-text)]" />
-                                  {view.confirmationCode}
-                                </>
-                              )}
-                            </button>
-                          )}
-                          {mapTarget && (
-                            <a
-                              href={buildMapUrl(mapTarget, preferences.mapApp)}
-                              target={preferences.mapApp === 'google' ? '_blank' : undefined}
-                              rel="noopener noreferrer"
-                              className="min-h-[44px] px-2 rounded-xl bg-black/[0.04] dark:bg-white/[0.08] text-xs font-medium text-[#14181F] dark:text-[#F3F4F6] flex items-center gap-1 active:scale-[0.98]"
-                            >
-                              <MapPin className="w-3.5 h-3.5 shrink-0 text-[var(--accent-text)]" />
-                              导航
-                            </a>
-                          )}
-                          {hasExtra && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setExpandedActivities((prev) => ({
-                                  ...prev,
-                                  [act.id]: !prev[act.id],
-                                }))
-                              }
-                              aria-expanded={isExpanded}
-                              className="min-h-[44px] px-1.5 rounded-xl text-xs font-medium text-[#5B6472] dark:text-[#9CA3AF] flex items-center gap-0.5"
-                            >
-                              {isExpanded ? '收起' : '详情'}
-                              <ChevronDown
-                                className={`w-3.5 h-3.5 shrink-0 transition-transform ${
-                                  isExpanded ? 'rotate-180' : ''
-                                }`}
-                              />
-                            </button>
-                          )}
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => openEditActivity(act.id)}
-                          aria-label="编辑活动"
-                          title="编辑"
-                          className="shrink-0 min-w-[44px] min-h-[44px] -mr-2 rounded-xl text-[#5B6472] dark:text-[#9CA3AF] hover:text-[#14181F] dark:hover:text-[#F3F4F6] flex items-center justify-center active:scale-[0.98] transition-transform"
-                        >
-                          <Pencil className="w-4 h-4" />
-                        </button>
-                      </div>
-
-                      {isExpanded && hasExtra && (
-                        <div className="mt-2 pt-2.5 border-t border-black/[0.06] dark:border-white/[0.08] space-y-2">
-                          {view.details && view.details.length > 0 && (
-                            <ul className="space-y-1.5 text-[13px] text-[#14181F]/90 dark:text-[#D1D5DB] list-disc pl-4">
-                              {view.details.map((line, i) => (
-                                <li key={i} className="leading-relaxed">
-                                  {line}
-                                </li>
-                              ))}
-                            </ul>
-                          )}
-                          {view.links && view.links.length > 0 && (
-                            <div className="flex flex-wrap gap-2 pt-0.5">
-                              {view.links.map((lk) => (
-                                <a
-                                  key={lk.url}
-                                  href={lk.url}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="min-h-[44px] px-3 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] text-xs font-medium inline-flex items-center gap-1"
+                              {act.planLabel?.trim() || '主方案'}
+                            </span>
+                          </button>
+                          {act.alternatives.map((alt) => {
+                            const isSelectedAlt = view.activeOptionId === alt.id;
+                            return (
+                              <button
+                                key={alt.id}
+                                type="button"
+                                aria-pressed={isSelectedAlt}
+                                onClick={() => selectActivityAlternative(act.id, alt.id)}
+                                className="shrink-0 min-h-[44px] flex items-center active:scale-[0.97] transition-transform"
+                              >
+                                <span
+                                  className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold whitespace-nowrap transition-colors ${
+                                    isSelectedAlt
+                                      ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 shadow-xs'
+                                      : 'bg-black/[0.045] dark:bg-white/[0.08] text-[#5B6472] dark:text-[#D1D5DB] border border-black/[0.06] dark:border-white/[0.09]'
+                                  }`}
                                 >
-                                  {lk.label}
-                                  <ExternalLink className="w-3 h-3" />
-                                </a>
-                              ))}
-                            </div>
-                          )}
+                                  {alt.label.trim() || '备选方案'}
+                                </span>
+                              </button>
+                            );
+                          })}
                         </div>
-                      )}
+
+                        <h4
+                          className={`text-[15px] font-semibold leading-snug text-[#14181F] dark:text-[#F3F4F6] ${
+                            act.completed ? 'line-through' : ''
+                          }`}
+                        >
+                          {view.title}
+                        </h4>
+                      </>
+                    )}
+
+                    {view.summary && (
+                      <p className="text-[13px] leading-relaxed text-[#5B6472] dark:text-[#9CA3AF]">
+                        {view.summary}
+                      </p>
+                    )}
+
+                    {view.costNote && (
+                      <p className="text-[13px] font-medium text-[#14181F]/80 dark:text-[#E5E7EB]/85">
+                        费用参考：{view.costNote}
+                      </p>
+                    )}
+
+                    {/* Quick Action Row (>= 44px touch targets) */}
+                    <div className="flex items-center justify-between gap-1 pt-1">
+                      <div className="flex-1 min-w-0 flex flex-wrap items-center gap-1">
+                        {view.confirmationCode && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void copyWithFeedback(copyKey, view.confirmationCode!, '确认码')
+                            }
+                            className={`min-h-[44px] px-2 rounded-xl text-xs font-mono font-semibold flex items-center gap-1 active:scale-[0.98] transition-colors ${
+                              copied
+                                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                : 'bg-black/[0.04] dark:bg-white/[0.08] text-[#14181F] dark:text-[#F3F4F6]'
+                            }`}
+                          >
+                            {copied ? (
+                              <>
+                                <Check className="w-3.5 h-3.5 shrink-0" />
+                                已复制
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3.5 h-3.5 shrink-0 text-[var(--accent-text)]" />
+                                {view.confirmationCode}
+                              </>
+                            )}
+                          </button>
+                        )}
+                        {mapTarget && (
+                          <a
+                            href={buildMapUrl(mapTarget, preferences.mapApp)}
+                            target={preferences.mapApp === 'google' ? '_blank' : undefined}
+                            rel="noopener noreferrer"
+                            className="min-h-[44px] px-2 rounded-xl bg-black/[0.04] dark:bg-white/[0.08] text-xs font-medium text-[#14181F] dark:text-[#F3F4F6] flex items-center gap-1 active:scale-[0.98]"
+                          >
+                            <MapPin className="w-3.5 h-3.5 shrink-0 text-[var(--accent-text)]" />
+                            导航
+                          </a>
+                        )}
+                        {hasExtra && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedActivities((prev) => ({
+                                ...prev,
+                                [act.id]: !prev[act.id],
+                              }))
+                            }
+                            aria-expanded={isExpanded}
+                            className="min-h-[44px] px-1.5 rounded-xl text-xs font-medium text-[#5B6472] dark:text-[#9CA3AF] flex items-center gap-0.5"
+                          >
+                            {isExpanded ? '收起' : '详情'}
+                            <ChevronDown
+                              className={`w-3.5 h-3.5 shrink-0 transition-transform ${
+                                isExpanded ? 'rotate-180' : ''
+                              }`}
+                            />
+                          </button>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => openEditActivity(act.id)}
+                        aria-label="编辑活动"
+                        title="编辑"
+                        className="shrink-0 min-w-[44px] min-h-[44px] -mr-2 rounded-xl text-[#5B6472] dark:text-[#9CA3AF] hover:text-[#14181F] dark:hover:text-[#F3F4F6] flex items-center justify-center active:scale-[0.98] transition-transform"
+                      >
+                        <Pencil className="w-4 h-4" />
+                      </button>
                     </div>
-                  </article>
-                </div>
+
+                    {isExpanded && hasExtra && (
+                      <div className="mt-2 pt-2.5 border-t border-black/[0.06] dark:border-white/[0.08] space-y-2">
+                        {view.details && view.details.length > 0 && (
+                          <ul className="space-y-1.5 text-[13px] text-[#14181F]/90 dark:text-[#D1D5DB] list-disc pl-4">
+                            {view.details.map((line, i) => (
+                              <li key={i} className="leading-relaxed">
+                                {line}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                        {view.links && view.links.length > 0 && (
+                          <div className="flex flex-wrap gap-2 pt-0.5">
+                            {view.links.map((lk) => (
+                              <a
+                                key={lk.url}
+                                href={lk.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="min-h-[44px] px-3 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] text-xs font-medium inline-flex items-center gap-1"
+                              >
+                                {lk.label}
+                                <ExternalLink className="w-3 h-3" />
+                              </a>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </article>
               );
             })}
           </div>
