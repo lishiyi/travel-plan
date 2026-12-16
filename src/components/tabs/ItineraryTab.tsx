@@ -67,6 +67,7 @@ import {
 import { ActivityEditSheet } from '../itinerary/ActivityEditSheet';
 import { DayRouteSheet } from '../itinerary/DayRouteSheet';
 import { MealEditSheet } from '../itinerary/MealEditSheet';
+import { WeatherStrip, type RainyAlternativeMatch } from '../itinerary/WeatherStrip';
 import { WishlistSheet } from '../itinerary/WishlistSheet';
 
 const PACE_STYLE: Record<DayPace, { dot: string; activeBg: string; vibrantActiveBg: string }> = {
@@ -396,6 +397,59 @@ export const ItineraryTab: React.FC = () => {
             }
       ),
     }));
+  };
+
+  const handleSwitchRainyAlternatives = (matches: RainyAlternativeMatch[]) => {
+    if (matches.length === 0) return;
+    const targetTripId = activeTrip.id;
+    const targetDayNumber = currentDay.dayNumber;
+    const matchMap = new Map(matches.map((m) => [m.activityId, m.altId]));
+    const previousStates = new Map<string, string | undefined>();
+    for (const act of currentDay.activities) {
+      if (matchMap.has(act.id)) {
+        previousStates.set(act.id, act.activeAlternativeId);
+      }
+    }
+
+    updateTripById(targetTripId, (prev) => ({
+      ...prev,
+      days: prev.days.map((d) =>
+        d.dayNumber !== targetDayNumber
+          ? d
+          : {
+              ...d,
+              activities: d.activities.map((a) => {
+                const nextAltId = matchMap.get(a.id);
+                return nextAltId ? { ...a, activeAlternativeId: nextAltId } : a;
+              }),
+            }
+      ),
+    }));
+
+    showToast(`已将 ${matches.length} 个活动切至雨天备选`, 'success', {
+      durationMs: 4500,
+      action: {
+        label: '撤销',
+        onClick: () => {
+          updateTripById(targetTripId, (prev) => ({
+            ...prev,
+            days: prev.days.map((d) =>
+              d.dayNumber !== targetDayNumber
+                ? d
+                : {
+                    ...d,
+                    activities: d.activities.map((a) =>
+                      previousStates.has(a.id)
+                        ? { ...a, activeAlternativeId: previousStates.get(a.id) }
+                        : a
+                    ),
+                  }
+            ),
+          }));
+          showToast('已撤回雨天备选切换', 'success');
+        },
+      },
+    });
   };
 
   const openCreateActivity = () => {
@@ -1619,6 +1673,21 @@ export const ItineraryTab: React.FC = () => {
             </button>
           </nav>
         </div>
+
+        {/* Offline Daily Weather Strip + Rainy Plan B Linkage */}
+        <WeatherStrip
+          tripId={activeTrip.id}
+          destination={activeTrip.destination}
+          timezone={activeTrip.timezone}
+          coordinates={activeTrip.coordinates}
+          tripStartDate={activeTrip.startDate}
+          tripEndDate={activeTrip.endDate}
+          dayDate={currentDay.date}
+          dayActivities={currentDay.activities}
+          onSwitchRainyAlternatives={handleSwitchRainyAlternatives}
+          onLocateActivity={scrollToActivityCard}
+          onNotify={(msg, tone) => showToast(msg, tone)}
+        />
 
         {/* Collapsible Day Alerts (Default 1-row bar to save first-screen viewport) */}
         {currentDay.alerts && currentDay.alerts.length > 0 && (() => {

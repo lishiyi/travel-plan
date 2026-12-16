@@ -25,6 +25,9 @@
    - 接机、包车、演出、门票放入 `vault.bookings`，特别提取 `requiredItems`（核销必带物品）和 `contacts`（电话/WhatsApp/邮箱）。
    - 涉及交通类活动（`category: "transport"`）或接送预订（`vault.bookings`）时，可按需填写可选字段 `transportMode`（`flight` / `car` / `bus` / `subway` / `train` / `ferry` / `walk`）以展示精确交通图标。
    - **单时段备选方案（Plan A / Plan B）**：当攻略中某一时段出现「Plan A / Plan B」「雨天备选」「或改为……」等互斥方案时，优先将主方案写在活动主体并补充 `planLabel`（如 `"晴天 · 东福寺赏枫"`），将其余方案拆为 `activities[].alternatives[]`（每项含独立 `id`、`label`、`title`、`summary`，以及各自的 `location`、`mapQuery`、`category`、`costNote`、`details`、`links` 等），不要把备选方案堆进 `details` 文本或制造时间重叠的两条活动；`activeAlternativeId` 默认省略（默认选中主方案）。
+   - **目的地坐标（可选）**：若明确知道目的地城市中心经纬度，可填写 `coordinates?: { lat, lon, label? }`，用于 App 端离线天气缓存自动定位（省略时 App 也会按 `destination` 自动解析）。
+   - **想去清单 / 灵感池（可选）**：攻略中未排入具体日期的备选景点、顺路咖啡馆、买手店或餐厅可整理进 `wishlist?: WishlistItem[]`，方便出行时随时一键排入某一天。
+   - **航班登机日可选字段**：`vault.flights[]` 支持可选填写 `gate`（登机口）、`seat`（座位）、`boardingTime`（登机时间）、`checkInCounter`（值机柜台）、`baggageClaim`（行李转盘）、`arrivalTerminal`（到达航站楼）；出发前未知时省略即可，用户可在机场现场一键补填。
    - 为需要离线亮码的凭证（如入境码、离境税码、车票二维码、保单）在 `vault.documents` 中生成占位条目（不填 `blobKey`，由用户自己在手机端上传截图）。
    - 结合目的地语言，在 `guide.phraseCards` 中生成 4–8 张实用大字沟通卡（如饮食忌口、打车去酒店、刷卡/免税询问、紧急求助），给出当地语言 `localText`、读音 `phonetic` 与中文 `translation`。
    - 将攻略里出现的预付费用与预算估算整理进 `currency` 与 `expenses`（`amountInBase` 需按 `ratesFromBase` 准确换算为基准货币）。
@@ -56,7 +59,7 @@ export interface ActivityAlternative {
 }
 
 export interface TripCoordinates {
-  lat: number; lon: number; label?: string; // 可选：目的地中心坐标
+  lat: number; lon: number; label?: string; // 可选：目的地中心坐标（用于离线天气缓存）
 }
 
 export interface WishlistItem {
@@ -72,7 +75,7 @@ export interface Trip {
   title: string;
   subtitle?: string;
   destination: string;
-  coordinates?: TripCoordinates; // 可选：目的地坐标
+  coordinates?: TripCoordinates; // 可选：目的地坐标（用于离线天气缓存）
   accentColor?: string; // 十六进制主题色，例如 "#C84B31" 或 "#0F766E"
   startDate: string;    // YYYY-MM-DD
   endDate: string;      // YYYY-MM-DD

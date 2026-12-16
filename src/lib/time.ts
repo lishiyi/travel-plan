@@ -1,3 +1,5 @@
+import type { VaultFlight } from '../types/trip';
+
 export interface ZonedNowParts {
   dateStr: string; // YYYY-MM-DD
   timeStr: string; // HH:mm
@@ -265,4 +267,74 @@ export function findNextUpActivityId(
   }
 
   return bestId;
+}
+
+export interface FlightLayoverInfo {
+  airport: string;
+  minutes: number;
+  label: string;
+  isTight: boolean;
+}
+
+export function parseFlexibleTimeMinutes(timeStr?: string): number | null {
+  if (!timeStr) return null;
+  const match = timeStr.match(/(\d{1,2}):(\d{2})(?:\s*([AaPp][Mm]))?/);
+  if (!match) return null;
+  let hour = Number.parseInt(match[1], 10);
+  const minute = Number.parseInt(match[2], 10);
+  const meridiem = match[3]?.toUpperCase();
+
+  if (!Number.isFinite(hour) || !Number.isFinite(minute)) return null;
+  if (minute < 0 || minute > 59) return null;
+
+  if (meridiem) {
+    if (hour < 1 || hour > 12) return null;
+    if (meridiem === 'AM') {
+      hour = hour === 12 ? 0 : hour;
+    } else {
+      hour = hour === 12 ? 12 : hour + 12;
+    }
+  } else {
+    if (hour < 0 || hour > 23) return null;
+  }
+
+  return hour * 60 + minute;
+}
+
+export function computeFlightLayover(
+  prev: VaultFlight,
+  next: VaultFlight
+): FlightLayoverInfo | null {
+  const prevDate = prev.date?.trim();
+  const nextDate = next.date?.trim();
+  if (!prevDate || !nextDate || prevDate !== nextDate) return null;
+
+  const prevTo = prev.toAirport?.trim().toUpperCase();
+  const nextFrom = next.fromAirport?.trim().toUpperCase();
+  if (!prevTo || !nextFrom || prevTo !== nextFrom) return null;
+
+  const arriveMin = parseFlexibleTimeMinutes(prev.arriveTime);
+  const departMin = parseFlexibleTimeMinutes(next.departTime);
+  if (arriveMin === null || departMin === null) return null;
+
+  const diff = departMin - arriveMin;
+  if (diff <= 0 || diff > 18 * 60) return null;
+
+  const hours = Math.floor(diff / 60);
+  const mins = diff % 60;
+  let label: string;
+  if (hours === 0) {
+    label = `${mins} 分钟`;
+  } else if (mins === 0) {
+    label = `${hours} 小时`;
+  } else {
+    label = `${hours} 小时 ${mins} 分`;
+  }
+
+  return {
+    airport: prevTo,
+    minutes: diff,
+    label,
+    isTight: diff < 90,
+  };
 }

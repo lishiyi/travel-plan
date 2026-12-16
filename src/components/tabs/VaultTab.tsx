@@ -18,17 +18,19 @@ import {
   MapPin,
   Maximize2,
   MessageCircle,
+  Pencil,
   Phone,
   Plane,
   Plus,
   QrCode,
+  Radio,
   ShieldCheck,
   Ticket,
   Trash2,
   Upload,
 } from 'lucide-react';
 import { useApp, type VaultFilterMode } from '../../context/AppContext';
-import type { VaultDocument } from '../../types/trip';
+import type { VaultDocument, VaultFlight } from '../../types/trip';
 import { deleteBlob, getBlob, saveBlob } from '../../lib/db';
 import {
   compressVoucherImage,
@@ -36,10 +38,21 @@ import {
   type CompressedImageResult,
 } from '../../lib/imageCompress';
 import { inspectPdfFile, isPdfFile, type PdfVoucherInspector } from '../../lib/pdfToImage';
-import { buildMapUrl, buildTelUrl, buildWhatsAppUrl, generateId } from '../../lib/ios';
+import {
+  buildFlightStatusUrls,
+  buildMapUrl,
+  buildTelUrl,
+  buildWhatsAppUrl,
+  generateId,
+} from '../../lib/ios';
+import { computeFlightLayover } from '../../lib/time';
 import { resolveBookingVisual, resolveDocumentVisual } from '../../lib/icons';
 import { useCopyFeedback } from '../../lib/useCopyFeedback';
 import { BottomSheet } from '../ui/BottomSheet';
+import {
+  FlightQuickEditSheet,
+  type FlightQuickEditPatch,
+} from '../vault/FlightQuickEditSheet';
 import { VoucherZoomViewer } from '../vault/VoucherZoomViewer';
 
 const FILTER_OPTIONS: Array<{
@@ -92,6 +105,7 @@ export const VaultTab: React.FC = () => {
   const {
     activeTrip,
     updateActiveTrip,
+    updateTripById,
     vaultFilter,
     setVaultFilter,
     focusedHotelId,
@@ -116,6 +130,7 @@ export const VaultTab: React.FC = () => {
   const [pendingViewerDocId, setPendingViewerDocId] = useState<string | null>(null);
   const [pendingDeleteDoc, setPendingDeleteDoc] = useState<VaultDocument | null>(null);
   const [expandedTemplateKey, setExpandedTemplateKey] = useState<string | null>(null);
+  const [editingFlightId, setEditingFlightId] = useState<string | null>(null);
 
   // New offline document sheet
   const [newDocOpen, setNewDocOpen] = useState(false);
@@ -631,20 +646,47 @@ export const VaultTab: React.FC = () => {
               <h2 className="text-sm font-bold text-[#14181F] dark:text-[#F3F4F6]">航班信息</h2>
             </div>
 
-            {flights.map((flt) => {
+            {flights.map((flt, fltIdx) => {
               const pnrCopyKey = `flt-pnr-${flt.id}`;
               const pnrCopied = isCopied(pnrCopyKey);
               const fltSearchId = `vault-flights-${flt.id}`;
+              const layover = fltIdx > 0 ? computeFlightLayover(flights[fltIdx - 1], flt) : null;
+              const statusUrls = buildFlightStatusUrls(flt.flightNumber);
+              const boardingFields = [
+                flt.gate ? { label: '登机口 Gate', value: flt.gate } : null,
+                flt.seat ? { label: '座位 Seat', value: flt.seat } : null,
+                flt.boardingTime ? { label: '登机时间', value: flt.boardingTime } : null,
+                flt.checkInCounter ? { label: '值机柜台', value: flt.checkInCounter } : null,
+                flt.baggageClaim ? { label: '行李转盘', value: flt.baggageClaim } : null,
+                flt.arrivalTerminal ? { label: '到达航站楼', value: flt.arrivalTerminal } : null,
+              ].filter((item): item is { label: string; value: string } => item !== null);
+              const hasBoardingDetails = boardingFields.length > 0;
               return (
-                <article
-                  key={flt.id}
-                  data-search-id={fltSearchId}
-                  className={`surface-card relative rounded-2xl overflow-hidden transition-all ${
-                    highlightedSearchId === fltSearchId
-                      ? 'ring-2 ring-[var(--accent)] search-highlight-ring'
-                      : ''
-                  }`}
-                >
+                <React.Fragment key={flt.id}>
+                  {layover && (
+                    <div
+                      className={`px-3.5 py-2 rounded-xl border flex items-center justify-center gap-1.5 text-xs font-semibold tabular-nums ${
+                        layover.isTight
+                          ? 'bg-amber-500/12 border-amber-500/30 text-amber-800 dark:text-amber-300'
+                          : 'bg-black/[0.035] dark:bg-white/[0.06] border-black/[0.07] dark:border-white/[0.1] text-[#5B6472] dark:text-[#D1D5DB]'
+                      }`}
+                    >
+                      <Clock className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        {layover.isTight
+                          ? `在 ${layover.airport} 紧凑中转 · 仅 ${layover.label}，注意衔接`
+                          : `在 ${layover.airport} 中转 · 停留 ${layover.label}`}
+                      </span>
+                    </div>
+                  )}
+                  <article
+                    data-search-id={fltSearchId}
+                    className={`surface-card relative rounded-2xl overflow-hidden transition-all ${
+                      highlightedSearchId === fltSearchId
+                        ? 'ring-2 ring-[var(--accent)] search-highlight-ring'
+                        : ''
+                    }`}
+                  >
                   {/* Top Boarding Strip */}
                   <div
                     className={`relative overflow-hidden px-4 pt-3.5 pb-3 flex items-center justify-between gap-2 ${
@@ -748,6 +790,36 @@ export const VaultTab: React.FC = () => {
                         )}
                       </div>
                     )}
+
+                    {/* On-Site Boarding Pass Fields + Quick-Fill Trigger */}
+                    {hasBoardingDetails && (
+                      <div className="mt-3 pt-3 border-t border-black/[0.06] dark:border-white/[0.08] grid grid-cols-2 sm:grid-cols-3 gap-2">
+                        {boardingFields.map((field) => (
+                          <div
+                            key={field.label}
+                            className="px-2.5 py-2 rounded-xl bg-black/[0.03] dark:bg-white/[0.05] border border-black/[0.05] dark:border-white/[0.07]"
+                          >
+                            <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF] leading-tight">
+                              {field.label}
+                            </p>
+                            <p className="text-sm font-bold font-mono tabular-nums text-[#14181F] dark:text-[#F3F4F6] mt-0.5 truncate">
+                              {field.value}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    <div className="mt-3">
+                      <button
+                        type="button"
+                        onClick={() => setEditingFlightId(flt.id)}
+                        className="w-full min-h-[44px] px-3 rounded-xl bg-black/[0.035] dark:bg-white/[0.06] border border-black/[0.06] dark:border-white/[0.09] text-xs font-semibold text-[#14181F] dark:text-[#E5E7EB] flex items-center justify-center gap-1.5 active:opacity-80"
+                      >
+                        <Pencil className="w-3.5 h-3.5 shrink-0 text-[var(--accent-text)]" />
+                        {hasBoardingDetails ? '编辑登机信息' : '填登机口 / 座位'}
+                      </button>
+                    </div>
                   </div>
 
                   {/* Tear-off dashed divider with Ticket Notches + Confirmation Code */}
@@ -760,35 +832,49 @@ export const VaultTab: React.FC = () => {
                       aria-hidden="true"
                       className="pointer-events-none absolute -top-2.5 -right-2.5 w-5 h-5 rounded-full bg-[var(--surface-canvas)] border border-[var(--hairline)]"
                     />
-                    <div>
+                    <div className="min-w-0">
                       <p className="text-xs uppercase tracking-wider text-[#5B6472] dark:text-[#9CA3AF]">
                         预订确认码 PNR
                       </p>
-                      <p className="text-base font-mono font-bold tracking-wider text-[#14181F] dark:text-[#F3F4F6]">
+                      <p className="text-base font-mono font-bold tracking-wider text-[#14181F] dark:text-[#F3F4F6] truncate">
                         {flt.confirmationCode}
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => copyWithFeedback(pnrCopyKey, flt.confirmationCode, '航班确认码')}
-                      className={`min-h-[44px] px-3.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors ${
-                        pnrCopied
-                          ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30'
-                          : 'bg-[var(--accent-soft)] text-[var(--accent-text)] border border-[var(--accent)]/25'
-                      }`}
-                    >
-                      {pnrCopied ? (
-                        <>
-                          <Check className="w-3.5 h-3.5" />
-                          ✓ 已复制
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="w-3.5 h-3.5" />
-                          复制 PNR
-                        </>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {statusUrls && (
+                        <a
+                          href={statusUrls.googleUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          aria-label={`查询 ${flt.flightNumber} 实时航班动态`}
+                          className="min-h-[44px] px-3 rounded-xl text-xs font-semibold bg-black/[0.045] dark:bg-white/[0.08] border border-black/[0.06] dark:border-white/[0.1] text-[#14181F] dark:text-[#E5E7EB] flex items-center gap-1 active:opacity-80"
+                        >
+                          <Radio className="w-3.5 h-3.5 shrink-0 text-[var(--accent-text)]" />
+                          动态
+                        </a>
                       )}
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => copyWithFeedback(pnrCopyKey, flt.confirmationCode, '航班确认码')}
+                        className={`min-h-[44px] px-3.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+                          pnrCopied
+                            ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30'
+                            : 'bg-[var(--accent-soft)] text-[var(--accent-text)] border border-[var(--accent)]/25'
+                        }`}
+                      >
+                        {pnrCopied ? (
+                          <>
+                            <Check className="w-3.5 h-3.5" />
+                            ✓ 已复制
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3.5 h-3.5" />
+                            复制 PNR
+                          </>
+                        )}
+                      </button>
+                    </div>
                   </div>
 
                   {flt.notes && flt.notes.length > 0 && (
@@ -798,7 +884,8 @@ export const VaultTab: React.FC = () => {
                       ))}
                     </ul>
                   )}
-                </article>
+                  </article>
+                </React.Fragment>
               );
             })}
           </section>
@@ -1605,6 +1692,38 @@ export const VaultTab: React.FC = () => {
           </div>
         )}
       </BottomSheet>
+
+      {/* Flight Boarding Info Quick-Edit BottomSheet */}
+      <FlightQuickEditSheet
+        open={Boolean(editingFlightId)}
+        flight={flights.find((f) => f.id === editingFlightId) ?? null}
+        onClose={() => setEditingFlightId(null)}
+        onSave={(flightId: string, patch: FlightQuickEditPatch) => {
+          updateTripById(activeTrip.id, (prev) => ({
+            ...prev,
+            updatedAt: new Date().toISOString(),
+            vault: {
+              ...prev.vault,
+              flights: prev.vault.flights.map((f: VaultFlight) =>
+                f.id === flightId
+                  ? {
+                      ...f,
+                      gate: patch.gate,
+                      seat: patch.seat,
+                      boardingTime: patch.boardingTime,
+                      terminal: patch.terminal,
+                      checkInCounter: patch.checkInCounter,
+                      baggageClaim: patch.baggageClaim,
+                      arrivalTerminal: patch.arrivalTerminal,
+                    }
+                  : f
+              ),
+            },
+          }));
+          setEditingFlightId(null);
+          showToast('已保存登机牌信息', 'success');
+        }}
+      />
 
       {/* Fullscreen High-Contrast Pinch-to-Zoom & Wake-Lock Voucher Viewer */}
       <VoucherZoomViewer
