@@ -13,7 +13,6 @@ import {
   ChevronRight,
   Clock,
   Copy,
-  CornerDownRight,
   ExternalLink,
   Info,
   MapPin,
@@ -38,7 +37,6 @@ import type {
   WishlistItem,
 } from '../../types/trip';
 import {
-  buildDirectionsUrl,
   buildMapUrl,
   buildTelUrl,
   computeTripPhase,
@@ -1081,24 +1079,6 @@ export const ItineraryTab: React.FC = () => {
   }));
   const dayRouteStops = collectDayRouteStops(currentDay, dayHotel, false);
 
-  const activityRenderRows = (() => {
-    let prevStop: { query: string; title: string } | null = null;
-    return currentDay.activities.map((act) => {
-      const view = resolveActivityView(act);
-      const mapTarget = (view.mapQuery || view.location || '').trim() || undefined;
-      const fromPrevStop =
-        prevStop &&
-        mapTarget &&
-        prevStop.query.toLowerCase() !== mapTarget.toLowerCase()
-          ? prevStop
-          : null;
-      if (mapTarget) {
-        prevStop = { query: mapTarget, title: view.title };
-      }
-      return { act, view, mapTarget, fromPrevStop };
-    });
-  })();
-
   const quickAnchors: Array<{
     id: string;
     label: string;
@@ -1815,7 +1795,9 @@ export const ItineraryTab: React.FC = () => {
             </div>
           ) : (
           <div className="space-y-3">
-            {activityRenderRows.map(({ act, view, mapTarget, fromPrevStop }) => {
+            {currentDay.activities.map((act) => {
+              const view = resolveActivityView(act);
+              const mapTarget = (view.mapQuery || view.location || '').trim() || undefined;
               const isExpanded = Boolean(expandedActivities[act.id]);
               const hasAlternatives = Boolean(act.alternatives && act.alternatives.length > 0);
               const hasExtra = Boolean(
@@ -1837,24 +1819,9 @@ export const ItineraryTab: React.FC = () => {
               const ActIcon = actVisual.icon;
 
               return (
-                <React.Fragment key={act.id}>
-                  {fromPrevStop && mapTarget && (
-                    <div className="flex justify-center -my-1.5">
-                      <a
-                        href={buildDirectionsUrl(fromPrevStop.query, mapTarget, preferences.mapApp)}
-                        target={preferences.mapApp === 'google' ? '_blank' : undefined}
-                        rel="noopener noreferrer"
-                        aria-label={`从${fromPrevStop.title}导航至${view.title}`}
-                        className="min-h-[44px] px-3 inline-flex items-center gap-1.5 text-xs font-medium text-[#5B6472] dark:text-[#9CA3AF] hover:text-[var(--accent-text)] active:opacity-75 transition-colors"
-                      >
-                        <CornerDownRight className="w-3.5 h-3.5 shrink-0 text-[var(--accent-text)]" />
-                        <span>从上一站导航至此</span>
-                        <ChevronRight className="w-3.5 h-3.5 shrink-0 opacity-70" />
-                      </a>
-                    </div>
-                  )}
-                  <article
-                    data-search-id={`itinerary-activity-${act.id}`}
+                <article
+                  key={act.id}
+                  data-search-id={`itinerary-activity-${act.id}`}
                   className={`relative overflow-hidden w-full surface-card rounded-2xl transition-all ${
                     isVibrant && !act.completed ? 'p-3.5 pl-4' : 'p-3.5'
                   } ${
@@ -2132,8 +2099,7 @@ export const ItineraryTab: React.FC = () => {
                       </div>
                     )}
                   </div>
-                  </article>
-                </React.Fragment>
+                </article>
               );
             })}
           </div>
