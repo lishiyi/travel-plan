@@ -22,13 +22,13 @@
    - 为每天提取嵌入式随身物品清单 `days[i].dailyCarry`，按 `verify`（核销必带证件/码）、`wear`（穿搭建议）、`bag`（包内必带）、`optional`（选带）分组，初始 `checked: false`。
    - 把确认过的餐厅设为 `status: "confirmed"`（保留确认码、时间、人数、着装、电话），未预订的备选餐厅放进 `options`。
    - 酒店放入 `vault.hotels`，并用 `days[i].hotelId` 关联每天入住（含最后一天退房早晨）的酒店，供 App「今日全路线预览」一键开启「从当晚酒店出发」；同时附 1–2 条实用的中/英/当地语言 `copyTemplates`（如寄存行李、给司机看地址）。
-   - **精准导航词 `mapQuery`**：为每条有物理地点的活动、备选方案、酒店与灵感池条目填写 Google/Apple Maps 可精准检索的 `mapQuery`（推荐英文或当地官方名 + 城市/片区，如 `"Museo Maya de Cancun"`、`"Fushimi Inari Taisha, Kyoto"`），用于单点跳转与 App **「今日全路线预览」多站点串联导航**。
+   - **精准导航词 `mapQuery`**：为每条有物理地点的活动、备选方案、酒店与灵感池条目填写 Google/Apple Maps 可精准检索的 `mapQuery`（推荐英文或当地官方名 + 城市/片区，如 `"Kyoto National Museum, Kyoto"`、`"Fushimi Inari Taisha, Kyoto"`），用于单点跳转与 App **「今日全路线预览」多站点串联导航**。
    - 接机、包车、演出、门票放入 `vault.bookings`，特别提取 `requiredItems`（核销必带物品）和 `contacts`（电话/WhatsApp/邮箱）。
    - 涉及交通类活动（`category: "transport"`）或接送预订（`vault.bookings`）时，可按需填写可选字段 `transportMode`（`flight` / `car` / `bus` / `subway` / `train` / `ferry` / `walk`）以展示精确交通图标。
    - **单时段备选方案（Plan A / Plan B）与雨天自动联动**：当攻略中某一时段出现「Plan A / Plan B」「雨天备选」「或改为……」等互斥方案时，优先将主方案写在活动主体并补充 `planLabel`（如 `"晴天 · 东福寺赏枫"`），将其余方案拆为 `activities[].alternatives[]`（每项含独立 `id`、`label`、`title`、`summary`，以及各自的 `location`、`mapQuery`、`category`、`costNote`、`details`、`links` 等），不要把备选方案堆进 `details` 文本或制造时间重叠的两条活动；`activeAlternativeId` 默认省略（默认选中主方案）。**若该备选是雨天/室内兜底方案，`label` 或 `title` 务必包含 `雨` / `室内` / `防雨` / `博物馆` / `馆`（或 `rain` / `indoor` / `museum`）关键词**，App 天气条在降水概率 ≥ 50% 或雨天时将自动识别并提供「一键切至雨天备选」。
    - **目的地坐标（推荐填写）**：填写目的地城市中心经纬度 `coordinates: { lat, lon, label? }`，用于 App 端 Open-Meteo 离线 16 天天气预报精准定位（省略时 App 也会按 `destination` 自动解析）。
    - **想去清单 / 灵感池（推荐填写）**：攻略中未排入具体日期时间轴的备选景点、美食餐厅库、顺路咖啡馆、买手店或演出可整理进 `wishlist: WishlistItem[]`（含 `category`、`area`、`mapQuery`、`costNote`、`summary`、`note`），方便出行时在 App 内按片区筛选并随时一键排入某一天。
-   - **航班字段与登机日可选字段**：`vault.flights[]` 的 `flightNumber` 尽量使用标准 IATA 航司+航班号格式（如 `"NH 847"`、`"WN 1735"`），以便 App 一键跳转实时航班动态；`departTime` / `arriveTime` 严格使用 24 小时制（如 `"11:05"`、`"17:00"`）。支持可选填写 `terminal`（出发航站楼）、`arrivalTerminal`（到达航站楼）、`gate`（登机口）、`seat`（座位）、`boardingTime`（登机时间）、`checkInCounter`（值机柜台）、`baggageClaim`（行李转盘）；出发前未知时省略即可，用户可在机场现场一键补填。
+   - **航班字段与登机日可选字段**：`vault.flights[]` 的 `flightNumber` 尽量使用标准 IATA 航司+航班号格式（如 `"NH 847"`、`"JL 123"`），以便 App 一键跳转实时航班动态；`departTime` / `arriveTime` 严格使用 24 小时制（如 `"11:05"`、`"17:00"`）。支持可选填写 `terminal`（出发航站楼）、`arrivalTerminal`（到达航站楼）、`gate`（登机口）、`seat`（座位）、`boardingTime`（登机时间）、`checkInCounter`（值机柜台）、`baggageClaim`（行李转盘）；出发前未知时省略即可，用户可在机场现场一键补填。
    - **增量更新注意**：若是对已有行程 JSON 进行更新，务必保持原有 `id` 与 `createdAt` 不变、将 `updatedAt` 更新为当前 UTC 时间，并保留用户已在手机端上传/勾选的 `vault.documents[].blobKey`、`checked` / `completed` / `activeAlternativeId`、`status === "spent"` 的 `expenses`、`journal` 以及现场补填的航班登机口/座位信息。
    - 为需要离线亮码的凭证（如入境码、离境税码、车票二维码、保单）在 `vault.documents` 中生成占位条目（不填 `blobKey`，由用户自己在手机端上传截图）。
    - 结合目的地语言，在 `guide.phraseCards` 中生成 4–8 张实用大字沟通卡（如饮食忌口、打车去酒店、刷卡/免税询问、紧急求助），给出当地语言 `localText`、读音 `phonetic` 与中文 `translation`。
@@ -81,7 +81,7 @@ export interface Trip {
   accentColor?: string; // 十六进制主题色，例如 "#C84B31" 或 "#0F766E"
   startDate: string;    // YYYY-MM-DD
   endDate: string;      // YYYY-MM-DD
-  timezone: string;     // IANA 时区，例如 "Asia/Tokyo"、"America/Cancun"
+  timezone: string;     // IANA 时区，例如 "Asia/Tokyo"、"Europe/Paris"
   homeTimezone?: string;
   status: TripStatus;
   isDemo?: boolean;     // 真实个人行程请设为 false 或省略
@@ -90,9 +90,9 @@ export interface Trip {
   overview?: { strategy?: string; pacingNote?: string; highlights?: string[]; travelersCount?: number };
   currency: {
     baseCurrency: string;      // 如 "USD" 或 "CNY"
-    localCurrency: string;     // 如 "JPY" 或 "MXN"
+    localCurrency: string;     // 如 "JPY" 或 "EUR"
     secondaryCurrency?: string;
-    ratesFromBase: Record<string, number>; // 1 baseCurrency 对应的各币种汇率，例如 { USD: 1, MXN: 20, CNY: 7.25 }
+    ratesFromBase: Record<string, number>; // 1 baseCurrency 对应的各币种汇率，例如 { USD: 1, JPY: 150, CNY: 7.25 }
     budgetTotal?: number;
     budgetByCategory?: Partial<Record<ExpenseCategory, number>>;
   };
