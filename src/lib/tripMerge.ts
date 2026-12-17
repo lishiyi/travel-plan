@@ -10,9 +10,13 @@ import type {
   TripDirtySection,
   TripExpense,
   TripMeal,
+  VaultBooking,
   VaultDocument,
+  VaultFlight,
+  VaultHotel,
   WishlistItem,
 } from '../types/trip';
+import { nextMonotonicTimestamp } from './ios';
 
 const SECTION_LABELS: Record<TripDirtySection, string> = {
   itinerary: '行程时间轴',
@@ -121,6 +125,246 @@ function mergeBooleanThreeWay(
   }
   return preferLocal ? localVal : remoteVal;
 }
+
+function isStringArrayValue(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === 'string');
+}
+
+function mergeStringArrayThreeWay(
+  localArr: string[] | undefined,
+  remoteArr: string[] | undefined,
+  baseArr: string[] | undefined,
+  preferLocal: boolean
+): string[] | undefined {
+  if (localArr === undefined && remoteArr === undefined) return undefined;
+  const l = localArr ?? [];
+  const r = remoteArr ?? [];
+  if (baseArr !== undefined) {
+    const lChanged = !stableEqual(l, baseArr);
+    const rChanged = !stableEqual(r, baseArr);
+    if (lChanged && !rChanged) return deepClone(l);
+    if (!lChanged && rChanged) return deepClone(r);
+    if (!lChanged && !rChanged) return deepClone(l);
+
+    const baseSet = new Set(baseArr);
+    const lSet = new Set(l);
+    const rSet = new Set(r);
+    const primary = preferLocal ? l : r;
+    const secondary = preferLocal ? r : l;
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const item of [...primary, ...secondary]) {
+      if (seen.has(item)) continue;
+      seen.add(item);
+      if (lSet.has(item) && rSet.has(item)) {
+        out.push(item);
+      } else if (baseSet.has(item)) {
+        // Existed in base and removed on one side -> respect deletion
+        continue;
+      } else {
+        // Newly added on one side -> keep union
+        out.push(item);
+      }
+    }
+    return out;
+  }
+  const primary = preferLocal ? l : r;
+  const secondary = preferLocal ? r : l;
+  return Array.from(new Set([...primary, ...secondary]));
+}
+
+function mergeKeyedArrayThreeWay(
+  localArr: Record<string, unknown>[],
+  remoteArr: Record<string, unknown>[],
+  baseArr: Record<string, unknown>[] | undefined,
+  keyOf: (item: Record<string, unknown>) => string,
+  preferLocal: boolean
+): Record<string, unknown>[] {
+  const toMap = (arr: Record<string, unknown>[]) => {
+    const map = new Map<string, Record<string, unknown>>();
+    for (let i = 0; i < arr.length; i++) {
+      const k = keyOf(arr[i]) || `__idx_${i}`;
+      map.set(k, arr[i]);
+    }
+    return map;
+  };
+  const lMap = toMap(localArr);
+  const rMap = toMap(remoteArr);
+  const bMap = baseArr !== undefined ? toMap(baseArr) : null;
+
+  const primaryKeys = (preferLocal ? localArr : remoteArr).map((item, i) => keyOf(item) || `__idx_${i}`);
+  const secondaryKeys = (preferLocal ? remoteArr : localArr).map((item, i) => keyOf(item) || `__idx_${i}`);
+  const seen = new Set<string>();
+  const out: Record<string, unknown>[] = [];
+
+  for (const k of [...primaryKeys, ...secondaryKeys]) {
+    if (seen.has(k)) continue;
+    seen.add(k);
+    const l = lMap.get(k);
+    const r = rMap.get(k);
+    const b = bMap?.get(k);
+    if (l && r) {
+      out.push(mergeRecordFieldsThreeWay(l, r, b, preferLocal, false));
+    } else if (l && !r) {
+      if (bMap && b && stableEqual(l, b)) continue;
+      out.push(deepClone(l));
+    } else if (!l && r) {
+      if (bMap && b && stableEqual(r, b)) continue;
+      out.push(deepClone(r));
+    }
+  }
+  return out;
+}
+
+interface FieldMergeOptions {
+  arrayUnionKeys?: ReadonlySet<string>;
+  objectArrayMergeByKey?: Record<string, (item: Record<string, unknown>) => string>;
+}
+
+/**
+ * Field-level 3-way merge for structured records (flights, hotels, bookings, meals, wishlist, activities).
+ * Compares each key against `baseItem`: single-side edits win per field, concurrent edits on the same
+ * field resolve via array union (for configured list keys) or `preferLocal`.
+ */
+function mergeRecordFieldsThreeWay<T extends Record<string, unknown>>(
+  localItem: T,
+  remoteItem: T,
+  baseItem: T | undefined,
+  preferLocal: boolean,
+  remoteOwnsSection: boolean,
+  options?: FieldMergeOptions
+): T {
+  if (remoteOwnsSection && !baseItem) {
+    return deepClone(remoteItem);
+  }
+
+  const keys = new Set<string>([
+    ...Object.keys(localItem),
+    ...Object.keys(remoteItem),
+    ...(baseItem ? Object.keys(baseItem) : []),
+  ]);
+  const out: Record<string, unknown> = {};
+
+  for (const key of keys) {
+    const lVal = localItem[key];
+    const rVal = remoteItem[key];
+    const bVal = baseItem?.[key];
+
+    if (stableEqual(lVal, rVal)) {
+      if (lVal !== undefined) out[key] = deepClone(lVal);
+      continue;
+    }
+
+    if (baseItem !== undefined) {
+      const lChanged = !stableEqual(lVal, bVal);
+      const rChanged = !stableEqual(rVal, bVal);
+      if (lChanged && !rChanged) {
+        if (lVal !== undefined) out[key] = deepClone(lVal);
+        continue;
+      }
+      if (!lChanged && rChanged) {
+        if (rVal !== undefined) out[key] = deepClone(rVal);
+        continue;
+      }
+
+      // Both sides changed this same field
+      if (
+        options?.arrayUnionKeys?.has(key) &&
+        (lVal === undefined || isStringArrayValue(lVal)) &&
+        (rVal === undefined || isStringArrayValue(rVal)) &&
+        (bVal === undefined || isStringArrayValue(bVal))
+      ) {
+        const mergedArr = mergeStringArrayThreeWay(lVal, rVal, bVal, preferLocal);
+        if (mergedArr !== undefined) out[key] = mergedArr;
+        continue;
+      }
+      const keyExtractor = options?.objectArrayMergeByKey?.[key];
+      if (keyExtractor && Array.isArray(lVal) && Array.isArray(rVal)) {
+        out[key] = mergeKeyedArrayThreeWay(
+          lVal as Record<string, unknown>[],
+          rVal as Record<string, unknown>[],
+          Array.isArray(bVal) ? (bVal as Record<string, unknown>[]) : undefined,
+          keyExtractor,
+          preferLocal
+        );
+        continue;
+      }
+      const chosen = preferLocal ? lVal : rVal;
+      if (chosen !== undefined) out[key] = deepClone(chosen);
+      continue;
+    }
+
+    // No base snapshot: preserve populated value if the other side is empty, or union configured arrays
+    const lEmpty = lVal === undefined || lVal === '';
+    const rEmpty = rVal === undefined || rVal === '';
+    if (!lEmpty && rEmpty) {
+      out[key] = deepClone(lVal);
+    } else if (lEmpty && !rEmpty) {
+      out[key] = deepClone(rVal);
+    } else if (
+      options?.arrayUnionKeys?.has(key) &&
+      (lVal === undefined || isStringArrayValue(lVal)) &&
+      (rVal === undefined || isStringArrayValue(rVal))
+    ) {
+      const mergedArr = mergeStringArrayThreeWay(lVal, rVal, undefined, preferLocal);
+      if (mergedArr !== undefined) out[key] = mergedArr;
+    } else if (
+      options?.objectArrayMergeByKey?.[key] &&
+      Array.isArray(lVal) &&
+      Array.isArray(rVal)
+    ) {
+      out[key] = mergeKeyedArrayThreeWay(
+        lVal as Record<string, unknown>[],
+        rVal as Record<string, unknown>[],
+        undefined,
+        options.objectArrayMergeByKey[key],
+        preferLocal
+      );
+    } else {
+      const chosen = preferLocal ? lVal : rVal;
+      if (chosen !== undefined) out[key] = deepClone(chosen);
+    }
+  }
+
+  return out as T;
+}
+
+const FLIGHT_FIELD_MERGE_OPTS: FieldMergeOptions = {
+  arrayUnionKeys: new Set(['notes']),
+};
+
+const HOTEL_FIELD_MERGE_OPTS: FieldMergeOptions = {
+  arrayUnionKeys: new Set(['perks', 'warnings']),
+  objectArrayMergeByKey: {
+    copyTemplates: (item) => String(item.label ?? ''),
+  },
+};
+
+const BOOKING_FIELD_MERGE_OPTS: FieldMergeOptions = {
+  arrayUnionKeys: new Set(['instructions', 'requiredItems']),
+  objectArrayMergeByKey: {
+    contacts: (item) => String(item.label ?? ''),
+  },
+};
+
+const MEAL_FIELD_MERGE_OPTS: FieldMergeOptions = {
+  objectArrayMergeByKey: {
+    options: (item) => String(item.name ?? ''),
+  },
+};
+
+const WISHLIST_FIELD_MERGE_OPTS: FieldMergeOptions = {
+  objectArrayMergeByKey: {
+    links: (item) => String(item.url ?? item.label ?? ''),
+  },
+};
+
+const ACTIVITY_FIELD_MERGE_OPTS: FieldMergeOptions = {
+  arrayUnionKeys: new Set(['details']),
+  objectArrayMergeByKey: {
+    links: (item) => String(item.url ?? item.label ?? ''),
+  },
+};
 
 interface ThreeWayCollectionResult<T> {
   merged: T[];
@@ -561,6 +805,74 @@ function mergeAlternatives(
   return res.merged.length > 0 ? res.merged : undefined;
 }
 
+function combineSingleActivity(
+  l: Activity,
+  r: Activity,
+  b: Activity | undefined,
+  preferLocal: boolean,
+  remoteOwnsSection: boolean
+): Activity {
+  if (remoteOwnsSection && !b) {
+    return deepClone(r);
+  }
+
+  const winner = mergeRecordFieldsThreeWay(
+    l as unknown as Record<string, unknown>,
+    r as unknown as Record<string, unknown>,
+    b as unknown as Record<string, unknown> | undefined,
+    preferLocal,
+    remoteOwnsSection,
+    ACTIVITY_FIELD_MERGE_OPTS
+  ) as unknown as Activity;
+
+  const mergedAlts = mergeAlternatives(
+    l.alternatives,
+    r.alternatives,
+    b?.alternatives,
+    preferLocal,
+    remoteOwnsSection
+  );
+  if (mergedAlts) {
+    winner.alternatives = mergedAlts;
+  } else {
+    delete winner.alternatives;
+  }
+
+  if (Boolean(l.completed) !== Boolean(r.completed)) {
+    winner.completed = mergeBooleanThreeWay(
+      Boolean(l.completed),
+      Boolean(r.completed),
+      b ? Boolean(b.completed) : undefined,
+      preferLocal
+    );
+  }
+
+  if (l.activeAlternativeId !== r.activeAlternativeId) {
+    if (b) {
+      const lAltChanged = l.activeAlternativeId !== b.activeAlternativeId;
+      const rAltChanged = r.activeAlternativeId !== b.activeAlternativeId;
+      if (lAltChanged && !rAltChanged) {
+        winner.activeAlternativeId = l.activeAlternativeId;
+      } else if (!lAltChanged && rAltChanged) {
+        winner.activeAlternativeId = r.activeAlternativeId;
+      } else {
+        winner.activeAlternativeId = preferLocal
+          ? l.activeAlternativeId
+          : r.activeAlternativeId;
+      }
+    } else {
+      winner.activeAlternativeId = preferLocal
+        ? l.activeAlternativeId
+        : r.activeAlternativeId;
+    }
+    if (winner.activeAlternativeId === undefined) {
+      delete winner.activeAlternativeId;
+    }
+  }
+
+  return winner;
+}
+
 function mergeActivities(
   localActivities: Activity[],
   remoteActivities: Activity[],
@@ -578,56 +890,8 @@ function mergeActivities(
   const res = mergeByIdThreeWay(localActivities, remoteActivities, baseActivities, {
     preferLocal,
     remoteOwnsSection,
-    combineBoth: (l, r, b) => {
-      if (remoteOwnsSection && !b) {
-        return deepClone(r);
-      }
-
-      const winner = deepClone(preferLocal ? l : r);
-      const mergedAlts = mergeAlternatives(
-        l.alternatives,
-        r.alternatives,
-        b?.alternatives,
-        preferLocal,
-        remoteOwnsSection
-      );
-      if (mergedAlts) {
-        winner.alternatives = mergedAlts;
-      } else {
-        delete winner.alternatives;
-      }
-
-      if (l.completed !== r.completed) {
-        winner.completed = mergeBooleanThreeWay(
-          Boolean(l.completed),
-          Boolean(r.completed),
-          b ? Boolean(b.completed) : undefined,
-          preferLocal
-        );
-      }
-
-      if (l.activeAlternativeId !== r.activeAlternativeId) {
-        if (b) {
-          const lAltChanged = l.activeAlternativeId !== b.activeAlternativeId;
-          const rAltChanged = r.activeAlternativeId !== b.activeAlternativeId;
-          if (lAltChanged && !rAltChanged) {
-            winner.activeAlternativeId = l.activeAlternativeId;
-          } else if (!lAltChanged && rAltChanged) {
-            winner.activeAlternativeId = r.activeAlternativeId;
-          } else {
-            winner.activeAlternativeId = preferLocal
-              ? l.activeAlternativeId
-              : r.activeAlternativeId;
-          }
-        } else {
-          winner.activeAlternativeId = preferLocal
-            ? l.activeAlternativeId
-            : r.activeAlternativeId;
-        }
-      }
-
-      return winner;
-    },
+    combineBoth: (l, r, b) =>
+      combineSingleActivity(l, r, b, preferLocal, remoteOwnsSection),
   });
 
   return {
@@ -711,12 +975,134 @@ function mergeDays(
   const bMap = hasBase ? new Map<number, TripDay>(baseDays.map((d) => [d.dayNumber, d])) : null;
   const allDayNumbers = Array.from(new Set([...lMap.keys(), ...rMap.keys()])).sort((a, b) => a - b);
 
+  // Build trip-wide activityId -> { dayNumber, activity } index to detect cross-day moves before per-day merging
+  const buildActivityIndex = (days: TripDay[] | undefined) => {
+    const idx = new Map<string, { dayNumber: number; activity: Activity }>();
+    if (!days) return idx;
+    for (const day of days) {
+      for (const act of day.activities) {
+        if (!idx.has(act.id)) {
+          idx.set(act.id, { dayNumber: day.dayNumber, activity: act });
+        }
+      }
+    }
+    return idx;
+  };
+
+  const localActIdx = buildActivityIndex(localDays);
+  const remoteActIdx = buildActivityIndex(remoteDays);
+  const baseActIdx = hasBase ? buildActivityIndex(baseDays) : null;
+
+  // Plan for cross-day moved activities:
+  // - globallyDeletedMovedIds: moved on one side, deleted on the winning side
+  // - movedTargetByActId: activity should live ONLY on targetDayNumber with pre-merged activity payload
+  // - sameDayRelocatedBaseByActId: both sides moved the same activity to the same new day -> carry base snapshot
+  const globallyDeletedMovedIds = new Set<string>();
+  const movedTargetByActId = new Map<string, { targetDayNumber: number; activity: Activity; side: 'local' | 'remote' }>();
+  const sameDayRelocatedBaseByActId = new Map<string, { targetDayNumber: number; baseActivity: Activity }>();
+
   let localAddedActs = 0;
   let remoteAddedActs = 0;
   let localDeletedActs = 0;
   let remoteDeletedActs = 0;
   let localAddedMeals = 0;
   let remoteAddedMeals = 0;
+
+  const allActIds = new Set<string>([
+    ...localActIdx.keys(),
+    ...remoteActIdx.keys(),
+    ...(baseActIdx ? baseActIdx.keys() : []),
+  ]);
+
+  for (const actId of allActIds) {
+    const lLoc = localActIdx.get(actId);
+    const rLoc = remoteActIdx.get(actId);
+    const bLoc = baseActIdx?.get(actId);
+
+    if (lLoc && rLoc) {
+      if (lLoc.dayNumber !== rLoc.dayNumber) {
+        let targetDayNumber: number;
+        let side: 'local' | 'remote';
+        if (bLoc) {
+          const localMoved = lLoc.dayNumber !== bLoc.dayNumber;
+          const remoteMoved = rLoc.dayNumber !== bLoc.dayNumber;
+          if (localMoved && !remoteMoved) {
+            targetDayNumber = lLoc.dayNumber;
+            side = 'local';
+          } else if (!localMoved && remoteMoved) {
+            targetDayNumber = rLoc.dayNumber;
+            side = 'remote';
+          } else {
+            targetDayNumber = preferLocal ? lLoc.dayNumber : rLoc.dayNumber;
+            side = preferLocal ? 'local' : 'remote';
+          }
+        } else {
+          targetDayNumber = preferLocal ? lLoc.dayNumber : rLoc.dayNumber;
+          side = preferLocal ? 'local' : 'remote';
+        }
+        const mergedAct = combineSingleActivity(
+          lLoc.activity,
+          rLoc.activity,
+          bLoc?.activity,
+          preferLocal,
+          remoteOwnsSection
+        );
+        movedTargetByActId.set(actId, { targetDayNumber, activity: mergedAct, side });
+      } else if (bLoc && bLoc.dayNumber !== lLoc.dayNumber) {
+        // Both sides moved this activity from bLoc.dayNumber to the same lLoc.dayNumber
+        sameDayRelocatedBaseByActId.set(actId, {
+          targetDayNumber: lLoc.dayNumber,
+          baseActivity: bLoc.activity,
+        });
+      }
+      continue;
+    }
+
+    if (bLoc && lLoc && !rLoc && lLoc.dayNumber !== bLoc.dayNumber) {
+      // Local moved activity across days while remote deleted it
+      if (!preferLocal || remoteOwnsSection) {
+        globallyDeletedMovedIds.add(actId);
+        remoteDeletedActs += 1;
+      } else {
+        movedTargetByActId.set(actId, {
+          targetDayNumber: lLoc.dayNumber,
+          activity: deepClone(lLoc.activity),
+          side: 'local',
+        });
+      }
+      continue;
+    }
+
+    if (bLoc && !lLoc && rLoc && rLoc.dayNumber !== bLoc.dayNumber) {
+      // Remote moved activity across days while local deleted it
+      if (preferLocal) {
+        globallyDeletedMovedIds.add(actId);
+        localDeletedActs += 1;
+      } else {
+        movedTargetByActId.set(actId, {
+          targetDayNumber: rLoc.dayNumber,
+          activity: deepClone(rLoc.activity),
+          side: 'remote',
+        });
+      }
+    }
+  }
+
+  const adjustSingleSideActivities = (acts: Activity[], dayNumber: number): Activity[] => {
+    const out: Activity[] = [];
+    for (const act of acts) {
+      if (globallyDeletedMovedIds.has(act.id)) continue;
+      const moved = movedTargetByActId.get(act.id);
+      if (moved) {
+        if (moved.targetDayNumber === dayNumber) {
+          out.push(deepClone(moved.activity));
+        }
+        continue;
+      }
+      out.push(deepClone(act));
+    }
+    return out;
+  };
 
   const merged: TripDay[] = [];
 
@@ -733,9 +1119,11 @@ function mergeDays(
           continue;
         }
       }
-      localAddedActs += lDay.activities.length;
+      const nextDay = deepClone(lDay);
+      nextDay.activities = adjustSingleSideActivities(lDay.activities, dayNumber);
+      localAddedActs += nextDay.activities.filter((a) => !movedTargetByActId.has(a.id)).length;
       localAddedMeals += lDay.meals.length;
-      merged.push(deepClone(lDay));
+      merged.push(nextDay);
       continue;
     }
 
@@ -747,9 +1135,11 @@ function mergeDays(
           continue;
         }
       }
-      remoteAddedActs += rDay.activities.length;
+      const nextDay = deepClone(rDay);
+      nextDay.activities = adjustSingleSideActivities(rDay.activities, dayNumber);
+      remoteAddedActs += nextDay.activities.filter((a) => !movedTargetByActId.has(a.id)).length;
       remoteAddedMeals += rDay.meals.length;
-      merged.push(deepClone(rDay));
+      merged.push(nextDay);
       continue;
     }
 
@@ -766,15 +1156,66 @@ function mergeDays(
     }
     const nextDay = deepClone(headerSource);
 
+    // Filter out activities handled by cross-day moves and inject merged payloads on their target day
+    let movedInLocalCount = 0;
+    let movedInRemoteCount = 0;
+
+    const localActsForDay: Activity[] = [];
+    for (const act of local.activities) {
+      if (globallyDeletedMovedIds.has(act.id)) continue;
+      const moved = movedTargetByActId.get(act.id);
+      if (moved) {
+        if (moved.targetDayNumber === dayNumber) {
+          localActsForDay.push(deepClone(moved.activity));
+          movedInLocalCount += 1;
+        }
+        continue;
+      }
+      localActsForDay.push(act);
+    }
+
+    const remoteActsForDay: Activity[] = [];
+    for (const act of remote.activities) {
+      if (globallyDeletedMovedIds.has(act.id)) continue;
+      const moved = movedTargetByActId.get(act.id);
+      if (moved) {
+        if (moved.targetDayNumber === dayNumber) {
+          remoteActsForDay.push(deepClone(moved.activity));
+          movedInRemoteCount += 1;
+        }
+        continue;
+      }
+      remoteActsForDay.push(act);
+    }
+
+    let baseActsForDay: Activity[] | undefined;
+    if (bDay) {
+      baseActsForDay = bDay.activities.filter((act) => {
+        if (globallyDeletedMovedIds.has(act.id)) return false;
+        if (movedTargetByActId.has(act.id)) return false;
+        const relocated = sameDayRelocatedBaseByActId.get(act.id);
+        if (relocated && relocated.targetDayNumber !== dayNumber) return false;
+        return true;
+      });
+      for (const [actId, reloc] of sameDayRelocatedBaseByActId.entries()) {
+        if (
+          reloc.targetDayNumber === dayNumber &&
+          !baseActsForDay.some((a) => a.id === actId)
+        ) {
+          baseActsForDay.push(reloc.baseActivity);
+        }
+      }
+    }
+
     const acts = mergeActivities(
-      local.activities,
-      remote.activities,
-      bDay?.activities,
+      localActsForDay,
+      remoteActsForDay,
+      baseActsForDay,
       preferLocal,
       remoteOwnsSection
     );
-    localAddedActs += acts.localAdded;
-    remoteAddedActs += acts.remoteAdded;
+    localAddedActs += Math.max(0, acts.localAdded - movedInLocalCount);
+    remoteAddedActs += Math.max(0, acts.remoteAdded - movedInRemoteCount);
     localDeletedActs += acts.localDeleted;
     remoteDeletedActs += acts.remoteDeleted;
     nextDay.activities = acts.merged;
@@ -791,7 +1232,19 @@ function mergeDays(
       local.meals,
       remote.meals,
       bDay?.meals,
-      { preferLocal, remoteOwnsSection }
+      {
+        preferLocal,
+        remoteOwnsSection,
+        combineBoth: (l, r, b) =>
+          mergeRecordFieldsThreeWay(
+            l as unknown as Record<string, unknown>,
+            r as unknown as Record<string, unknown>,
+            b as unknown as Record<string, unknown> | undefined,
+            preferLocal,
+            remoteOwnsSection,
+            MEAL_FIELD_MERGE_OPTS
+          ) as unknown as TripMeal,
+      }
     );
     localAddedMeals += meals.localOnlyCount;
     remoteAddedMeals += meals.remoteOnlyCount;
@@ -927,23 +1380,56 @@ export function mergeTripsSmart(
     localDirty: vaultDirty,
     hasLocalDirtyInfo,
   });
-  const flightsRes = mergeByIdThreeWay(
+  const flightsRes = mergeByIdThreeWay<VaultFlight>(
     localTrip.vault.flights,
     remoteTrip.vault.flights,
     base?.vault.flights,
-    vaultPolicy
+    {
+      ...vaultPolicy,
+      combineBoth: (l, r, b) =>
+        mergeRecordFieldsThreeWay(
+          l as unknown as Record<string, unknown>,
+          r as unknown as Record<string, unknown>,
+          b as unknown as Record<string, unknown> | undefined,
+          vaultPolicy.preferLocal,
+          vaultPolicy.remoteOwnsSection,
+          FLIGHT_FIELD_MERGE_OPTS
+        ) as unknown as VaultFlight,
+    }
   );
-  const hotelsRes = mergeByIdThreeWay(
+  const hotelsRes = mergeByIdThreeWay<VaultHotel>(
     localTrip.vault.hotels,
     remoteTrip.vault.hotels,
     base?.vault.hotels,
-    vaultPolicy
+    {
+      ...vaultPolicy,
+      combineBoth: (l, r, b) =>
+        mergeRecordFieldsThreeWay(
+          l as unknown as Record<string, unknown>,
+          r as unknown as Record<string, unknown>,
+          b as unknown as Record<string, unknown> | undefined,
+          vaultPolicy.preferLocal,
+          vaultPolicy.remoteOwnsSection,
+          HOTEL_FIELD_MERGE_OPTS
+        ) as unknown as VaultHotel,
+    }
   );
-  const bookingsRes = mergeByIdThreeWay(
+  const bookingsRes = mergeByIdThreeWay<VaultBooking>(
     localTrip.vault.bookings,
     remoteTrip.vault.bookings,
     base?.vault.bookings,
-    vaultPolicy
+    {
+      ...vaultPolicy,
+      combineBoth: (l, r, b) =>
+        mergeRecordFieldsThreeWay(
+          l as unknown as Record<string, unknown>,
+          r as unknown as Record<string, unknown>,
+          b as unknown as Record<string, unknown> | undefined,
+          vaultPolicy.preferLocal,
+          vaultPolicy.remoteOwnsSection,
+          BOOKING_FIELD_MERGE_OPTS
+        ) as unknown as VaultBooking,
+    }
   );
   const docsRes = mergeVaultDocuments(
     localTrip.vault.documents,
@@ -1009,17 +1495,27 @@ export function mergeTripsSmart(
     localWishlist,
     remoteWishlist,
     baseWishlist,
-    wishlistPolicy
+    {
+      ...wishlistPolicy,
+      combineBoth: (l, r, b) =>
+        mergeRecordFieldsThreeWay(
+          l as unknown as Record<string, unknown>,
+          r as unknown as Record<string, unknown>,
+          b as unknown as Record<string, unknown> | undefined,
+          wishlistPolicy.preferLocal,
+          wishlistPolicy.remoteOwnsSection,
+          WISHLIST_FIELD_MERGE_OPTS
+        ) as unknown as WishlistItem,
+    }
   );
   mergedTrip.wishlist = wishlistRes.merged;
 
-  // Ensure merged timestamp is the latest of both sides and now
-  const maxMs = Math.max(
-    Date.parse(localTrip.updatedAt) || 0,
-    Date.parse(remoteTrip.updatedAt) || 0,
-    Date.now()
+  // Ensure merged timestamp is strictly newer than all participating snapshots and >= Date.now()
+  mergedTrip.updatedAt = nextMonotonicTimestamp(
+    localTrip.updatedAt,
+    remoteTrip.updatedAt,
+    base?.updatedAt
   );
-  mergedTrip.updatedAt = new Date(maxMs).toISOString();
 
   // 6. Human-readable Chinese summaries
   const localSummary: string[] = [];

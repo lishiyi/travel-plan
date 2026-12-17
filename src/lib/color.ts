@@ -85,7 +85,7 @@ const DARK_CARD: RgbColor = { r: 22, g: 26, b: 34 };       // #161A22
 const DARK_CANVAS: RgbColor = { r: 13, g: 16, b: 21 };     // #0D1015
 
 export function parseHexColor(input?: string): RgbColor {
-  const raw = (input || '').trim().replace(/^#/, '');
+  const raw = (typeof input === 'string' ? input : '').trim().replace(/^#/, '');
   let normalized = raw;
   if (/^[0-9a-fA-F]{3}$/.test(raw)) {
     normalized = raw

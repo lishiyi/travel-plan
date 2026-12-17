@@ -45,6 +45,7 @@ import {
   loadActiveTripId,
   loadPreferences,
   loadWorkspaceMeta,
+  nextMonotonicTimestamp,
   saveActiveTripId,
   savePreferences,
   saveWorkspaceMeta,
@@ -330,6 +331,58 @@ function cloneDirtySections(
   return out;
 }
 
+export type TripSyncDecision = 'noop' | 'push' | 'pull' | 'conflict';
+
+/**
+ * Determines sync direction for a trip present on both local and remote.
+ * Strictly honors `localDirtySections` so skewed clocks never cause remote to silently overwrite local edits.
+ */
+export function classifyTripSyncDirection(params: {
+  localTrip: Trip;
+  remoteTrip: Trip;
+  baseTs?: string;
+  localDirtySections?: TripDirtySection[];
+}): TripSyncDecision {
+  const { localTrip, remoteTrip, baseTs, localDirtySections } = params;
+  const hasLocalDirty = Boolean(localDirtySections && localDirtySections.length > 0);
+  const cmp = compareIso(localTrip.updatedAt, remoteTrip.updatedAt);
+
+  if (hasLocalDirty) {
+    if (baseTs) {
+      const remoteAdvancedPastBase = compareIso(remoteTrip.updatedAt, baseTs) > 0;
+      // Remote still at/before base while local has dirty edits -> push (even if local clock was behind)
+      if (!remoteAdvancedPastBase) {
+        return 'push';
+      }
+      // Remote also changed past base while local has dirty edits -> MUST merge/conflict
+      return 'conflict';
+    }
+    // No baseTs recorded, yet local has explicit dirty edits
+    if (hasSubstantiveTripDiff(localTrip, remoteTrip)) {
+      return 'conflict';
+    }
+    return cmp > 0 ? 'push' : 'noop';
+  }
+
+  if (cmp === 0) {
+    return 'noop';
+  }
+
+  if (baseTs) {
+    const localAdvanced = compareIso(localTrip.updatedAt, baseTs) > 0;
+    const remoteAdvanced = compareIso(remoteTrip.updatedAt, baseTs) > 0;
+    if (localAdvanced && !remoteAdvanced) return 'push';
+    if (!localAdvanced && remoteAdvanced) return 'pull';
+    if (localAdvanced && remoteAdvanced) return 'conflict';
+    return cmp > 0 ? 'push' : 'pull';
+  }
+
+  if (hasSubstantiveTripDiff(localTrip, remoteTrip)) {
+    return 'conflict';
+  }
+  return cmp > 0 ? 'push' : 'pull';
+}
+
 export async function syncWorkspaceWithGitHub(
   config: GitHubSyncConfig,
   options?: {
@@ -393,14 +446,18 @@ async function runWorkspaceSyncLocked(
   let remoteManifest: WorkspaceManifest | null = null;
   let remoteManifestPath: string | null = null;
   let remoteManifestSha: string | undefined;
+  let manifestDecryptedWithPassphrase = false;
 
   if (preferredManifestEntry) {
     remoteManifestPath = preferredManifestEntry.path;
     remoteManifestSha = preferredManifestEntry.raw.sha;
     const text = decodeContentBase64(preferredManifestEntry.raw.base64);
-    const { data: decoded } = await decodeJsonOrDecryptWithMeta(text, passphrase);
+    const { data: decoded, wasEncrypted } = await decodeJsonOrDecryptWithMeta(text, passphrase);
     if (isWorkspaceManifest(decoded)) {
       remoteManifest = decoded;
+      if (wasEncrypted) {
+        manifestDecryptedWithPassphrase = true;
+      }
     } else if (
       decoded &&
       typeof decoded === 'object' &&
@@ -549,8 +606,10 @@ async function runWorkspaceSyncLocked(
       if (err instanceof SyncPassphraseRequiredError) {
         throw err;
       }
-      // Re-throw wrong passphrase errors so user can re-enter passphrase
-      if (err instanceof Error && err.message.includes('口令')) {
+      // Re-throw wrong passphrase errors only when the passphrase was not already proven valid
+      // by decrypting the workspace manifest. Once manifest decryption succeeded with this
+      // passphrase, isolate a single unreadable/old-key .enc.json trip via markRemoteFileUnwritable.
+      if (!manifestDecryptedWithPassphrase && err instanceof Error && err.message.includes('口令')) {
         throw err;
       }
       markRemoteFileUnwritable(
@@ -780,36 +839,20 @@ async function runWorkspaceSyncLocked(
       continue;
     }
 
-    if (compareIso(local.updatedAt, remote.trip.updatedAt) === 0) {
-      continue;
-    }
-
     const baseTs = localMeta.syncedTripUpdatedAt?.[tripId];
-    const isFastForwardPush =
-      Boolean(baseTs) &&
-      compareIso(remote.trip.updatedAt, baseTs) <= 0 &&
-      compareIso(local.updatedAt, baseTs) > 0;
-    const isFastForwardPull =
-      Boolean(baseTs) &&
-      compareIso(local.updatedAt, baseTs) <= 0 &&
-      compareIso(remote.trip.updatedAt, baseTs) > 0;
+    const decision = classifyTripSyncDirection({
+      localTrip: local,
+      remoteTrip: remote.trip,
+      baseTs,
+      localDirtySections: startDirtySections[tripId],
+    });
 
-    if (isFastForwardPush || isFastForwardPull) {
-      continue;
-    }
-
-    const bothAdvancedPastBase =
-      Boolean(baseTs) &&
-      compareIso(local.updatedAt, baseTs) > 0 &&
-      compareIso(remote.trip.updatedAt, baseTs) > 0;
-    const unbaselinedDiff = !baseTs && hasSubstantiveTripDiff(local, remote.trip);
-
-    if (bothAdvancedPastBase || unbaselinedDiff) {
+    if (decision === 'conflict') {
       const baseTrip = await getSyncBase(tripId);
       const smart = mergeTripsSmart(
         local,
         remote.trip,
-        localMeta.dirtySections?.[tripId],
+        startDirtySections[tripId],
         baseTrip
       );
       const choice = resolutions?.[tripId];
@@ -1020,8 +1063,15 @@ async function runWorkspaceSyncLocked(
       continue;
     }
 
-    const cmp = compareIso(currentLocal.updatedAt, currentRemote.trip.updatedAt);
-    if (cmp === 0) {
+    const baseTs = localMeta.syncedTripUpdatedAt?.[tripId];
+    const decision = classifyTripSyncDirection({
+      localTrip: currentLocal,
+      remoteTrip: currentRemote.trip,
+      baseTs,
+      localDirtySections: startDirtySections[tripId],
+    });
+
+    if (decision === 'noop') {
       // Force migration even when timestamps are identical if encryption mode is on & remote is plaintext
       if (remoteNeedsEncryptMigration) {
         await pushTripToRemote(tripId, currentLocal, currentRemote);
@@ -1039,23 +1089,36 @@ async function runWorkspaceSyncLocked(
       continue;
     }
 
-    const baseTs = localMeta.syncedTripUpdatedAt?.[tripId];
-    const isFastForwardPush =
-      Boolean(baseTs) &&
-      compareIso(currentRemote.trip.updatedAt, baseTs) <= 0 &&
-      compareIso(currentLocal.updatedAt, baseTs) > 0;
-    const isFastForwardPull =
-      Boolean(baseTs) &&
-      compareIso(currentLocal.updatedAt, baseTs) <= 0 &&
-      compareIso(currentRemote.trip.updatedAt, baseTs) > 0;
-
-    if (isFastForwardPush || (!isFastForwardPull && cmp > 0)) {
-      await pushTripToRemote(tripId, currentLocal, currentRemote);
-      await saveSyncBase(currentLocal);
+    if (decision === 'push') {
+      let tripToPush = currentLocal;
+      // If a dirty local edit had a skewed timestamp <= remote/base, advance it monotonically before push
+      if (compareIso(currentLocal.updatedAt, currentRemote.trip.updatedAt) <= 0) {
+        const bumpedTs = nextMonotonicTimestamp(
+          currentLocal.updatedAt,
+          currentRemote.trip.updatedAt,
+          baseTs
+        );
+        tripToPush = await enqueueTripWrite(tripId, async () => {
+          const latestLocal = await getTripById(tripId);
+          if (
+            latestLocal &&
+            startUpdatedAt[tripId] &&
+            latestLocal.updatedAt !== startUpdatedAt[tripId]
+          ) {
+            return { ...currentLocal, updatedAt: bumpedTs };
+          }
+          const updatedLocal: Trip = { ...currentLocal, updatedAt: bumpedTs };
+          await saveTrip(updatedLocal, { preserveUpdatedAt: true });
+          return updatedLocal;
+        });
+        localTripMap.set(tripId, tripToPush);
+      }
+      await pushTripToRemote(tripId, tripToPush, currentRemote);
+      await saveSyncBase(tripToPush);
       pushedTrips++;
       syncedTripIds.add(tripId);
-      syncedFinalUpdatedAt[tripId] = currentLocal.updatedAt;
-      syncedTripBaselineUpdatedAt[tripId] = currentLocal.updatedAt;
+      syncedFinalUpdatedAt[tripId] = tripToPush.updatedAt;
+      syncedTripBaselineUpdatedAt[tripId] = tripToPush.updatedAt;
     } else {
       const casRes = await savePulledTripWithCas(tripId, currentRemote.trip);
       localTripMap.set(tripId, casRes.localTripAfter);
@@ -1277,8 +1340,20 @@ async function runWorkspaceSyncLocked(
     }
 
     if (remoteMeta.encrypted || remoteMeta.path.endsWith('.enc.json')) {
-      const text = decodeContentBase64(raw.base64);
-      const { data: decodedRaw } = await decodeJsonOrDecryptWithMeta(text, passphrase);
+      let decodedRaw: unknown;
+      try {
+        const text = decodeContentBase64(raw.base64);
+        const decodedRes = await decodeJsonOrDecryptWithMeta(text, passphrase);
+        decodedRaw = decodedRes.data;
+      } catch (err) {
+        if (err instanceof SyncPassphraseRequiredError) {
+          throw err;
+        }
+        if (!manifestDecryptedWithPassphrase && err instanceof Error && err.message.includes('口令')) {
+          throw err;
+        }
+        continue;
+      }
       const decoded = decodedRaw as Partial<EncryptedBlobPayload>;
       if (!decoded || typeof decoded.dataBase64 !== 'string') {
         continue;
@@ -1314,9 +1389,16 @@ async function runWorkspaceSyncLocked(
     downloadedBlobs++;
   }
 
-  // 4c. Enforce plaintext -> encrypted migration for referenced blobs when encryptBeforePush is enabled
+  // 4c. Enforce plaintext -> encrypted migration for referenced blobs AND delete unreferenced plaintext orphan blobs
   if (config.encryptBeforePush) {
-    for (const blobKey of referencedKeys) {
+    const allBlobKeysToCheck = new Set<string>([
+      ...referencedKeys,
+      ...remotePlaintextBlobFilesByKey.keys(),
+      ...Object.keys(nextManifestBlobs),
+    ]);
+
+    for (const blobKey of allBlobKeysToCheck) {
+      const isReferenced = referencedKeys.has(blobKey);
       const remoteMeta = remoteBlobByKey.get(blobKey);
       const plaintextFiles = remotePlaintextBlobFilesByKey.get(blobKey) ?? [];
       const metaIsPlaintext = Boolean(
@@ -1324,6 +1406,44 @@ async function runWorkspaceSyncLocked(
       );
 
       if (!metaIsPlaintext && plaintextFiles.length === 0) {
+        continue;
+      }
+
+      if (!isReferenced) {
+        // Unreferenced orphan plaintext blob (e.g. deleted voucher/QR/passport): delete from remote & manifest
+        const deletedPaths = new Set<string>();
+        if (metaIsPlaintext && remoteMeta) {
+          const oldFile = remoteBlobFileByPath.get(remoteMeta.path);
+          if (oldFile) {
+            await deleteGitHubFile(
+              config,
+              remoteMeta.path,
+              buildCommitMessage(`sync: remove orphan plaintext voucher ${blobKey}`),
+              oldFile.sha
+            );
+            remoteBlobFileByPath.delete(remoteMeta.path);
+            deletedPaths.add(remoteMeta.path);
+            migratedPlaintextCount++;
+            manifestDirty = true;
+          }
+          delete nextManifestBlobs[blobKey];
+          remoteBlobByKey.delete(blobKey);
+          manifestDirty = true;
+        }
+        for (const extra of plaintextFiles) {
+          if (deletedPaths.has(extra.path)) continue;
+          if (!remoteBlobFileByPath.has(extra.path)) continue;
+          await deleteGitHubFile(
+            config,
+            extra.path,
+            buildCommitMessage(`sync: remove orphan plaintext voucher ${blobKey}`),
+            extra.sha
+          );
+          remoteBlobFileByPath.delete(extra.path);
+          deletedPaths.add(extra.path);
+          migratedPlaintextCount++;
+          manifestDirty = true;
+        }
         continue;
       }
 

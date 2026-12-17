@@ -9,19 +9,28 @@ import type {
 } from '../types/trip';
 import {
   clearAllTripsAndBlobs,
+  deleteSyncBase,
   getAllTrips,
   getBlob,
   saveBlob,
   saveTrip,
   validateTripObject,
+  waitForPendingTripWrites,
 } from './db';
 import { base64ToBlob, blobToBase64, compressVoucherImage } from './imageCompress';
 import {
+  ALL_TRIP_DIRTY_SECTIONS,
   clearTripDeleted,
+  clearTripSyncBaseline,
   loadActiveTripId,
   loadPreferences,
+  markTripDirty,
+  nextMonotonicTimestamp,
+  recordTripDeleted,
   saveActiveTripId,
   savePreferences,
+  touchPreferencesUpdatedAt,
+  tryAcquireWorkspaceSyncLock,
 } from './ios';
 
 const RECOMPRESS_THRESHOLD_BYTES = 650 * 1024;
@@ -158,33 +167,130 @@ export async function restoreWorkspaceBackupBundle(
   bundle: WorkspaceBackupBundle,
   mode: 'merge' | 'replace'
 ): Promise<{ restoredTrips: number; restoredBlobs: number }> {
-  const validTrips: Trip[] = [];
-  for (const rawTrip of bundle.trips) {
-    const check = validateTripObject(rawTrip);
-    if (check.valid) {
-      validTrips.push(check.trip);
-    }
+  const releaseLock = tryAcquireWorkspaceSyncLock();
+  if (!releaseLock) {
+    throw new Error('正在进行整库同步或其他恢复操作，请等待完成后再恢复备份');
   }
 
-  const sanitizedPrefs = sanitizePreferences(bundle.preferences);
-  let restoredTrips = 0;
-  let restoredBlobs = 0;
+  try {
+    await waitForPendingTripWrites();
 
-  if (mode === 'replace') {
-    await clearAllTripsAndBlobs();
+    const validTrips: Trip[] = [];
+    for (const rawTrip of bundle.trips) {
+      const check = validateTripObject(rawTrip);
+      if (check.valid) {
+        validTrips.push(check.trip);
+      }
+    }
 
-    for (const trip of validTrips) {
-      await saveTrip(trip, { preserveUpdatedAt: true });
-      clearTripDeleted(trip.id);
-      restoredTrips++;
+    const sanitizedPrefs = sanitizePreferences(bundle.preferences);
+    let restoredTrips = 0;
+    let restoredBlobs = 0;
+
+    if (mode === 'replace') {
+      const previousTrips = await getAllTrips();
+      const previousMap = new Map<string, Trip>(previousTrips.map((t) => [t.id, t]));
+      const restoredIds = new Set<string>(validTrips.map((t) => t.id));
+
+      await clearAllTripsAndBlobs();
+
+      // Record monotonic deletion tombstones for removed non-demo trips so next sync won't resurrect them
+      for (const oldTrip of previousTrips) {
+        if (!oldTrip.isDemo && !restoredIds.has(oldTrip.id)) {
+          recordTripDeleted(oldTrip.id, oldTrip.updatedAt);
+        }
+      }
+
+      for (const trip of validTrips) {
+        const prevLocal = previousMap.get(trip.id);
+        if (!trip.isDemo) {
+          const restoredTrip: Trip = {
+            ...trip,
+            updatedAt: nextMonotonicTimestamp(trip.updatedAt, prevLocal?.updatedAt),
+          };
+          await saveTrip(restoredTrip, { preserveUpdatedAt: true });
+          clearTripDeleted(restoredTrip.id);
+          await deleteSyncBase(restoredTrip.id);
+          clearTripSyncBaseline(restoredTrip.id);
+          markTripDirty(restoredTrip.id, ALL_TRIP_DIRTY_SECTIONS);
+        } else {
+          await saveTrip(trip, { preserveUpdatedAt: true });
+          clearTripDeleted(trip.id);
+        }
+        restoredTrips++;
+      }
+
+      for (const item of bundle.blobs) {
+        if (!item || typeof item.key !== 'string' || typeof item.dataBase64 !== 'string') {
+          continue;
+        }
+        try {
+          const mimeType =
+            typeof item.mimeType === 'string' && item.mimeType ? item.mimeType : 'image/jpeg';
+          const blob = base64ToBlob(item.dataBase64, mimeType);
+          await saveBlob({
+            key: item.key,
+            blob,
+            mimeType,
+            name: typeof item.name === 'string' ? item.name : undefined,
+            createdAt: typeof item.createdAt === 'string' ? item.createdAt : new Date().toISOString(),
+          });
+          restoredBlobs++;
+        } catch {
+          // Skip malformed blob entries without aborting the restore
+        }
+      }
+
+      // Never touch GitHub PAT config in localStorage; only restore app preferences & active trip.
+      savePreferences(sanitizedPrefs);
+      touchPreferencesUpdatedAt();
+      const nextActiveId =
+        bundle.activeTripId && validTrips.some((t) => t.id === bundle.activeTripId)
+          ? bundle.activeTripId
+          : (validTrips[0]?.id ?? null);
+      if (nextActiveId) {
+        saveActiveTripId(nextActiveId);
+      }
+
+      return { restoredTrips, restoredBlobs };
+    }
+
+    // Merge mode: keep newer trip by updatedAt, restore missing blobs, and update preferences.
+    const existingTrips = await getAllTrips();
+    const existingMap = new Map<string, Trip>(existingTrips.map((t) => [t.id, t]));
+
+    for (const incoming of validTrips) {
+      const existing = existingMap.get(incoming.id);
+      if (!existing || compareIsoTimestamps(incoming.updatedAt, existing.updatedAt) > 0) {
+        if (!incoming.isDemo) {
+          const restoredTrip: Trip = {
+            ...incoming,
+            updatedAt: nextMonotonicTimestamp(incoming.updatedAt, existing?.updatedAt),
+          };
+          await saveTrip(restoredTrip, { preserveUpdatedAt: true });
+          clearTripDeleted(restoredTrip.id);
+          await deleteSyncBase(restoredTrip.id);
+          clearTripSyncBaseline(restoredTrip.id);
+          markTripDirty(restoredTrip.id, ALL_TRIP_DIRTY_SECTIONS);
+          existingMap.set(restoredTrip.id, restoredTrip);
+        } else {
+          await saveTrip(incoming, { preserveUpdatedAt: true });
+          clearTripDeleted(incoming.id);
+          existingMap.set(incoming.id, incoming);
+        }
+        restoredTrips++;
+      }
     }
 
     for (const item of bundle.blobs) {
       if (!item || typeof item.key !== 'string' || typeof item.dataBase64 !== 'string') {
         continue;
       }
+      const existingBlob = await getBlob(item.key);
+      if (existingBlob) continue;
       try {
-        const mimeType = typeof item.mimeType === 'string' && item.mimeType ? item.mimeType : 'image/jpeg';
+        const mimeType =
+          typeof item.mimeType === 'string' && item.mimeType ? item.mimeType : 'image/jpeg';
         const blob = base64ToBlob(item.dataBase64, mimeType);
         await saveBlob({
           key: item.key,
@@ -195,70 +301,25 @@ export async function restoreWorkspaceBackupBundle(
         });
         restoredBlobs++;
       } catch {
-        // Skip malformed blob entries without aborting the restore
+        // Skip malformed blob entries
       }
     }
 
-    // Never touch GitHub PAT config in localStorage; only restore app preferences & active trip.
     savePreferences(sanitizedPrefs);
-    const nextActiveId =
-      bundle.activeTripId && validTrips.some((t) => t.id === bundle.activeTripId)
-        ? bundle.activeTripId
-        : (validTrips[0]?.id ?? null);
-    if (nextActiveId) {
-      saveActiveTripId(nextActiveId);
+    touchPreferencesUpdatedAt();
+    const currentActiveId = loadActiveTripId();
+    if (!currentActiveId || !existingMap.has(currentActiveId)) {
+      const fallbackActiveId =
+        bundle.activeTripId && existingMap.has(bundle.activeTripId)
+          ? bundle.activeTripId
+          : (validTrips[0]?.id ?? null);
+      if (fallbackActiveId) {
+        saveActiveTripId(fallbackActiveId);
+      }
     }
 
     return { restoredTrips, restoredBlobs };
+  } finally {
+    releaseLock();
   }
-
-  // Merge mode: keep newer trip by updatedAt, restore missing blobs, and update preferences.
-  const existingTrips = await getAllTrips();
-  const existingMap = new Map<string, Trip>(existingTrips.map((t) => [t.id, t]));
-
-  for (const incoming of validTrips) {
-    const existing = existingMap.get(incoming.id);
-    if (!existing || compareIsoTimestamps(incoming.updatedAt, existing.updatedAt) > 0) {
-      await saveTrip(incoming, { preserveUpdatedAt: true });
-      clearTripDeleted(incoming.id);
-      existingMap.set(incoming.id, incoming);
-      restoredTrips++;
-    }
-  }
-
-  for (const item of bundle.blobs) {
-    if (!item || typeof item.key !== 'string' || typeof item.dataBase64 !== 'string') {
-      continue;
-    }
-    const existingBlob = await getBlob(item.key);
-    if (existingBlob) continue;
-    try {
-      const mimeType = typeof item.mimeType === 'string' && item.mimeType ? item.mimeType : 'image/jpeg';
-      const blob = base64ToBlob(item.dataBase64, mimeType);
-      await saveBlob({
-        key: item.key,
-        blob,
-        mimeType,
-        name: typeof item.name === 'string' ? item.name : undefined,
-        createdAt: typeof item.createdAt === 'string' ? item.createdAt : new Date().toISOString(),
-      });
-      restoredBlobs++;
-    } catch {
-      // Skip malformed blob entries
-    }
-  }
-
-  savePreferences(sanitizedPrefs);
-  const currentActiveId = loadActiveTripId();
-  if (!currentActiveId || !existingMap.has(currentActiveId)) {
-    const fallbackActiveId =
-      bundle.activeTripId && existingMap.has(bundle.activeTripId)
-        ? bundle.activeTripId
-        : (validTrips[0]?.id ?? null);
-    if (fallbackActiveId) {
-      saveActiveTripId(fallbackActiveId);
-    }
-  }
-
-  return { restoredTrips, restoredBlobs };
 }

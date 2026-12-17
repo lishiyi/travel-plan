@@ -2,7 +2,11 @@ import type {
   Activity,
   ActivityAlternative,
   ActivityCategory,
+  BookingStatus,
   ChecklistSection,
+  ExpenseCategory,
+  PaymentMethod,
+  TransportMode,
   Trip,
   TripCoordinates,
   TripDay,
@@ -12,6 +16,7 @@ import type {
   VaultHotel,
   WishlistItem,
 } from '../types/trip';
+import { nextMonotonicTimestamp } from './ios';
 
 const DB_NAME = 'travel-plan-db';
 const DB_VERSION = 2;
@@ -124,8 +129,8 @@ export async function saveTrip(
   const db = await openDB();
   const tx = db.transaction(STORE_TRIPS, 'readwrite');
   const next: Trip = options?.preserveUpdatedAt
-    ? { ...trip, updatedAt: trip.updatedAt || new Date().toISOString() }
-    : { ...trip, updatedAt: new Date().toISOString() };
+    ? { ...trip, updatedAt: trip.updatedAt || nextMonotonicTimestamp() }
+    : { ...trip, updatedAt: nextMonotonicTimestamp(trip.updatedAt) };
   tx.objectStore(STORE_TRIPS).put(next);
   await new Promise<void>((resolve, reject) => {
     tx.oncomplete = () => resolve();
@@ -229,6 +234,32 @@ function asString(value: unknown, fallback = ''): string {
   return typeof value === 'string' ? value : fallback;
 }
 
+export function asOptionalString(value: unknown): string | undefined {
+  return typeof value === 'string' ? value : undefined;
+}
+
+function asOptionalNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
+function asOptionalBoolean(value: unknown): boolean | undefined {
+  return typeof value === 'boolean' ? value : undefined;
+}
+
+function asOptionalEnum<T extends string>(value: unknown, valid: ReadonlySet<string>): T | undefined {
+  return typeof value === 'string' && valid.has(value) ? (value as T) : undefined;
+}
+
+function omitUndefined<T extends object>(obj: T): T {
+  const out = {} as T;
+  for (const [k, v] of Object.entries(obj)) {
+    if (v !== undefined) {
+      (out as Record<string, unknown>)[k] = v;
+    }
+  }
+  return out;
+}
+
 function toStringArray(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   return value.filter((item): item is string => typeof item === 'string');
@@ -242,32 +273,97 @@ function toLinkArray(value: unknown): Array<{ label: string; url: string }> {
   }));
 }
 
+const VALID_ACTIVITY_CATEGORIES: ReadonlySet<string> = new Set<ActivityCategory>([
+  'transport',
+  'sightseeing',
+  'activity',
+  'hotel',
+  'meal',
+  'shopping',
+  'free',
+  'tip',
+]);
+
+const VALID_TRANSPORT_MODES: ReadonlySet<string> = new Set<TransportMode>([
+  'flight',
+  'car',
+  'bus',
+  'subway',
+  'train',
+  'ferry',
+  'walk',
+]);
+
+const VALID_BOOKING_STATUSES: ReadonlySet<string> = new Set<BookingStatus>([
+  'confirmed',
+  'pending',
+  'planned',
+  'optional',
+  'info',
+]);
+
+const VALID_EXPENSE_CATEGORIES: ReadonlySet<string> = new Set<ExpenseCategory>([
+  'flight',
+  'hotel',
+  'transport',
+  'food',
+  'activity',
+  'shopping',
+  'tips',
+  'gear',
+  'other',
+]);
+
+const VALID_PAYMENT_METHODS: ReadonlySet<string> = new Set<PaymentMethod>([
+  'card',
+  'cash',
+  'prepaid',
+  'points',
+]);
+
+const VALID_PRIORITIES: ReadonlySet<string> = new Set(['critical', 'normal']);
+
 function normalizeAlternative(raw: Record<string, unknown>, idx: number): ActivityAlternative {
-  return {
-    ...(raw as unknown as ActivityAlternative),
+  return omitUndefined<ActivityAlternative>({
     id: asString(raw.id, `alt-${idx + 1}`),
     label: asString(raw.label, `备选 ${idx + 1}`),
     title: asString(raw.title),
+    location: asOptionalString(raw.location),
+    mapQuery: asOptionalString(raw.mapQuery),
+    category: asOptionalEnum<ActivityCategory>(raw.category, VALID_ACTIVITY_CATEGORIES),
+    transportMode: asOptionalEnum<TransportMode>(raw.transportMode, VALID_TRANSPORT_MODES),
+    bookingStatus: asOptionalEnum<BookingStatus>(raw.bookingStatus, VALID_BOOKING_STATUSES),
+    confirmationCode: asOptionalString(raw.confirmationCode),
+    costNote: asOptionalString(raw.costNote),
     summary: asString(raw.summary),
     details: toStringArray(raw.details),
     links: toLinkArray(raw.links),
-  };
+  });
 }
 
 function normalizeActivity(raw: Record<string, unknown>, idx: number): Activity {
-  return {
-    ...(raw as unknown as Activity),
+  return omitUndefined<Activity>({
     id: asString(raw.id, `act-${idx + 1}`),
     time: asString(raw.time),
+    endTime: asOptionalString(raw.endTime),
     title: asString(raw.title),
-    category: (asString(raw.category) || 'activity') as Activity['category'],
+    location: asOptionalString(raw.location),
+    mapQuery: asOptionalString(raw.mapQuery),
+    category: asOptionalEnum<ActivityCategory>(raw.category, VALID_ACTIVITY_CATEGORIES) ?? 'activity',
+    transportMode: asOptionalEnum<TransportMode>(raw.transportMode, VALID_TRANSPORT_MODES),
+    bookingStatus: asOptionalEnum<BookingStatus>(raw.bookingStatus, VALID_BOOKING_STATUSES),
+    confirmationCode: asOptionalString(raw.confirmationCode),
+    costNote: asOptionalString(raw.costNote),
     summary: asString(raw.summary),
     details: toStringArray(raw.details),
     links: toLinkArray(raw.links),
+    completed: asOptionalBoolean(raw.completed),
+    planLabel: asOptionalString(raw.planLabel),
     alternatives: Array.isArray(raw.alternatives)
       ? raw.alternatives.filter(isPlainObject).map(normalizeAlternative)
       : [],
-  };
+    activeAlternativeId: asOptionalString(raw.activeAlternativeId),
+  });
 }
 
 function normalizeDay(raw: Record<string, unknown>, idx: number): TripDay {
@@ -276,8 +372,7 @@ function normalizeDay(raw: Record<string, unknown>, idx: number): TripDay {
       ? raw.pace
       : 'relaxed';
 
-  return {
-    ...(raw as unknown as TripDay),
+  return omitUndefined<TripDay>({
     dayNumber:
       typeof raw.dayNumber === 'number' && Number.isFinite(raw.dayNumber)
         ? raw.dayNumber
@@ -285,10 +380,11 @@ function normalizeDay(raw: Record<string, unknown>, idx: number): TripDay {
     date: asString(raw.date),
     weekday: asString(raw.weekday),
     title: asString(raw.title, `Day ${idx + 1}`),
+    subtitle: asOptionalString(raw.subtitle),
     pace,
+    departTimeLabel: asOptionalString(raw.departTimeLabel),
     alerts: Array.isArray(raw.alerts)
       ? raw.alerts.filter(isPlainObject).map((al, aIdx) => ({
-          ...(al as unknown as NonNullable<TripDay['alerts']>[number]),
           id: asString(al.id, `alert-${idx + 1}-${aIdx + 1}`),
           level:
             al.level === 'info' || al.level === 'warning' || al.level === 'critical'
@@ -302,78 +398,91 @@ function normalizeDay(raw: Record<string, unknown>, idx: number): TripDay {
       ? raw.activities.filter(isPlainObject).map(normalizeActivity)
       : [],
     dailyCarry: Array.isArray(raw.dailyCarry)
-      ? raw.dailyCarry.filter(isPlainObject).map((c, cIdx) => ({
-          ...(c as unknown as TripDay['dailyCarry'][number]),
-          id: asString(c.id, `carry-${idx + 1}-${cIdx + 1}`),
-          group:
-            c.group === 'verify' ||
-            c.group === 'wear' ||
-            c.group === 'bag' ||
-            c.group === 'optional'
-              ? c.group
-              : 'bag',
-          text: asString(c.text),
-          checked: Boolean(c.checked),
-        }))
+      ? raw.dailyCarry.filter(isPlainObject).map((c, cIdx) =>
+          omitUndefined<TripDay['dailyCarry'][number]>({
+            id: asString(c.id, `carry-${idx + 1}-${cIdx + 1}`),
+            group:
+              c.group === 'verify' ||
+              c.group === 'wear' ||
+              c.group === 'bag' ||
+              c.group === 'optional'
+                ? c.group
+                : 'bag',
+            text: asString(c.text),
+            note: asOptionalString(c.note),
+            checked: Boolean(c.checked),
+          })
+        )
       : [],
     meals: Array.isArray(raw.meals)
-      ? raw.meals.filter(isPlainObject).map((m, mIdx) => ({
-          ...(m as unknown as TripDay['meals'][number]),
-          id: asString(m.id, `meal-${idx + 1}-${mIdx + 1}`),
-          type:
-            m.type === 'breakfast' ||
-            m.type === 'lunch' ||
-            m.type === 'dinner' ||
-            m.type === 'snack'
-              ? m.type
-              : 'lunch',
-          title: asString(m.title),
-          status:
-            m.status === 'confirmed' ||
-            m.status === 'pending' ||
-            m.status === 'recommended' ||
-            m.status === 'alternative'
-              ? m.status
-              : 'recommended',
-          options: Array.isArray(m.options)
-            ? m.options.filter(isPlainObject).map((o) => ({
-                ...(o as unknown as NonNullable<TripDay['meals'][number]['options']>[number]),
-                name: asString(o.name),
-                description: asString(o.description),
-              }))
-            : [],
-        }))
+      ? raw.meals.filter(isPlainObject).map((m, mIdx) =>
+          omitUndefined<TripDay['meals'][number]>({
+            id: asString(m.id, `meal-${idx + 1}-${mIdx + 1}`),
+            type:
+              m.type === 'breakfast' ||
+              m.type === 'lunch' ||
+              m.type === 'dinner' ||
+              m.type === 'snack'
+                ? m.type
+                : 'lunch',
+            title: asString(m.title),
+            status:
+              m.status === 'confirmed' ||
+              m.status === 'pending' ||
+              m.status === 'recommended' ||
+              m.status === 'alternative'
+                ? m.status
+                : 'recommended',
+            time: asOptionalString(m.time),
+            partySize: asOptionalNumber(m.partySize),
+            confirmationCode: asOptionalString(m.confirmationCode),
+            bookedUnder: asOptionalString(m.bookedUnder),
+            address: asOptionalString(m.address),
+            mapQuery: asOptionalString(m.mapQuery),
+            phone: asOptionalString(m.phone),
+            dressCode: asOptionalString(m.dressCode),
+            priceRange: asOptionalString(m.priceRange),
+            notes: asOptionalString(m.notes),
+            options: Array.isArray(m.options)
+              ? m.options.filter(isPlainObject).map((o) =>
+                  omitUndefined<NonNullable<TripDay['meals'][number]['options']>[number]>({
+                    name: asString(o.name),
+                    description: asString(o.description),
+                    mapQuery: asOptionalString(o.mapQuery),
+                    priceRange: asOptionalString(o.priceRange),
+                  })
+                )
+              : [],
+          })
+        )
       : [],
-  };
+    hotelId: asOptionalString(raw.hotelId),
+    dayNotes: asOptionalString(raw.dayNotes),
+  });
 }
 
 function normalizeChecklistSections(raw: unknown): ChecklistSection[] {
   if (!Array.isArray(raw)) return [];
-  return raw.filter(isPlainObject).map((sec, sIdx) => ({
-    ...(sec as unknown as ChecklistSection),
-    id: asString(sec.id, `sec-${sIdx + 1}`),
-    title: asString(sec.title),
-    items: Array.isArray(sec.items)
-      ? sec.items.filter(isPlainObject).map((it, iIdx) => ({
-          ...(it as unknown as ChecklistSection['items'][number]),
-          id: asString(it.id, `item-${sIdx + 1}-${iIdx + 1}`),
-          text: asString(it.text),
-          checked: Boolean(it.checked),
-        }))
-      : [],
-  }));
+  return raw.filter(isPlainObject).map((sec, sIdx) =>
+    omitUndefined<ChecklistSection>({
+      id: asString(sec.id, `sec-${sIdx + 1}`),
+      title: asString(sec.title),
+      subtitle: asOptionalString(sec.subtitle),
+      items: Array.isArray(sec.items)
+        ? sec.items.filter(isPlainObject).map((it, iIdx) =>
+            omitUndefined<ChecklistSection['items'][number]>({
+              id: asString(it.id, `item-${sIdx + 1}-${iIdx + 1}`),
+              text: asString(it.text),
+              note: asOptionalString(it.note),
+              tag: asOptionalString(it.tag),
+              priority: asOptionalEnum<'critical' | 'normal'>(it.priority, VALID_PRIORITIES),
+              checked: Boolean(it.checked),
+            })
+          )
+        : [],
+    })
+  );
 }
-
-const VALID_ACTIVITY_CATEGORIES: ReadonlySet<string> = new Set<ActivityCategory>([
-  'transport',
-  'sightseeing',
-  'activity',
-  'hotel',
-  'meal',
-  'shopping',
-  'free',
-  'tip',
-]);
 
 function normalizeCoordinates(raw: unknown): TripCoordinates | undefined {
   if (!isPlainObject(raw)) return undefined;
@@ -397,19 +506,21 @@ function normalizeCoordinates(raw: unknown): TripCoordinates | undefined {
 
 function normalizeWishlist(raw: unknown): WishlistItem[] {
   if (!Array.isArray(raw)) return [];
-  return raw.filter(isPlainObject).map((w, idx) => {
-    const rawCategory = asString(w.category);
-    const category: ActivityCategory = VALID_ACTIVITY_CATEGORIES.has(rawCategory)
-      ? (rawCategory as ActivityCategory)
-      : 'sightseeing';
-    return {
-      ...(w as unknown as WishlistItem),
+  return raw.filter(isPlainObject).map((w, idx) =>
+    omitUndefined<WishlistItem>({
       id: asString(w.id, `wish-${idx + 1}`),
       title: asString(w.title),
-      category,
+      category: asOptionalEnum<ActivityCategory>(w.category, VALID_ACTIVITY_CATEGORIES) ?? 'sightseeing',
+      area: asOptionalString(w.area),
+      location: asOptionalString(w.location),
+      mapQuery: asOptionalString(w.mapQuery),
+      costNote: asOptionalString(w.costNote),
+      summary: asOptionalString(w.summary),
+      note: asOptionalString(w.note),
       links: toLinkArray(w.links),
-    };
-  });
+      createdAt: asOptionalString(w.createdAt),
+    })
+  );
 }
 
 function normalizeCurrency(raw: unknown): Trip['currency'] {
@@ -427,17 +538,33 @@ function normalizeCurrency(raw: unknown): Trip['currency'] {
   if (!ratesFromBase[baseCurrency]) {
     ratesFromBase[baseCurrency] = 1;
   }
-  return {
-    ...(cur as unknown as Trip['currency']),
+
+  let budgetByCategory: Partial<Record<ExpenseCategory, number>> | undefined;
+  if (isPlainObject(cur.budgetByCategory)) {
+    const cleaned: Partial<Record<ExpenseCategory, number>> = {};
+    for (const [k, v] of Object.entries(cur.budgetByCategory)) {
+      if (VALID_EXPENSE_CATEGORIES.has(k) && typeof v === 'number' && Number.isFinite(v) && v >= 0) {
+        cleaned[k as ExpenseCategory] = v;
+      }
+    }
+    if (Object.keys(cleaned).length > 0) {
+      budgetByCategory = cleaned;
+    }
+  }
+
+  return omitUndefined<Trip['currency']>({
     baseCurrency,
     localCurrency,
+    secondaryCurrency: asOptionalString(cur.secondaryCurrency),
     ratesFromBase,
-  };
+    budgetTotal: asOptionalNumber(cur.budgetTotal),
+    budgetByCategory,
+  });
 }
 
 /**
  * Deeply normalizes a trip object so every nested array and sub-structure expected
- * by the UI is guaranteed to have a safe shape (preventing .map/.filter/.length crashes).
+ * by the UI is guaranteed to have a safe shape (preventing .map/.filter/.length/.trim crashes).
  */
 export function normalizeTripObject(input: Record<string, unknown> | Trip): Trip {
   const obj = input as Record<string, unknown>;
@@ -454,174 +581,233 @@ export function normalizeTripObject(input: Record<string, unknown> | Trip): Trip
     : [];
 
   const flights: VaultFlight[] = Array.isArray(rawVault.flights)
-    ? rawVault.flights.filter(isPlainObject).map((f, idx) => ({
-        ...(f as unknown as VaultFlight),
-        id: asString(f.id, `flt-${idx + 1}`),
-        direction:
-          f.direction === 'outbound' || f.direction === 'inbound' || f.direction === 'connecting'
-            ? f.direction
-            : 'outbound',
-        date: asString(f.date),
-        flightNumber: asString(f.flightNumber),
-        confirmationCode: asString(f.confirmationCode),
-        fromAirport: asString(f.fromAirport),
-        toAirport: asString(f.toAirport),
-        departTime: asString(f.departTime),
-        arriveTime: asString(f.arriveTime),
-        notes: toStringArray(f.notes),
-      }))
+    ? rawVault.flights.filter(isPlainObject).map((f, idx) =>
+        omitUndefined<VaultFlight>({
+          id: asString(f.id, `flt-${idx + 1}`),
+          direction:
+            f.direction === 'outbound' || f.direction === 'inbound' || f.direction === 'connecting'
+              ? f.direction
+              : 'outbound',
+          date: asString(f.date),
+          airline: asOptionalString(f.airline),
+          flightNumber: asString(f.flightNumber),
+          confirmationCode: asString(f.confirmationCode),
+          fromAirport: asString(f.fromAirport),
+          toAirport: asString(f.toAirport),
+          departTime: asString(f.departTime),
+          arriveTime: asString(f.arriveTime),
+          terminal: asOptionalString(f.terminal),
+          arrivalTerminal: asOptionalString(f.arrivalTerminal),
+          gate: asOptionalString(f.gate),
+          seat: asOptionalString(f.seat),
+          boardingTime: asOptionalString(f.boardingTime),
+          checkInCounter: asOptionalString(f.checkInCounter),
+          baggageClaim: asOptionalString(f.baggageClaim),
+          timeDiffNote: asOptionalString(f.timeDiffNote),
+          notes: toStringArray(f.notes),
+        })
+      )
     : [];
 
   const hotels: VaultHotel[] = Array.isArray(rawVault.hotels)
-    ? rawVault.hotels.filter(isPlainObject).map((h, idx) => ({
-        ...(h as unknown as VaultHotel),
-        id: asString(h.id, `hotel-${idx + 1}`),
-        name: asString(h.name),
-        checkIn: asString(h.checkIn),
-        checkOut: asString(h.checkOut),
-        nights: typeof h.nights === 'number' && Number.isFinite(h.nights) ? h.nights : 1,
-        address: asString(h.address),
-        status: h.status === 'confirmed' || h.status === 'pending' ? h.status : 'confirmed',
-        perks: toStringArray(h.perks),
-        warnings: toStringArray(h.warnings),
-        copyTemplates: Array.isArray(h.copyTemplates)
-          ? h.copyTemplates.filter(isPlainObject).map((tpl) => ({
-              label: asString(tpl.label),
-              text: asString(tpl.text),
-            }))
-          : [],
-      }))
+    ? rawVault.hotels.filter(isPlainObject).map((h, idx) =>
+        omitUndefined<VaultHotel>({
+          id: asString(h.id, `hotel-${idx + 1}`),
+          name: asString(h.name),
+          brandProgram: asOptionalString(h.brandProgram),
+          checkIn: asString(h.checkIn),
+          checkOut: asString(h.checkOut),
+          nights: typeof h.nights === 'number' && Number.isFinite(h.nights) ? h.nights : 1,
+          address: asString(h.address),
+          mapQuery: asOptionalString(h.mapQuery),
+          confirmationCode: asOptionalString(h.confirmationCode),
+          roomType: asOptionalString(h.roomType),
+          loyaltyNumber: asOptionalString(h.loyaltyNumber),
+          status: h.status === 'confirmed' || h.status === 'pending' ? h.status : 'confirmed',
+          perks: toStringArray(h.perks),
+          warnings: toStringArray(h.warnings),
+          copyTemplates: Array.isArray(h.copyTemplates)
+            ? h.copyTemplates.filter(isPlainObject).map((tpl) => ({
+                label: asString(tpl.label),
+                text: asString(tpl.text),
+              }))
+            : [],
+          contactEmail: asOptionalString(h.contactEmail),
+          contactPhone: asOptionalString(h.contactPhone),
+        })
+      )
     : [];
 
   const bookings: VaultBooking[] = Array.isArray(rawVault.bookings)
-    ? rawVault.bookings.filter(isPlainObject).map((b, idx) => ({
-        ...(b as unknown as VaultBooking),
-        id: asString(b.id, `booking-${idx + 1}`),
-        type:
-          b.type === 'transfer' ||
-          b.type === 'tour' ||
-          b.type === 'ticket' ||
-          b.type === 'car' ||
-          b.type === 'other'
-            ? b.type
-            : 'other',
-        title: asString(b.title),
-        date: asString(b.date),
-        status:
-          b.status === 'confirmed' ||
-          b.status === 'pending' ||
-          b.status === 'planned' ||
-          b.status === 'optional' ||
-          b.status === 'info'
-            ? b.status
-            : 'confirmed',
-        instructions: toStringArray(b.instructions),
-        requiredItems: toStringArray(b.requiredItems),
-        contacts: Array.isArray(b.contacts)
-          ? b.contacts.filter(isPlainObject).map((c) => ({
-              ...(c as unknown as NonNullable<VaultBooking['contacts']>[number]),
-              label: asString(c.label),
-            }))
-          : [],
-      }))
+    ? rawVault.bookings.filter(isPlainObject).map((b, idx) =>
+        omitUndefined<VaultBooking>({
+          id: asString(b.id, `booking-${idx + 1}`),
+          type:
+            b.type === 'transfer' ||
+            b.type === 'tour' ||
+            b.type === 'ticket' ||
+            b.type === 'car' ||
+            b.type === 'other'
+              ? b.type
+              : 'other',
+          transportMode: asOptionalEnum<TransportMode>(b.transportMode, VALID_TRANSPORT_MODES),
+          title: asString(b.title),
+          date: asString(b.date),
+          time: asOptionalString(b.time),
+          status: asOptionalEnum<BookingStatus>(b.status, VALID_BOOKING_STATUSES) ?? 'confirmed',
+          confirmationCode: asOptionalString(b.confirmationCode),
+          paidAmount: asOptionalString(b.paidAmount),
+          pickupPoint: asOptionalString(b.pickupPoint),
+          instructions: toStringArray(b.instructions),
+          requiredItems: toStringArray(b.requiredItems),
+          contacts: Array.isArray(b.contacts)
+            ? b.contacts.filter(isPlainObject).map((c) =>
+                omitUndefined<NonNullable<VaultBooking['contacts']>[number]>({
+                  label: asString(c.label),
+                  phone: asOptionalString(c.phone),
+                  whatsapp: asOptionalString(c.whatsapp),
+                  email: asOptionalString(c.email),
+                  url: asOptionalString(c.url),
+                })
+              )
+            : [],
+        })
+      )
     : [];
 
   const documents: VaultDocument[] = Array.isArray(rawVault.documents)
-    ? rawVault.documents.filter(isPlainObject).map((d, idx) => ({
-        ...(d as unknown as VaultDocument),
-        id: asString(d.id, `doc-${idx + 1}`),
-        title: asString(d.title),
-        category:
-          d.category === 'qr' ||
-          d.category === 'boarding' ||
-          d.category === 'voucher' ||
-          d.category === 'insurance' ||
-          d.category === 'other'
-            ? d.category
-            : 'other',
-      }))
+    ? rawVault.documents.filter(isPlainObject).map((d, idx) =>
+        omitUndefined<VaultDocument>({
+          id: asString(d.id, `doc-${idx + 1}`),
+          title: asString(d.title),
+          category:
+            d.category === 'qr' ||
+            d.category === 'boarding' ||
+            d.category === 'voucher' ||
+            d.category === 'insurance' ||
+            d.category === 'other'
+              ? d.category
+              : 'other',
+          note: asOptionalString(d.note),
+          mimeType: asOptionalString(d.mimeType),
+          blobKey: asOptionalString(d.blobKey),
+          createdAt: asOptionalString(d.createdAt),
+        })
+      )
     : [];
 
   const tips = Array.isArray(rawGuide.tips)
-    ? rawGuide.tips.filter(isPlainObject).map((t, idx) => ({
-        ...(t as unknown as Trip['guide']['tips'][number]),
-        id: asString(t.id, `tip-${idx + 1}`),
-        title: asString(t.title),
-        points: toStringArray(t.points),
-      }))
+    ? rawGuide.tips.filter(isPlainObject).map((t, idx) =>
+        omitUndefined<Trip['guide']['tips'][number]>({
+          id: asString(t.id, `tip-${idx + 1}`),
+          title: asString(t.title),
+          priority: asOptionalEnum<'critical' | 'normal'>(t.priority, VALID_PRIORITIES),
+          points: toStringArray(t.points),
+        })
+      )
     : [];
 
   const phraseCards = Array.isArray(rawGuide.phraseCards)
-    ? rawGuide.phraseCards.filter(isPlainObject).map((p, idx) => ({
-        ...(p as unknown as Trip['guide']['phraseCards'][number]),
-        id: asString(p.id, `phrase-${idx + 1}`),
-        label: asString(p.label),
-        localText: asString(p.localText),
-        translation: asString(p.translation),
-      }))
+    ? rawGuide.phraseCards.filter(isPlainObject).map((p, idx) =>
+        omitUndefined<Trip['guide']['phraseCards'][number]>({
+          id: asString(p.id, `phrase-${idx + 1}`),
+          label: asString(p.label),
+          localText: asString(p.localText),
+          phonetic: asOptionalString(p.phonetic),
+          translation: asString(p.translation),
+          context: asOptionalString(p.context),
+          urgent: asOptionalBoolean(p.urgent),
+        })
+      )
     : [];
 
   const emergencyContacts = Array.isArray(rawEmergency.contacts)
-    ? rawEmergency.contacts.filter(isPlainObject).map((c) => ({
-        ...(c as unknown as Trip['guide']['emergency']['contacts'][number]),
-        label: asString(c.label),
-        number: asString(c.number),
-      }))
+    ? rawEmergency.contacts.filter(isPlainObject).map((c) =>
+        omitUndefined<Trip['guide']['emergency']['contacts'][number]>({
+          label: asString(c.label),
+          number: asString(c.number),
+          note: asOptionalString(c.note),
+        })
+      )
     : [];
 
   const insurance = isPlainObject(rawEmergency.insurance)
-    ? {
-        ...(rawEmergency.insurance as unknown as NonNullable<Trip['guide']['emergency']['insurance']>),
+    ? omitUndefined<NonNullable<Trip['guide']['emergency']['insurance']>>({
         provider: asString(rawEmergency.insurance.provider),
-      }
+        policyInfo: asOptionalString(rawEmergency.insurance.policyInfo),
+        coveragePeriod: asOptionalString(rawEmergency.insurance.coveragePeriod),
+        coverageSummary: asOptionalString(rawEmergency.insurance.coverageSummary),
+        hotline: asOptionalString(rawEmergency.insurance.hotline),
+      })
     : undefined;
 
   const expenses: Trip['expenses'] = Array.isArray(obj.expenses)
-    ? obj.expenses.filter(isPlainObject).map((e, idx) => ({
-        ...(e as unknown as Trip['expenses'][number]),
-        id: asString(e.id, `exp-${idx + 1}`),
-        date: asString(e.date),
-        title: asString(e.title),
-        category: (asString(e.category) || 'other') as Trip['expenses'][number]['category'],
-        amount: typeof e.amount === 'number' && Number.isFinite(e.amount) ? e.amount : 0,
-        currency: asString(e.currency, 'USD'),
-        amountInBase:
-          typeof e.amountInBase === 'number' && Number.isFinite(e.amountInBase)
-            ? e.amountInBase
-            : 0,
-        status:
-          e.status === 'prepaid' || e.status === 'spent' || e.status === 'planned'
-            ? e.status
-            : 'spent',
-      }))
+    ? obj.expenses.filter(isPlainObject).map((e, idx) =>
+        omitUndefined<Trip['expenses'][number]>({
+          id: asString(e.id, `exp-${idx + 1}`),
+          date: asString(e.date),
+          dayNumber: asOptionalNumber(e.dayNumber),
+          title: asString(e.title),
+          category: asOptionalEnum<ExpenseCategory>(e.category, VALID_EXPENSE_CATEGORIES) ?? 'other',
+          amount: typeof e.amount === 'number' && Number.isFinite(e.amount) ? e.amount : 0,
+          currency: asString(e.currency, 'USD'),
+          amountInBase:
+            typeof e.amountInBase === 'number' && Number.isFinite(e.amountInBase)
+              ? e.amountInBase
+              : 0,
+          paidBy: asOptionalString(e.paidBy),
+          paymentMethod: asOptionalEnum<PaymentMethod>(e.paymentMethod, VALID_PAYMENT_METHODS),
+          status:
+            e.status === 'prepaid' || e.status === 'spent' || e.status === 'planned'
+              ? e.status
+              : 'spent',
+          note: asOptionalString(e.note),
+          createdAt: asOptionalString(e.createdAt),
+        })
+      )
     : [];
 
   const journal: Trip['journal'] = Array.isArray(obj.journal)
-    ? obj.journal.filter(isPlainObject).map((j, idx) => ({
-        ...(j as unknown as Trip['journal'][number]),
-        id: asString(j.id, `jrn-${idx + 1}`),
-        date: asString(j.date),
-        content: asString(j.content),
-        createdAt: asString(j.createdAt, now),
-        tags: toStringArray(j.tags),
-      }))
+    ? obj.journal.filter(isPlainObject).map((j, idx) =>
+        omitUndefined<Trip['journal'][number]>({
+          id: asString(j.id, `jrn-${idx + 1}`),
+          date: asString(j.date),
+          dayNumber: asOptionalNumber(j.dayNumber),
+          title: asOptionalString(j.title),
+          content: asString(j.content),
+          rating: asOptionalNumber(j.rating),
+          tags: toStringArray(j.tags),
+          createdAt: asString(j.createdAt, now),
+        })
+      )
     : [];
 
-  return {
-    ...(obj as unknown as Trip),
+  return omitUndefined<Trip>({
+    id: asString(obj.id),
     schemaVersion: '1.0.0',
+    title: asString(obj.title),
+    subtitle: asOptionalString(obj.subtitle),
+    destination: asString(obj.destination),
     coordinates: normalizeCoordinates(obj.coordinates),
+    accentColor: asOptionalString(obj.accentColor),
+    startDate: asString(obj.startDate),
+    endDate: asString(obj.endDate),
+    timezone: asString(obj.timezone),
+    homeTimezone: asOptionalString(obj.homeTimezone),
     status:
       obj.status === 'active' || obj.status === 'archived' || obj.status === 'upcoming'
         ? obj.status
         : 'upcoming',
+    isDemo: asOptionalBoolean(obj.isDemo),
     createdAt: typeof obj.createdAt === 'string' && obj.createdAt ? obj.createdAt : now,
     updatedAt: typeof obj.updatedAt === 'string' && obj.updatedAt ? obj.updatedAt : now,
     overview: rawOverview
-      ? {
-          ...(rawOverview as unknown as NonNullable<Trip['overview']>),
+      ? omitUndefined<NonNullable<Trip['overview']>>({
+          strategy: asOptionalString(rawOverview.strategy),
+          pacingNote: asOptionalString(rawOverview.pacingNote),
           highlights: toStringArray(rawOverview.highlights),
-        }
+          travelersCount: asOptionalNumber(rawOverview.travelersCount),
+        })
       : undefined,
     currency: normalizeCurrency(obj.currency),
     days,
@@ -639,14 +825,14 @@ export function normalizeTripObject(input: Record<string, unknown> | Trip): Trip
     guide: {
       tips,
       phraseCards,
-      emergency: {
+      emergency: omitUndefined<Trip['guide']['emergency']>({
         insurance,
         contacts: emergencyContacts,
-      },
+      }),
     },
     expenses,
     journal,
-  };
+  });
 }
 
 export function validateTripObject(input: unknown): { valid: true; trip: Trip } | { valid: false; error: string } {

@@ -15,6 +15,37 @@ const PREF_COLOR_STYLE_KEY = 'tp_color_style';
 const PREF_PALETTE_KEY = 'tp_palette_id';
 const ACTIVE_TRIP_KEY = 'tp_active_trip_id';
 const WORKSPACE_META_KEY = 'tp_workspace_meta_v1';
+const WORKSPACE_SYNC_LOCK_KEY = 'tp_workspace_sync_lock_v1';
+const SYNC_LOCK_TTL_MS = 90_000;
+const SYNC_LOCK_HEARTBEAT_MS = 25_000;
+
+export const ALL_TRIP_DIRTY_SECTIONS: TripDirtySection[] = [
+  'itinerary',
+  'checklists',
+  'vault',
+  'expenses',
+  'journal',
+  'budget',
+  'meta',
+];
+
+/**
+ * Generates an ISO 8601 UTC timestamp strictly greater than all provided previous timestamps
+ * (and >= Date.now()), preventing skewed device clocks from producing older updatedAt / deletedAt values.
+ */
+export function nextMonotonicTimestamp(...prevIsos: Array<string | undefined>): string {
+  let maxPrevMs = -Infinity;
+  for (const iso of prevIsos) {
+    if (!iso) continue;
+    const parsed = Date.parse(iso);
+    if (!Number.isNaN(parsed) && parsed > maxPrevMs) {
+      maxPrevMs = parsed;
+    }
+  }
+  const nowMs = Date.now();
+  const nextMs = Number.isFinite(maxPrevMs) ? Math.max(nowMs, maxPrevMs + 1) : nowMs;
+  return new Date(nextMs).toISOString();
+}
 
 const VALID_PALETTE_IDS: ReadonlySet<string> = new Set<ThemePaletteId>([
   'trip',
@@ -182,15 +213,92 @@ export function saveWorkspaceMeta(meta: WorkspaceSyncLocalMeta): void {
   localStorage.setItem(WORKSPACE_META_KEY, JSON.stringify(safePayload));
 }
 
-// Global workspace sync lock shared between AppContext and workspaceSync (keeps main bundle lean).
+// Global workspace sync lock shared across AppContext, workspaceSync, workspaceBackup, and browser tabs.
+interface SyncLockLease {
+  tabId: string;
+  token: string;
+  acquiredAt: number;
+  expiresAt: number;
+}
+
+const TAB_INSTANCE_ID = `tab-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 let workspaceSyncLocked = false;
+let activeLockToken: string | null = null;
+let activeLockHeartbeat: ReturnType<typeof setInterval> | null = null;
+let storageLockListenerAttached = false;
 const workspaceSyncListeners = new Set<(syncing: boolean) => void>();
 
+function notifyWorkspaceSyncListeners(syncing: boolean): void {
+  for (const listener of workspaceSyncListeners) {
+    try {
+      listener(syncing);
+    } catch {
+      // Ignore subscriber errors
+    }
+  }
+}
+
+function readCrossTabSyncLease(): SyncLockLease | null {
+  if (typeof localStorage === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(WORKSPACE_SYNC_LOCK_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<SyncLockLease>;
+    if (
+      parsed &&
+      typeof parsed.tabId === 'string' &&
+      typeof parsed.token === 'string' &&
+      typeof parsed.acquiredAt === 'number' &&
+      typeof parsed.expiresAt === 'number'
+    ) {
+      return parsed as SyncLockLease;
+    }
+  } catch {
+    // Ignore storage read / JSON errors
+  }
+  return null;
+}
+
+function writeCrossTabSyncLease(lease: SyncLockLease): boolean {
+  if (typeof localStorage === 'undefined') return true;
+  try {
+    localStorage.setItem(WORKSPACE_SYNC_LOCK_KEY, JSON.stringify(lease));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function clearCrossTabSyncLeaseIfOwned(token: string): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    const current = readCrossTabSyncLease();
+    if (!current || current.token === token) {
+      localStorage.removeItem(WORKSPACE_SYNC_LOCK_KEY);
+    }
+  } catch {
+    // Ignore storage removal errors
+  }
+}
+
+function ensureStorageLockListener(): void {
+  if (storageLockListenerAttached || typeof window === 'undefined') return;
+  storageLockListenerAttached = true;
+  window.addEventListener('storage', (event: StorageEvent) => {
+    if (event.key === WORKSPACE_SYNC_LOCK_KEY) {
+      notifyWorkspaceSyncListeners(isWorkspaceSyncRunning());
+    }
+  });
+}
+
 export function isWorkspaceSyncRunning(): boolean {
-  return workspaceSyncLocked;
+  if (workspaceSyncLocked) return true;
+  const lease = readCrossTabSyncLease();
+  return Boolean(lease && lease.expiresAt > Date.now());
 }
 
 export function subscribeWorkspaceSyncState(listener: (syncing: boolean) => void): () => void {
+  ensureStorageLockListener();
   workspaceSyncListeners.add(listener);
   return () => {
     workspaceSyncListeners.delete(listener);
@@ -199,26 +307,65 @@ export function subscribeWorkspaceSyncState(listener: (syncing: boolean) => void
 
 export function tryAcquireWorkspaceSyncLock(): (() => void) | null {
   if (workspaceSyncLocked) return null;
-  workspaceSyncLocked = true;
-  for (const listener of workspaceSyncListeners) {
-    try {
-      listener(true);
-    } catch {
-      // Ignore subscriber errors
+
+  const now = Date.now();
+  const existingLease = readCrossTabSyncLease();
+  if (existingLease && existingLease.expiresAt > now) {
+    return null;
+  }
+
+  const token = `${TAB_INSTANCE_ID}-${now.toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  const lease: SyncLockLease = {
+    tabId: TAB_INSTANCE_ID,
+    token,
+    acquiredAt: now,
+    expiresAt: now + SYNC_LOCK_TTL_MS,
+  };
+
+  if (typeof localStorage !== 'undefined') {
+    if (writeCrossTabSyncLease(lease)) {
+      // Read-back verification narrows simultaneous multi-tab acquisition races
+      const verified = readCrossTabSyncLease();
+      if (verified && verified.token !== token) {
+        return null;
+      }
     }
   }
+
+  workspaceSyncLocked = true;
+  activeLockToken = token;
+
+  if (typeof setInterval !== 'undefined') {
+    activeLockHeartbeat = setInterval(() => {
+      if (!workspaceSyncLocked || activeLockToken !== token) return;
+      const current = readCrossTabSyncLease();
+      if (current && current.token !== token) return;
+      const refreshedNow = Date.now();
+      writeCrossTabSyncLease({
+        tabId: TAB_INSTANCE_ID,
+        token,
+        acquiredAt: lease.acquiredAt,
+        expiresAt: refreshedNow + SYNC_LOCK_TTL_MS,
+      });
+    }, SYNC_LOCK_HEARTBEAT_MS);
+  }
+
+  notifyWorkspaceSyncListeners(true);
+
   let released = false;
   return () => {
     if (released) return;
     released = true;
-    workspaceSyncLocked = false;
-    for (const listener of workspaceSyncListeners) {
-      try {
-        listener(false);
-      } catch {
-        // Ignore subscriber errors
-      }
+    if (activeLockHeartbeat !== null) {
+      clearInterval(activeLockHeartbeat);
+      activeLockHeartbeat = null;
     }
+    if (activeLockToken === token) {
+      activeLockToken = null;
+    }
+    workspaceSyncLocked = false;
+    clearCrossTabSyncLeaseIfOwned(token);
+    notifyWorkspaceSyncListeners(isWorkspaceSyncRunning());
   };
 }
 
@@ -335,9 +482,21 @@ export function computeUnsyncedCount(
   return count;
 }
 
+export function clearTripSyncBaseline(tripId: string): void {
+  if (!tripId) return;
+  const meta = loadWorkspaceMeta();
+  const nextSynced = { ...(meta.syncedTripUpdatedAt ?? {}) };
+  if (!(tripId in nextSynced)) return;
+  delete nextSynced[tripId];
+  saveWorkspaceMeta({
+    ...meta,
+    syncedTripUpdatedAt: nextSynced,
+  });
+}
+
 export function touchPreferencesUpdatedAt(): string {
   const meta = loadWorkspaceMeta();
-  const now = new Date().toISOString();
+  const now = nextMonotonicTimestamp(meta.preferencesUpdatedAt, meta.lastSyncedPreferencesAt);
   saveWorkspaceMeta({
     ...meta,
     preferencesUpdatedAt: now,
@@ -345,15 +504,23 @@ export function touchPreferencesUpdatedAt(): string {
   return now;
 }
 
-export function recordTripDeleted(tripId: string): void {
+export function recordTripDeleted(tripId: string, tripUpdatedAt?: string): void {
   if (!tripId) return;
   const meta = loadWorkspaceMeta();
+  const prevDeletedAt = meta.deletedTrips[tripId];
+  const deletedAt = nextMonotonicTimestamp(tripUpdatedAt, prevDeletedAt);
+  const nextDirty = { ...(meta.dirtySections ?? {}) };
+  delete nextDirty[tripId];
+  const nextSynced = { ...(meta.syncedTripUpdatedAt ?? {}) };
+  delete nextSynced[tripId];
   saveWorkspaceMeta({
     ...meta,
     deletedTrips: {
       ...meta.deletedTrips,
-      [tripId]: new Date().toISOString(),
+      [tripId]: deletedAt,
     },
+    dirtySections: nextDirty,
+    syncedTripUpdatedAt: nextSynced,
   });
 }
 

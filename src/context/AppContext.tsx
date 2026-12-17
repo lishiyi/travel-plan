@@ -26,6 +26,7 @@ import {
   loadPreferences,
   loadWorkspaceMeta,
   markTripDirty,
+  nextMonotonicTimestamp,
   prewarmDeltaInServiceWorker,
   recordTripDeleted,
   saveActiveTripId,
@@ -471,7 +472,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       const updated: Trip = {
         ...nextDraft,
-        updatedAt: new Date().toISOString(),
+        updatedAt: nextMonotonicTimestamp(current.updatedAt),
       };
       const changedSections = !updated.isDemo ? detectChangedSections(current, updated) : [];
 
@@ -537,40 +538,66 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const importTripData = useCallback(
     async (incoming: Trip, mode: 'overwrite' | 'create-new'): Promise<Trip> => {
       const normalizedIncoming = normalizeTripObject(incoming);
-      const target: Trip =
-        mode === 'create-new'
-          ? {
-              ...normalizedIncoming,
-              id: generateId('trip'),
-              isDemo: false,
-              updatedAt: new Date().toISOString(),
-            }
-          : {
-              ...normalizedIncoming,
-              updatedAt: new Date().toISOString(),
-            };
-      await saveTrip(target, { preserveUpdatedAt: true });
-      clearTripDeleted(target.id);
+      const targetId = mode === 'create-new' ? generateId('trip') : normalizedIncoming.id;
+
+      const target = await enqueueTripWrite(targetId, async () => {
+        const existing = mode === 'overwrite' ? await getTripById(targetId) : undefined;
+        const nextTrip: Trip =
+          mode === 'create-new'
+            ? {
+                ...normalizedIncoming,
+                id: targetId,
+                isDemo: false,
+                updatedAt: nextMonotonicTimestamp(normalizedIncoming.updatedAt),
+              }
+            : {
+                ...normalizedIncoming,
+                updatedAt: nextMonotonicTimestamp(existing?.updatedAt, normalizedIncoming.updatedAt),
+              };
+        const nextSeq = (latestMutationSeqRef.current.get(targetId) ?? 0) + 1;
+        latestMutationSeqRef.current.set(targetId, nextSeq);
+        await saveTrip(nextTrip, { preserveUpdatedAt: true });
+        clearTripDeleted(nextTrip.id);
+        if (!nextTrip.isDemo && existing) {
+          const changed = detectChangedSections(existing, nextTrip);
+          if (changed.length > 0) {
+            markTripDirty(nextTrip.id, changed);
+          }
+        }
+        return nextTrip;
+      });
+
+      await waitForPendingTripWrites();
       const refreshed = await getAllTrips();
       commitTrips(refreshed);
       commitActiveTripId(target.id);
       saveActiveTripId(target.id);
+      refreshUnsyncedCount();
       return target;
     },
-    [commitActiveTripId, commitTrips]
+    [commitActiveTripId, commitTrips, refreshUnsyncedCount]
   );
 
   const deleteTripById = useCallback(
     async (tripId: string) => {
-      const existing = (await getAllTrips()).find((t) => t.id === tripId);
-      if (existing && !existing.isDemo) {
-        recordTripDeleted(tripId);
-      }
-      await deleteTrip(tripId);
+      const nextSeq = (latestMutationSeqRef.current.get(tripId) ?? 0) + 1;
+      latestMutationSeqRef.current.set(tripId, nextSeq);
+
+      await enqueueTripWrite(tripId, async () => {
+        const existing = await getTripById(tripId);
+        if (existing && !existing.isDemo) {
+          recordTripDeleted(tripId, existing.updatedAt);
+        }
+        await deleteTrip(tripId);
+      });
+
+      await waitForPendingTripWrites();
       let remaining = await getAllTrips();
       if (remaining.length === 0) {
         const demo = createDemoTrip();
-        await saveTrip(demo);
+        await enqueueTripWrite(demo.id, async () => {
+          await saveTrip(demo);
+        });
         remaining = [demo];
       }
       commitTrips(remaining);
@@ -578,29 +605,45 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         commitActiveTripId(remaining[0].id);
         saveActiveTripId(remaining[0].id);
       }
+      refreshUnsyncedCount();
     },
-    [commitActiveTripId, commitTrips]
+    [commitActiveTripId, commitTrips, refreshUnsyncedCount]
   );
 
   const toggleArchiveTrip = useCallback(
     async (tripId: string) => {
-      const existing = tripsRef.current.find((t) => t.id === tripId);
-      if (!existing) return;
-      const nextStatus = existing.status === 'archived' ? 'upcoming' : 'archived';
-      const updated: Trip = { ...existing, status: nextStatus, updatedAt: new Date().toISOString() };
-      await saveTrip(updated, { preserveUpdatedAt: true });
-      if (!updated.isDemo) {
-        markTripDirty(updated.id, ['meta']);
-      }
+      const didUpdate = await enqueueTripWrite(tripId, async () => {
+        const existing = (await getTripById(tripId)) ?? tripsRef.current.find((t) => t.id === tripId);
+        if (!existing) return false;
+        const nextStatus = existing.status === 'archived' ? 'upcoming' : 'archived';
+        const updated: Trip = {
+          ...existing,
+          status: nextStatus,
+          updatedAt: nextMonotonicTimestamp(existing.updatedAt),
+        };
+        const nextSeq = (latestMutationSeqRef.current.get(tripId) ?? 0) + 1;
+        latestMutationSeqRef.current.set(tripId, nextSeq);
+        await saveTrip(updated, { preserveUpdatedAt: true });
+        if (!updated.isDemo) {
+          markTripDirty(updated.id, ['meta']);
+        }
+        return true;
+      });
+      if (!didUpdate) return;
+      await waitForPendingTripWrites();
       const refreshed = await getAllTrips();
       commitTrips(refreshed);
+      refreshUnsyncedCount();
     },
-    [commitTrips]
+    [commitTrips, refreshUnsyncedCount]
   );
 
   const resetDemoTrip = useCallback(async () => {
     const demo = createDemoTrip();
-    await saveTrip(demo);
+    await enqueueTripWrite(demo.id, async () => {
+      await saveTrip(demo);
+    });
+    await waitForPendingTripWrites();
     const refreshed = await getAllTrips();
     commitTrips(refreshed);
     commitActiveTripId(demo.id);
@@ -612,7 +655,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     let all = await getAllTrips();
     if (all.length === 0) {
       const demo = createDemoTrip();
-      await saveTrip(demo);
+      await enqueueTripWrite(demo.id, async () => {
+        await saveTrip(demo);
+      });
       all = [demo];
     }
     commitTrips(all);
