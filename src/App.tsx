@@ -128,7 +128,7 @@ const AppShell: React.FC = () => {
             <button
               type="button"
               onClick={applyPendingUpdate}
-              className="shrink-0 min-h-[34px] px-3 rounded-xl font-semibold bg-[var(--accent-btn)] text-white flex items-center gap-1"
+              className="shrink-0 min-h-[44px] px-3.5 rounded-xl font-semibold bg-[var(--accent-btn)] text-white flex items-center gap-1"
             >
               <RefreshCw className="w-3.5 h-3.5" />
               立即刷新
@@ -141,6 +141,7 @@ const AppShell: React.FC = () => {
       <main className="flex-1 w-full main-bottom-pad">
         <ErrorBoundary
           resetKey={activeTab}
+          autoReloadOnChunkError
           title="离线资源缺失或页面加载失败"
           description="当前标签页资源加载中断或渲染异常。可先尝试重试加载，或刷新应用重新拉取资源。"
           onReset={() => setTabRetryCount((c) => c + 1)}
@@ -355,6 +356,7 @@ const RootBoundaryShell: React.FC = () => {
   return (
     <ErrorBoundary
       resetKey={activeTrip?.id ?? 'none'}
+      autoReloadOnChunkError
       fallback={({ reset }) => <AppCrashRecovery onReset={reset} />}
     >
       <AppShell />

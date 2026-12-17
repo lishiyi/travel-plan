@@ -3,6 +3,7 @@ import type {
   ActivityAlternative,
   ActivityCategory,
   BookingStatus,
+  MealOption,
   MealType,
   TransportMode,
   TripDay,
@@ -408,6 +409,69 @@ export function wishlistItemToActivity(item: WishlistItem, time: string): Activi
     details,
     links: item.links && item.links.length > 0 ? item.links.map((lk) => ({ ...lk })) : undefined,
     completed: false,
+  };
+}
+
+export function promoteMealOption(prevMeal: TripMeal, optionIdx: number): TripMeal | null {
+  if (!prevMeal.options || optionIdx < 0 || optionIdx >= prevMeal.options.length) {
+    return null;
+  }
+
+  const chosenOpt = prevMeal.options[optionIdx];
+  const demotedDesc =
+    prevMeal.notes?.trim() || prevMeal.address?.trim() || '原主选餐厅';
+
+  // Preserve restaurant-specific fields on the demoted option in structured fields only
+  // (never concatenate confirmationCode into description).
+  const demotedOption: MealOption = {
+    name: prevMeal.title,
+    description: demotedDesc,
+    status: prevMeal.status,
+    ...(prevMeal.mapQuery?.trim() ? { mapQuery: prevMeal.mapQuery.trim() } : {}),
+    ...(prevMeal.priceRange?.trim() ? { priceRange: prevMeal.priceRange.trim() } : {}),
+    ...(prevMeal.address?.trim() ? { address: prevMeal.address.trim() } : {}),
+    ...(prevMeal.phone?.trim() ? { phone: prevMeal.phone.trim() } : {}),
+    ...(prevMeal.dressCode?.trim() ? { dressCode: prevMeal.dressCode.trim() } : {}),
+    ...(prevMeal.bookedUnder?.trim() ? { bookedUnder: prevMeal.bookedUnder.trim() } : {}),
+    ...(prevMeal.confirmationCode?.trim()
+      ? { confirmationCode: prevMeal.confirmationCode.trim() }
+      : {}),
+    ...(prevMeal.partySize !== undefined ? { partySize: prevMeal.partySize } : {}),
+    ...(prevMeal.notes !== undefined ? { notes: prevMeal.notes } : {}),
+  };
+
+  const nextOptions = prevMeal.options.map((opt, idx) =>
+    idx === optionIdx ? demotedOption : opt
+  );
+
+  const nextStatus =
+    chosenOpt.status ??
+    (prevMeal.status === 'alternative' || prevMeal.status === 'confirmed'
+      ? 'recommended'
+      : prevMeal.status);
+
+  const nextNotes =
+    chosenOpt.notes !== undefined
+      ? chosenOpt.notes.trim() || undefined
+      : chosenOpt.description?.trim() || undefined;
+
+  return {
+    id: prevMeal.id,
+    type: prevMeal.type,
+    time: prevMeal.time,
+    title: chosenOpt.name,
+    status: nextStatus,
+    address: chosenOpt.address?.trim() || undefined,
+    phone: chosenOpt.phone?.trim() || undefined,
+    dressCode: chosenOpt.dressCode?.trim() || undefined,
+    bookedUnder: chosenOpt.bookedUnder?.trim() || undefined,
+    confirmationCode: chosenOpt.confirmationCode?.trim() || undefined,
+    partySize: chosenOpt.partySize !== undefined ? chosenOpt.partySize : undefined,
+    mapQuery:
+      chosenOpt.mapQuery?.trim() || chosenOpt.address?.trim() || chosenOpt.name,
+    priceRange: chosenOpt.priceRange?.trim() || undefined,
+    notes: nextNotes,
+    options: nextOptions,
   };
 }
 

@@ -1,5 +1,31 @@
 import React from 'react';
 import { AlertTriangle, RefreshCw, RotateCcw } from 'lucide-react';
+import { getCurrentBuildId } from '../../lib/ios';
+
+const CHUNK_RELOAD_KEY_PREFIX = 'tp_chunk_reload_v1:';
+const CHUNK_ERROR_RE =
+  /Failed to fetch dynamically imported module|Importing a module script failed|Loading chunk|ChunkLoadError|Unable to preload CSS/i;
+
+export function isChunkLoadError(error: Error | null | undefined): boolean {
+  if (!error) return false;
+  if (error.name === 'ChunkLoadError') return true;
+  return CHUNK_ERROR_RE.test(error.message || '');
+}
+
+function tryAutoReloadOnceForChunkError(buildId: string): boolean {
+  if (typeof window === 'undefined' || typeof sessionStorage === 'undefined') return false;
+  const key = `${CHUNK_RELOAD_KEY_PREFIX}${buildId || 'unknown'}`;
+  try {
+    if (sessionStorage.getItem(key) === '1') {
+      return false;
+    }
+    sessionStorage.setItem(key, '1');
+    window.location.reload();
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export interface ErrorBoundaryFallbackProps {
   error: Error | null;
@@ -11,6 +37,7 @@ export interface ErrorBoundaryProps {
   resetKey?: string | number;
   title?: string;
   description?: string;
+  autoReloadOnChunkError?: boolean;
   onReset?: () => void;
   fallback?: (props: ErrorBoundaryFallbackProps) => React.ReactNode;
 }
@@ -18,36 +45,53 @@ export interface ErrorBoundaryProps {
 interface ErrorBoundaryState {
   hasError: boolean;
   error: Error | null;
+  reloadingForChunk: boolean;
 }
 
 export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoundaryState> {
   state: ErrorBoundaryState = {
     hasError: false,
     error: null,
+    reloadingForChunk: false,
   };
 
-  static getDerivedStateFromError(error: Error): ErrorBoundaryState {
+  static getDerivedStateFromError(error: Error): Partial<ErrorBoundaryState> {
     return { hasError: true, error };
   }
 
   componentDidCatch(error: Error, errorInfo: React.ErrorInfo): void {
     console.error('ErrorBoundary caught render/chunk failure:', error, errorInfo);
+    if (this.props.autoReloadOnChunkError && isChunkLoadError(error)) {
+      const triggered = tryAutoReloadOnceForChunkError(getCurrentBuildId());
+      if (triggered) {
+        this.setState({ reloadingForChunk: true });
+      }
+    }
   }
 
   componentDidUpdate(prevProps: ErrorBoundaryProps): void {
     if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) {
-      this.setState({ hasError: false, error: null });
+      this.setState({ hasError: false, error: null, reloadingForChunk: false });
     }
   }
 
   private handleReset = () => {
     this.props.onReset?.();
-    this.setState({ hasError: false, error: null });
+    this.setState({ hasError: false, error: null, reloadingForChunk: false });
   };
 
   render(): React.ReactNode {
     if (!this.state.hasError) {
       return this.props.children;
+    }
+
+    if (this.state.reloadingForChunk) {
+      return (
+        <div className="px-4 py-12 flex flex-col items-center justify-center gap-3 text-sm text-[#5B6472] dark:text-[#9CA3AF]">
+          <div className="w-6 h-6 rounded-full border-2 border-[var(--accent)] border-t-transparent animate-spin" />
+          <span>检测到新版本资源，正在自动刷新…</span>
+        </div>
+      );
     }
 
     if (this.props.fallback) {

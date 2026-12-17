@@ -254,8 +254,18 @@ export async function fetchAndCacheTripWeather(params: {
   timezone?: string;
   coordinates?: TripCoordinates;
   customQuery?: string;
+  signal?: AbortSignal;
 }): Promise<TripWeatherCacheEntry> {
   const controller = new AbortController();
+  const externalSignal = params.signal;
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort();
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
   const timeoutId = window.setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
 
   try {
@@ -353,6 +363,9 @@ export async function fetchAndCacheTripWeather(params: {
     return entry;
   } finally {
     window.clearTimeout(timeoutId);
+    if (externalSignal) {
+      externalSignal.removeEventListener('abort', onExternalAbort);
+    }
   }
 }
 

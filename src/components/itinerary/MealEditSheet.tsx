@@ -20,6 +20,14 @@ interface MealOptionDraft {
   description: string;
   priceRange: string;
   mapQuery: string;
+  status?: MealStatus;
+  confirmationCode?: string;
+  address?: string;
+  phone?: string;
+  dressCode?: string;
+  bookedUnder?: string;
+  partySize?: number;
+  notes?: string;
 }
 
 interface MealDraft {
@@ -107,6 +115,14 @@ function mealToDraft(meal: TripMeal): MealDraft {
       description: opt.description ?? '',
       priceRange: opt.priceRange ?? '',
       mapQuery: opt.mapQuery ?? '',
+      status: opt.status,
+      confirmationCode: opt.confirmationCode,
+      address: opt.address,
+      phone: opt.phone,
+      dressCode: opt.dressCode,
+      bookedUnder: opt.bookedUnder,
+      partySize: opt.partySize,
+      notes: opt.notes,
     })),
   };
 }
@@ -143,6 +159,14 @@ function draftToMeal(draft: MealDraft): TripMeal {
       description: opt.description.trim() || '备选餐厅',
       mapQuery: opt.mapQuery.trim() || undefined,
       priceRange: opt.priceRange.trim() || undefined,
+      ...(opt.status ? { status: opt.status } : {}),
+      ...(opt.confirmationCode ? { confirmationCode: opt.confirmationCode } : {}),
+      ...(opt.address ? { address: opt.address } : {}),
+      ...(opt.phone ? { phone: opt.phone } : {}),
+      ...(opt.dressCode ? { dressCode: opt.dressCode } : {}),
+      ...(opt.bookedUnder ? { bookedUnder: opt.bookedUnder } : {}),
+      ...(opt.partySize !== undefined ? { partySize: opt.partySize } : {}),
+      ...(opt.notes !== undefined ? { notes: opt.notes } : {}),
     }));
 
   return {

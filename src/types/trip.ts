@@ -28,6 +28,21 @@ export type ExpenseCategory =
 export type PaymentMethod = 'card' | 'cash' | 'prepaid' | 'points';
 export type ExpenseStatus = 'prepaid' | 'spent' | 'planned';
 
+export interface MealOption {
+  name: string;
+  description: string;
+  mapQuery?: string;
+  priceRange?: string;
+  status?: MealStatus;
+  confirmationCode?: string;
+  address?: string;
+  phone?: string;
+  dressCode?: string;
+  bookedUnder?: string;
+  partySize?: number;
+  notes?: string;
+}
+
 export interface ActivityAlternative {
   id: string;
   label: string;
@@ -147,12 +162,7 @@ export interface Trip {
       dressCode?: string;
       priceRange?: string;
       notes?: string;
-      options?: Array<{
-        name: string;
-        description: string;
-        mapQuery?: string;
-        priceRange?: string;
-      }>;
+      options?: MealOption[];
     }>;
     hotelId?: string;
     dayNotes?: string;

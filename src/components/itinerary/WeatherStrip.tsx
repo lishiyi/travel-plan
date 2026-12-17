@@ -122,12 +122,13 @@ export const WeatherStrip: React.FC<WeatherStripProps> = ({
   useEffect(() => {
     const existing = loadCachedTripWeather(tripId);
     const effectiveQuery = existing?.query?.trim() || defaultQuery;
-    if (!effectiveQuery) return;
-    if (!shouldAutoRefreshWeather(existing, effectiveQuery, tripStartDate, tripEndDate)) {
+    if (!effectiveQuery || !shouldAutoRefreshWeather(existing, effectiveQuery, tripStartDate, tripEndDate)) {
+      setLoading(false);
       return;
     }
 
     let cancelled = false;
+    const controller = new AbortController();
     setLoading(true);
     const useCustom = Boolean(existing?.query?.trim() && existing.query.trim() !== defaultQuery);
     fetchAndCacheTripWeather({
@@ -136,6 +137,7 @@ export const WeatherStrip: React.FC<WeatherStripProps> = ({
       timezone,
       coordinates: useCustom ? undefined : coordinates,
       customQuery: useCustom ? existing?.query : undefined,
+      signal: controller.signal,
     })
       .then((next) => {
         if (!cancelled && mountedRef.current) {
@@ -153,6 +155,8 @@ export const WeatherStrip: React.FC<WeatherStripProps> = ({
 
     return () => {
       cancelled = true;
+      controller.abort();
+      setLoading(false);
     };
   }, [tripId, destination, timezone, coordinates, defaultQuery, tripStartDate, tripEndDate]);
 

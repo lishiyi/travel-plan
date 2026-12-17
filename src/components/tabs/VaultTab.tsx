@@ -146,11 +146,16 @@ export const VaultTab: React.FC = () => {
   const highlightTimerRef = useRef<number | null>(null);
   const pdfInspectorRef = useRef<PdfVoucherInspector | null>(null);
   const pdfPreviewReqRef = useRef(0);
+  const pdfUploadSeqRef = useRef(0);
+  const mountedRef = useRef(true);
   const blobUrlsRef = useRef<Record<string, string>>({});
   const pendingRevokesRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
+      pdfUploadSeqRef.current += 1;
       if (highlightTimerRef.current) {
         window.clearTimeout(highlightTimerRef.current);
       }
@@ -450,13 +455,19 @@ export const VaultTab: React.FC = () => {
   };
 
   const processVoucherFile = async (file: File, target: VoucherCommitTarget) => {
+    const uploadSeq = ++pdfUploadSeqRef.current;
     setIsProcessingFile(true);
     try {
       if (isPdfFile(file)) {
         const inspector = await inspectPdfFile(file);
+        if (!mountedRef.current || pdfUploadSeqRef.current !== uploadSeq) {
+          await inspector.destroy();
+          return;
+        }
         if (inspector.pageCount === 1) {
           try {
             const compressed = await inspector.renderPageToVoucherBlob(1);
+            if (!mountedRef.current || pdfUploadSeqRef.current !== uploadSeq) return;
             await commitVoucherBlob(compressed, target, true);
           } finally {
             await inspector.destroy();
@@ -465,37 +476,50 @@ export const VaultTab: React.FC = () => {
         }
 
         // Multi-page PDF: close overlapping modals and open page-selection BottomSheet
-        if (pdfInspectorRef.current) {
-          void pdfInspectorRef.current.destroy();
+        try {
+          if (pdfInspectorRef.current) {
+            void pdfInspectorRef.current.destroy();
+          }
+          pdfInspectorRef.current = inspector;
+          if (target.kind === 'create') {
+            setNewDocOpen(false);
+          }
+          setViewerDoc(null);
+          setPdfPicker({
+            inspector,
+            fileName: file.name,
+            pageCount: inspector.pageCount,
+            currentPage: 1,
+            previewUrl: null,
+            loadingPreview: true,
+            converting: false,
+            target,
+          });
+          void loadPdfPickerPreview(inspector, 1);
+        } catch (err) {
+          if (pdfInspectorRef.current === inspector) {
+            pdfInspectorRef.current = null;
+          }
+          await inspector.destroy();
+          throw err;
         }
-        pdfInspectorRef.current = inspector;
-        if (target.kind === 'create') {
-          setNewDocOpen(false);
-        }
-        setViewerDoc(null);
-        setPdfPicker({
-          inspector,
-          fileName: file.name,
-          pageCount: inspector.pageCount,
-          currentPage: 1,
-          previewUrl: null,
-          loadingPreview: true,
-          converting: false,
-          target,
-        });
-        void loadPdfPickerPreview(inspector, 1);
         return;
       }
 
       const compressed = await compressVoucherImage(file, file.name);
+      if (!mountedRef.current || pdfUploadSeqRef.current !== uploadSeq) return;
       await commitVoucherBlob(compressed, target, false);
     } catch (err) {
-      showToast(
-        err instanceof Error ? err.message : '凭证处理失败，请重试',
-        'error'
-      );
+      if (mountedRef.current) {
+        showToast(
+          err instanceof Error ? err.message : '凭证处理失败，请重试',
+          'error'
+        );
+      }
     } finally {
-      setIsProcessingFile(false);
+      if (mountedRef.current) {
+        setIsProcessingFile(false);
+      }
     }
   };
 

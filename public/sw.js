@@ -10,6 +10,8 @@ const TP_CHUNKS_CACHE = 'travel-plan-chunks-v1';
 const TP_MEDIA_CACHE = 'travel-plan-media-v1';
 const TP_META_CACHE = 'travel-plan-meta-v1';
 const TP_HASHES_KEY = '/__tp_asset_hashes__.json';
+const TP_BUILD_GENS_KEY = '/__tp_build_generations__.json';
+const MAX_RETAINED_BUILD_GENS = 2;
 const NETWORK_TIMEOUT_MS = 2500;
 
 const PRESERVED_CACHES = new Set([
@@ -82,6 +84,109 @@ function isPersistentMedia(url) {
   );
 }
 
+async function readBuildGenerations(metaCache) {
+  const empty = { activeBuildId: null, latestBuildId: null, generations: {} };
+  try {
+    const res = await metaCache.match(TP_BUILD_GENS_KEY);
+    if (!res) return empty;
+    const parsed = await res.json();
+    if (!parsed || typeof parsed !== 'object') return empty;
+    return {
+      activeBuildId: typeof parsed.activeBuildId === 'string' ? parsed.activeBuildId : null,
+      latestBuildId: typeof parsed.latestBuildId === 'string' ? parsed.latestBuildId : null,
+      generations:
+        parsed.generations && typeof parsed.generations === 'object' ? parsed.generations : {},
+    };
+  } catch {
+    return empty;
+  }
+}
+
+async function writeBuildGenerations(metaCache, state) {
+  try {
+    await metaCache.put(
+      TP_BUILD_GENS_KEY,
+      new Response(JSON.stringify(state), {
+        headers: { 'Content-Type': 'application/json' },
+      })
+    );
+  } catch {
+    // Ignore metadata persistence errors
+  }
+}
+
+async function pruneOldBuildGenerations(metaCache, chunkCache, state) {
+  const gens = state.generations || {};
+  const activeId = state.activeBuildId;
+  const activeGen = activeId ? gens[activeId] : null;
+
+  // Never prune unless the running client's buildId is known and its shell + assets are cached
+  if (!activeId || !activeGen || !activeGen.shellCached || !Array.isArray(activeGen.assets)) {
+    return 0;
+  }
+
+  const retainedIds = new Set();
+  retainedIds.add(activeId);
+  if (state.latestBuildId && gens[state.latestBuildId]) {
+    retainedIds.add(state.latestBuildId);
+  }
+
+  // Always retain up to MAX_RETAINED_BUILD_GENS (2) most recent generations
+  const sortedIds = Object.keys(gens).sort(
+    (a, b) => (gens[b]?.updatedAt || 0) - (gens[a]?.updatedAt || 0)
+  );
+  for (const id of sortedIds) {
+    if (retainedIds.size >= MAX_RETAINED_BUILD_GENS) break;
+    retainedIds.add(id);
+  }
+
+  const retainedAssetUrls = new Set();
+  const nextGenerations = {};
+  for (const id of retainedIds) {
+    const entry = gens[id];
+    if (!entry || !Array.isArray(entry.assets)) continue;
+    nextGenerations[id] = entry;
+    for (const url of entry.assets) {
+      retainedAssetUrls.add(url);
+    }
+  }
+
+  if (retainedAssetUrls.size === 0) return 0;
+
+  let prunedChunks = 0;
+  try {
+    const cachedRequests = await chunkCache.keys();
+    await Promise.all(
+      cachedRequests.map(async (req) => {
+        if (!retainedAssetUrls.has(req.url)) {
+          const deleted = await chunkCache.delete(req);
+          if (deleted) prunedChunks += 1;
+        }
+      })
+    );
+  } catch {
+    // Ignore cache pruning errors
+  }
+
+  state.generations = nextGenerations;
+  await writeBuildGenerations(metaCache, state);
+  return prunedChunks;
+}
+
+async function handleClientBuildActive(buildId) {
+  if (typeof buildId !== 'string' || !buildId.trim()) return 0;
+  const normalizedId = buildId.trim();
+  const metaCache = await caches.open(TP_META_CACHE);
+  const chunkCache = await caches.open(TP_CHUNKS_CACHE);
+  const state = await readBuildGenerations(metaCache);
+  state.activeBuildId = normalizedId;
+  if (state.generations[normalizedId]) {
+    state.generations[normalizedId].updatedAt = Date.now();
+  }
+  await writeBuildGenerations(metaCache, state);
+  return pruneOldBuildGenerations(metaCache, chunkCache, state);
+}
+
 async function precacheShellAndAssets(manifest, basePath) {
   const normalizedBase = normalizeBasePath((manifest && manifest.base) || basePath);
   const originBase = self.location.origin + normalizedBase;
@@ -96,6 +201,7 @@ async function precacheShellAndAssets(manifest, basePath) {
 
   // 1. Pre-warm app shell (index.html, base root, and manifest.webmanifest)
   let shellHtml = '';
+  let shellCached = false;
   try {
     const shellUrl = new URL('index.html', originBase).toString();
     const fetchUrl =
@@ -107,6 +213,7 @@ async function precacheShellAndAssets(manifest, basePath) {
       shellHtml = await shellRes.clone().text();
       await shellCache.put(shellUrl, shellRes.clone());
       await shellCache.put(originBase, shellRes);
+      shellCached = true;
     }
   } catch {
     // Offline install/sync fallback safe
@@ -190,21 +297,29 @@ async function precacheShellAndAssets(manifest, basePath) {
     })
   );
 
-  // 5. Prune obsolete chunks from previous releases only when current build is fully cached
-  let prunedChunks = 0;
-  if (manifestAssets.length > 0 && expectedChunkUrls.size > 0 && failedChunks === 0) {
+  // 5. Record this build's asset manifest into the two-generation retention table.
+  // Do NOT delete older chunks during install/SYNC_DELTA; pruning only runs after a client
+  // confirms it has booted on a cached build (CLIENT_BUILD_ACTIVE), keeping at least 2 generations.
+  const prunedChunks = 0;
+  const buildId =
+    manifest && typeof manifest.buildId === 'string' && manifest.buildId.trim()
+      ? manifest.buildId.trim()
+      : '';
+  if (buildId && manifestAssets.length > 0 && expectedChunkUrls.size > 0 && failedChunks === 0) {
     try {
-      const cachedRequests = await chunkCache.keys();
-      await Promise.all(
-        cachedRequests.map(async (req) => {
-          if (!expectedChunkUrls.has(req.url)) {
-            const deleted = await chunkCache.delete(req);
-            if (deleted) prunedChunks += 1;
-          }
-        })
-      );
+      const metaCache = await caches.open(TP_META_CACHE);
+      const state = await readBuildGenerations(metaCache);
+      state.generations[buildId] = {
+        assets: Array.from(expectedChunkUrls),
+        shellCached,
+        updatedAt: Date.now(),
+      };
+      if (shellCached) {
+        state.latestBuildId = buildId;
+      }
+      await writeBuildGenerations(metaCache, state);
     } catch {
-      // Ignore cache pruning errors
+      // Ignore metadata update errors
     }
   }
 
@@ -415,6 +530,14 @@ self.addEventListener('message', (event) => {
 
   if (data.type === 'SKIP_WAITING') {
     self.skipWaiting();
+    return;
+  }
+
+  if (data.type === 'CLIENT_BUILD_ACTIVE') {
+    const task = handleClientBuildActive(data.buildId).catch(() => 0);
+    if (typeof event.waitUntil === 'function') {
+      event.waitUntil(task);
+    }
     return;
   }
 

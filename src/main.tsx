@@ -4,6 +4,19 @@ import './index.css';
 import App from './App';
 
 if (!import.meta.env.DEV && 'serviceWorker' in navigator) {
+  const reportActiveBuildToSw = (worker: ServiceWorker | null | undefined) => {
+    if (!worker) return;
+    try {
+      worker.postMessage({ type: 'CLIENT_BUILD_ACTIVE', buildId: __APP_BUILD_ID__ });
+    } catch {
+      // Ignore transient messaging errors
+    }
+  };
+
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    reportActiveBuildToSw(navigator.serviceWorker.controller);
+  });
+
   window.addEventListener('load', () => {
     const swUrl = `${import.meta.env.BASE_URL}sw.js`;
     navigator.serviceWorker
@@ -12,6 +25,7 @@ if (!import.meta.env.DEV && 'serviceWorker' in navigator) {
         updateViaCache: 'none',
       })
       .then((reg) => {
+        reportActiveBuildToSw(navigator.serviceWorker.controller ?? reg.active);
         if (reg.waiting) {
           reg.waiting.postMessage({ type: 'SKIP_WAITING' });
         }

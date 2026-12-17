@@ -43,6 +43,7 @@ export function useWakeLock(enabled: boolean): UseWakeLockResult {
     }
 
     let cancelled = false;
+    let requestSeq = 0;
     let releaseHandler: (() => void) | null = null;
 
     const releaseSentinel = () => {
@@ -67,11 +68,19 @@ export function useWakeLock(enabled: boolean): UseWakeLockResult {
       const wakeLockApi = getWakeLockApi();
       if (!wakeLockApi) return;
 
+      const seq = ++requestSeq;
       try {
         const sentinel = await wakeLockApi.request('screen');
-        if (cancelled) {
+        if (cancelled || seq !== requestSeq || document.visibilityState !== 'visible') {
           void sentinel.release().catch(() => {});
           return;
+        }
+        if (sentinelRef.current && sentinelRef.current !== sentinel) {
+          if (releaseHandler) {
+            sentinelRef.current.removeEventListener('release', releaseHandler);
+            releaseHandler = null;
+          }
+          void sentinelRef.current.release().catch(() => {});
         }
         sentinelRef.current = sentinel;
         setIsActive(true);
@@ -88,7 +97,7 @@ export function useWakeLock(enabled: boolean): UseWakeLockResult {
         sentinel.addEventListener('release', onRelease);
       } catch {
         // Low Power Mode, permission policy, or transient rejection — degrade silently
-        if (!cancelled) {
+        if (!cancelled && seq === requestSeq) {
           setIsActive(false);
         }
       }
@@ -105,6 +114,7 @@ export function useWakeLock(enabled: boolean): UseWakeLockResult {
 
     return () => {
       cancelled = true;
+      requestSeq += 1;
       document.removeEventListener('visibilitychange', onVisibilityChange);
       releaseSentinel();
     };

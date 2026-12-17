@@ -170,6 +170,19 @@ export function getDualTimezoneSnapshot(
   };
 }
 
+function getEffectiveEndMinutes(startMin: number, rawEndMin: number | null): number | null {
+  if (rawEndMin === null) return null;
+  return rawEndMin < startMin ? rawEndMin + 1440 : rawEndMin;
+}
+
+function getRelativeDayDelta(dayDate: string, zonedDateStr: string): number | null {
+  if (zonedDateStr === dayDate) return 0;
+  const dayMs = parseDateStrToUtcMs(dayDate);
+  const nowMs = parseDateStrToUtcMs(zonedDateStr);
+  if (dayMs === null || nowMs === null) return null;
+  return Math.round((nowMs - dayMs) / 86400000);
+}
+
 export function getNextActivityCountdown(
   dayDate: string,
   activityTime: string,
@@ -179,10 +192,27 @@ export function getNextActivityCountdown(
 ): ActivityCountdown | null {
   if (!destTz) return null;
   const zonedNow = getZonedNowParts(destTz, now);
-  if (!zonedNow || zonedNow.dateStr !== dayDate) return null;
+  if (!zonedNow) return null;
+
+  const dayDelta = getRelativeDayDelta(dayDate, zonedNow.dateStr);
+  if (dayDelta !== 0 && dayDelta !== 1) return null;
 
   const startMin = parseFlexibleTimeMinutes(activityTime);
   if (startMin === null) return null;
+
+  const rawEndMin = parseFlexibleTimeMinutes(activityEndTime);
+  const effectiveEndMin = getEffectiveEndMinutes(startMin, rawEndMin);
+  const spansMidnight = rawEndMin !== null && rawEndMin < startMin;
+
+  // On the following calendar day (e.g. 00:30 after a 23:30-01:00 activity),
+  // only midnight-spanning activities still in progress apply.
+  if (dayDelta === 1) {
+    const shiftedNowMin = zonedNow.minutesOfDay + 1440;
+    if (spansMidnight && effectiveEndMin !== null && shiftedNowMin <= effectiveEndMin) {
+      return { label: '进行中', tone: 'live' };
+    }
+    return null;
+  }
 
   const nowMin = zonedNow.minutesOfDay;
   const diffMin = startMin - nowMin;
@@ -205,8 +235,7 @@ export function getNextActivityCountdown(
     };
   }
 
-  const endMin = parseFlexibleTimeMinutes(activityEndTime);
-  if (endMin !== null && nowMin <= endMin) {
+  if (effectiveEndMin !== null && nowMin <= effectiveEndMin) {
     return { label: '进行中', tone: 'live' };
   }
 
@@ -221,17 +250,37 @@ export function findNextUpActivityId(
 ): string | null {
   if (!destTz || !dayDate || activities.length === 0) return null;
   const zonedNow = getZonedNowParts(destTz, now);
-  if (!zonedNow || zonedNow.dateStr !== dayDate) return null;
+  if (!zonedNow) return null;
 
-  const nowMin = zonedNow.minutesOfDay;
+  const dayDelta = getRelativeDayDelta(dayDate, zonedNow.dateStr);
+  if (dayDelta !== 0 && dayDelta !== 1) return null;
+
   const incomplete = activities.filter((a) => a.completed !== true);
   if (incomplete.length === 0) return null;
 
-  // 1. Prefer an activity currently in progress (startMin <= nowMin <= endMin)
+  if (dayDelta === 1) {
+    const shiftedNowMin = zonedNow.minutesOfDay + 1440;
+    for (const act of incomplete) {
+      const startMin = parseFlexibleTimeMinutes(act.time);
+      const rawEndMin = parseFlexibleTimeMinutes(act.endTime);
+      if (startMin !== null && rawEndMin !== null && rawEndMin < startMin) {
+        const effectiveEndMin = rawEndMin + 1440;
+        if (startMin <= shiftedNowMin && shiftedNowMin <= effectiveEndMin) {
+          return act.id;
+        }
+      }
+    }
+    return null;
+  }
+
+  const nowMin = zonedNow.minutesOfDay;
+
+  // 1. Prefer an activity currently in progress (startMin <= nowMin <= effectiveEndMin)
   for (const act of incomplete) {
     const startMin = parseFlexibleTimeMinutes(act.time);
-    const endMin = parseFlexibleTimeMinutes(act.endTime);
-    if (startMin !== null && endMin !== null && startMin <= nowMin && nowMin <= endMin) {
+    const rawEndMin = parseFlexibleTimeMinutes(act.endTime);
+    const effectiveEndMin = startMin !== null ? getEffectiveEndMinutes(startMin, rawEndMin) : null;
+    if (startMin !== null && effectiveEndMin !== null && startMin <= nowMin && nowMin <= effectiveEndMin) {
       return act.id;
     }
   }

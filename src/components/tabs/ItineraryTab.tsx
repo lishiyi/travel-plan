@@ -47,6 +47,7 @@ import {
   buildDayTimelineItems,
   collectDayRouteStops,
   insertActivityByTime,
+  promoteMealOption,
   resolveActivityView,
   wishlistItemToActivity,
 } from '../../lib/itinerary';
@@ -977,43 +978,8 @@ export const ItineraryTab: React.FC = () => {
     if (!prevMeal || !prevMeal.options || !prevMeal.options[optionIdx]) return;
 
     const chosenOpt = prevMeal.options[optionIdx];
-    const baseDemotedDesc =
-      prevMeal.notes?.trim() || prevMeal.address?.trim() || '原主选餐厅';
-    const prevCode = prevMeal.confirmationCode?.trim();
-    const demotedDesc =
-      prevMeal.status === 'confirmed' && prevCode
-        ? baseDemotedDesc.includes(prevCode)
-          ? baseDemotedDesc
-          : `${baseDemotedDesc}（原确认号：${prevCode}）`
-        : baseDemotedDesc;
-
-    const demotedOption = {
-      name: prevMeal.title,
-      description: demotedDesc,
-      mapQuery: prevMeal.mapQuery,
-      priceRange: prevMeal.priceRange,
-    };
-
-    const nextOptions = prevMeal.options.map((opt, idx) =>
-      idx === optionIdx ? demotedOption : opt
-    );
-
-    const nextStatus =
-      prevMeal.status === 'alternative' || prevMeal.status === 'confirmed'
-        ? 'recommended'
-        : prevMeal.status;
-
-    const nextMeal: TripMeal = {
-      ...prevMeal,
-      title: chosenOpt.name,
-      status: nextStatus,
-      confirmationCode:
-        prevMeal.status === 'confirmed' ? undefined : prevMeal.confirmationCode,
-      notes: chosenOpt.description?.trim() || undefined,
-      mapQuery: chosenOpt.mapQuery?.trim() || chosenOpt.name,
-      priceRange: chosenOpt.priceRange?.trim() || undefined,
-      options: nextOptions,
-    };
+    const nextMeal = promoteMealOption(prevMeal, optionIdx);
+    if (!nextMeal) return;
 
     updateTripById(targetTripId, (prev) => ({
       ...prev,
@@ -1835,6 +1801,7 @@ export const ItineraryTab: React.FC = () => {
 
         {/* Offline Daily Weather Strip + Rainy Plan B Linkage */}
         <WeatherStrip
+          key={activeTrip.id}
           tripId={activeTrip.id}
           destination={activeTrip.destination}
           timezone={activeTrip.timezone}

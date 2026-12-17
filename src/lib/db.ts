@@ -450,6 +450,20 @@ function normalizeDay(raw: Record<string, unknown>, idx: number): TripDay {
                     description: asString(o.description),
                     mapQuery: asOptionalString(o.mapQuery),
                     priceRange: asOptionalString(o.priceRange),
+                    status:
+                      o.status === 'confirmed' ||
+                      o.status === 'pending' ||
+                      o.status === 'recommended' ||
+                      o.status === 'alternative'
+                        ? o.status
+                        : undefined,
+                    confirmationCode: asOptionalString(o.confirmationCode),
+                    address: asOptionalString(o.address),
+                    phone: asOptionalString(o.phone),
+                    dressCode: asOptionalString(o.dressCode),
+                    bookedUnder: asOptionalString(o.bookedUnder),
+                    partySize: asOptionalNumber(o.partySize),
+                    notes: asOptionalString(o.notes),
                   })
                 )
               : [],

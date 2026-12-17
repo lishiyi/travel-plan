@@ -31,6 +31,16 @@ const MEAL_TYPE_LABELS: Record<MealType, string> = {
   snack: '加餐/甜点',
 };
 
+const EMAIL_RE = /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi;
+const LABELED_CODE_RE =
+  /(确认码|确认号|预订号|订单号|参考号|保单号|会员号|PNR|Confirmation(?:\s*(?:Code|No\.?|Number|#))?|Booking\s*(?:Ref|Reference|Code|No\.?|#)|Ref(?:erence)?\s*(?:Code|No\.?|#)?)\s*([:：#]?\s*)([A-Za-z0-9][A-Za-z0-9-]{3,23})(?=$|[\s,，。.;；)）\]】/])/gi;
+const INTL_PHONE_RE =
+  /(?<!\d)\+\d{1,3}[\s\-().]*\d{2,4}(?:[\s\-().]*\d{2,4}){1,4}(?!\d)/g;
+const LOCAL_PHONE_RE =
+  /(?<!\d)(?:\(\d{2,4}\)[\s\-]*\d{3,4}[\s\-]*\d{3,4}|\d{2,4}[\s\-]\d{3,4}[\s\-]\d{3,4}|1[3-9]\d{9})(?!\d)/g;
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const TIME_RANGE_RE = /^\d{1,2}:\d{2}\s*-\s*\d{1,2}:\d{2}$/;
+
 function isUniversalShortEmergencyNumber(raw: string): boolean {
   const compact = raw.replace(/[\s\-()]/g, '');
   return /^#?\d{3,4}$/.test(compact);
@@ -40,12 +50,53 @@ function escapeRegExp(str: string): string {
   return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function scrubKnownSecretsInString(text: string, patterns: RegExp[]): string {
+function buildNormalizedPhonePatterns(raw: string): RegExp[] {
+  const digits = raw.replace(/\D/g, '');
+  if (digits.length < 7 || digits.length > 15) return [];
+  const makePattern = (d: string) =>
+    new RegExp(`(?<!\\d)\\+?${d.split('').join('[\\s\\-().]*')}(?!\\d)`, 'g');
+  const out = [makePattern(digits)];
+  if (digits.length === 11 && digits.startsWith('1')) {
+    out.push(makePattern(digits.slice(1)));
+  }
+  return out;
+}
+
+function scrubGenericPiiInString(text: string): string {
+  let out = text.replace(EMAIL_RE, '[已脱敏]');
+
+  out = out.replace(LABELED_CODE_RE, (full, label: string, sep: string, code: string) => {
+    if (ISO_DATE_RE.test(code)) return full;
+    // Require either a digit or an all-caps alphanumeric PNR/code (>= 5 chars) to avoid clobbering ordinary words
+    if (!/\d/.test(code) && !/^[A-Z0-9-]{5,12}$/.test(code)) return full;
+    return `${label}${sep}[已脱敏]`;
+  });
+
+  const replacePhoneCandidate = (match: string): string => {
+    const trimmed = match.trim();
+    if (
+      ISO_DATE_RE.test(trimmed) ||
+      TIME_RANGE_RE.test(trimmed) ||
+      isUniversalShortEmergencyNumber(trimmed)
+    ) {
+      return match;
+    }
+    const digits = trimmed.replace(/\D/g, '');
+    if (digits.length < 7 || digits.length > 15) return match;
+    return '[已脱敏]';
+  };
+
+  out = out.replace(INTL_PHONE_RE, replacePhoneCandidate);
+  out = out.replace(LOCAL_PHONE_RE, replacePhoneCandidate);
+  return out;
+}
+
+function scrubSensitiveText(text: string, patterns: RegExp[]): string {
   let out = text;
   for (const re of patterns) {
     out = out.replace(re, '[已脱敏]');
   }
-  return out;
+  return scrubGenericPiiInString(out);
 }
 
 function containsKnownSecret(text: string, patterns: RegExp[]): boolean {
@@ -55,6 +106,11 @@ function containsKnownSecret(text: string, patterns: RegExp[]): boolean {
       re.lastIndex = 0;
       return true;
     }
+  }
+  EMAIL_RE.lastIndex = 0;
+  if (EMAIL_RE.test(text)) {
+    EMAIL_RE.lastIndex = 0;
+    return true;
   }
   return false;
 }
@@ -114,10 +170,20 @@ export function sanitizeTripForSharing(
   };
 
   const collectedSecrets = new Set<string>();
+  const collectedPhones = new Set<string>();
   const collectSecret = (raw?: string) => {
     const trimmed = raw?.trim();
     if (trimmed && trimmed.length >= 4) {
       collectedSecrets.add(trimmed);
+    }
+  };
+  const collectPhoneSecret = (raw?: string) => {
+    const trimmed = raw?.trim();
+    if (!trimmed || isUniversalShortEmergencyNumber(trimmed)) return;
+    collectSecret(trimmed);
+    const digits = trimmed.replace(/\D/g, '');
+    if (digits.length >= 7 && digits.length <= 15) {
+      collectedPhones.add(trimmed);
     }
   };
 
@@ -169,7 +235,7 @@ export function sanitizeTripForSharing(
         delete hotel.contactEmail;
       }
       if (hotel.contactPhone && hotel.contactPhone.trim()) {
-        collectSecret(hotel.contactPhone);
+        collectPhoneSecret(hotel.contactPhone);
         stats.removedIdentityFields += 1;
         delete hotel.contactPhone;
       }
@@ -194,12 +260,12 @@ export function sanitizeTripForSharing(
         const cleanedContacts: NonNullable<typeof booking.contacts> = [];
         for (const contact of booking.contacts) {
           if (contact.phone && contact.phone.trim()) {
-            collectSecret(contact.phone);
+            collectPhoneSecret(contact.phone);
             stats.removedIdentityFields += 1;
             delete contact.phone;
           }
           if (contact.whatsapp && contact.whatsapp.trim()) {
-            collectSecret(contact.whatsapp);
+            collectPhoneSecret(contact.whatsapp);
             stats.removedIdentityFields += 1;
             delete contact.whatsapp;
           }
@@ -269,6 +335,38 @@ export function sanitizeTripForSharing(
           stats.removedIdentityFields += 1;
           delete meal.bookedUnder;
         }
+        if (meal.phone && meal.phone.trim()) {
+          collectPhoneSecret(meal.phone);
+          stats.removedIdentityFields += 1;
+          delete meal.phone;
+        }
+        if (meal.partySize !== undefined) {
+          stats.removedIdentityFields += 1;
+          delete meal.partySize;
+        }
+        if (meal.options && meal.options.length > 0) {
+          for (const opt of meal.options) {
+            if (opt.confirmationCode && opt.confirmationCode.trim()) {
+              collectSecret(opt.confirmationCode);
+              stats.removedCodes += 1;
+              delete opt.confirmationCode;
+            }
+            if (opt.bookedUnder && opt.bookedUnder.trim()) {
+              collectSecret(opt.bookedUnder);
+              stats.removedIdentityFields += 1;
+              delete opt.bookedUnder;
+            }
+            if (opt.phone && opt.phone.trim()) {
+              collectPhoneSecret(opt.phone);
+              stats.removedIdentityFields += 1;
+              delete opt.phone;
+            }
+            if (opt.partySize !== undefined) {
+              stats.removedIdentityFields += 1;
+              delete opt.partySize;
+            }
+          }
+        }
       }
     }
 
@@ -294,204 +392,232 @@ export function sanitizeTripForSharing(
 
     // Emergency contacts: keep only universal short emergency numbers (e.g., 911 / 110 / 119)
     const originalContacts = sanitizedTrip.guide.emergency.contacts ?? [];
-    const filteredContacts = originalContacts.filter((c) =>
-      isUniversalShortEmergencyNumber(c.number)
-    );
+    const filteredContacts = originalContacts.filter((c) => {
+      if (isUniversalShortEmergencyNumber(c.number)) return true;
+      collectPhoneSecret(c.number);
+      return false;
+    });
     const removedContactsCount = originalContacts.length - filteredContacts.length;
     if (removedContactsCount > 0) {
       stats.removedIdentityFields += removedContactsCount;
     }
     sanitizedTrip.guide.emergency.contacts = filteredContacts;
 
-    // Scrub any exact collected confirmation codes / loyalty numbers / contacts / policy numbers echoed inside free-text fields
-    if (collectedSecrets.size > 0) {
-      const patterns = Array.from(collectedSecrets)
+    // Scrub exact collected secrets, digit-normalized phone numbers, AND generic PII patterns
+    // across all free-text fields (even if no structured secret was collected).
+    const patterns: RegExp[] = [
+      ...Array.from(collectedSecrets)
         .sort((a, b) => b.length - a.length)
-        .map((s) => new RegExp(escapeRegExp(s), 'g'));
+        .map((s) => new RegExp(escapeRegExp(s), 'g')),
+      ...Array.from(collectedPhones).flatMap((p) => buildNormalizedPhonePatterns(p)),
+    ];
 
-      if (sanitizedTrip.overview) {
-        if (sanitizedTrip.overview.strategy) {
-          sanitizedTrip.overview.strategy = scrubKnownSecretsInString(
-            sanitizedTrip.overview.strategy,
-            patterns
-          );
-        }
-        if (sanitizedTrip.overview.pacingNote) {
-          sanitizedTrip.overview.pacingNote = scrubKnownSecretsInString(
-            sanitizedTrip.overview.pacingNote,
-            patterns
-          );
-        }
-        if (sanitizedTrip.overview.highlights) {
-          sanitizedTrip.overview.highlights = sanitizedTrip.overview.highlights.map((h) =>
-            scrubKnownSecretsInString(h, patterns)
-          );
-        }
-      }
+    sanitizedTrip.title = scrubSensitiveText(sanitizedTrip.title, patterns);
+    if (sanitizedTrip.subtitle) {
+      sanitizedTrip.subtitle = scrubSensitiveText(sanitizedTrip.subtitle, patterns);
+    }
 
-      for (const day of sanitizedTrip.days) {
-        if (day.dayNotes) {
-          day.dayNotes = scrubKnownSecretsInString(day.dayNotes, patterns);
-        }
-        if (day.alerts) {
-          for (const alert of day.alerts) {
-            alert.title = scrubKnownSecretsInString(alert.title, patterns);
-            alert.body = scrubKnownSecretsInString(alert.body, patterns);
-          }
-        }
-        for (const carry of day.dailyCarry) {
-          carry.text = scrubKnownSecretsInString(carry.text, patterns);
-          if (carry.note) carry.note = scrubKnownSecretsInString(carry.note, patterns);
-        }
-        for (const act of day.activities) {
-          act.summary = scrubKnownSecretsInString(act.summary, patterns);
-          if (act.costNote) {
-            act.costNote = scrubKnownSecretsInString(act.costNote, patterns);
-          }
-          if (act.details) {
-            act.details = act.details.map((d) => scrubKnownSecretsInString(d, patterns));
-          }
-          if (act.links) {
-            const safeLinks = [];
-            for (const link of act.links) {
-              if (containsKnownSecret(link.url, patterns)) {
-                stats.removedIdentityFields += 1;
-                continue;
-              }
-              safeLinks.push({
-                ...link,
-                label: scrubKnownSecretsInString(link.label, patterns),
-              });
-            }
-            act.links = safeLinks;
-          }
-          if (act.alternatives) {
-            for (const alt of act.alternatives) {
-              alt.summary = scrubKnownSecretsInString(alt.summary, patterns);
-              if (alt.costNote) {
-                alt.costNote = scrubKnownSecretsInString(alt.costNote, patterns);
-              }
-              if (alt.details) {
-                alt.details = alt.details.map((d) => scrubKnownSecretsInString(d, patterns));
-              }
-              if (alt.links) {
-                const safeLinks = [];
-                for (const link of alt.links) {
-                  if (containsKnownSecret(link.url, patterns)) {
-                    stats.removedIdentityFields += 1;
-                    continue;
-                  }
-                  safeLinks.push({
-                    ...link,
-                    label: scrubKnownSecretsInString(link.label, patterns),
-                  });
-                }
-                alt.links = safeLinks;
-              }
-            }
-          }
-        }
-        for (const meal of day.meals) {
-          if (meal.notes) meal.notes = scrubKnownSecretsInString(meal.notes, patterns);
-          if (meal.options) {
-            for (const opt of meal.options) {
-              opt.description = scrubKnownSecretsInString(opt.description, patterns);
-            }
-          }
-        }
+    if (sanitizedTrip.overview) {
+      if (sanitizedTrip.overview.strategy) {
+        sanitizedTrip.overview.strategy = scrubSensitiveText(
+          sanitizedTrip.overview.strategy,
+          patterns
+        );
       }
+      if (sanitizedTrip.overview.pacingNote) {
+        sanitizedTrip.overview.pacingNote = scrubSensitiveText(
+          sanitizedTrip.overview.pacingNote,
+          patterns
+        );
+      }
+      if (sanitizedTrip.overview.highlights) {
+        sanitizedTrip.overview.highlights = sanitizedTrip.overview.highlights.map((h) =>
+          scrubSensitiveText(h, patterns)
+        );
+      }
+    }
 
-      for (const flight of sanitizedTrip.vault.flights) {
-        if (flight.notes) {
-          flight.notes = flight.notes.map((n) => scrubKnownSecretsInString(n, patterns));
+    for (const day of sanitizedTrip.days) {
+      day.title = scrubSensitiveText(day.title, patterns);
+      if (day.subtitle) {
+        day.subtitle = scrubSensitiveText(day.subtitle, patterns);
+      }
+      if (day.dayNotes) {
+        day.dayNotes = scrubSensitiveText(day.dayNotes, patterns);
+      }
+      if (day.alerts) {
+        for (const alert of day.alerts) {
+          alert.title = scrubSensitiveText(alert.title, patterns);
+          alert.body = scrubSensitiveText(alert.body, patterns);
         }
       }
-      for (const hotel of sanitizedTrip.vault.hotels) {
-        if (hotel.perks) {
-          hotel.perks = hotel.perks.map((p) => scrubKnownSecretsInString(p, patterns));
-        }
-        if (hotel.warnings) {
-          hotel.warnings = hotel.warnings.map((w) => scrubKnownSecretsInString(w, patterns));
-        }
+      for (const carry of day.dailyCarry) {
+        carry.text = scrubSensitiveText(carry.text, patterns);
+        if (carry.note) carry.note = scrubSensitiveText(carry.note, patterns);
       }
-      for (const booking of sanitizedTrip.vault.bookings) {
-        if (booking.pickupPoint) {
-          booking.pickupPoint = scrubKnownSecretsInString(booking.pickupPoint, patterns);
+      for (const act of day.activities) {
+        act.title = scrubSensitiveText(act.title, patterns);
+        act.summary = scrubSensitiveText(act.summary, patterns);
+        if (act.costNote) {
+          act.costNote = scrubSensitiveText(act.costNote, patterns);
         }
-        if (booking.instructions) {
-          booking.instructions = booking.instructions.map((n) =>
-            scrubKnownSecretsInString(n, patterns)
-          );
+        if (act.details) {
+          act.details = act.details.map((d) => scrubSensitiveText(d, patterns));
         }
-        if (booking.requiredItems) {
-          booking.requiredItems = booking.requiredItems.map((r) =>
-            scrubKnownSecretsInString(r, patterns)
-          );
-        }
-        if (booking.contacts) {
-          const safeContacts = [];
-          for (const contact of booking.contacts) {
-            if (contact.url && containsKnownSecret(contact.url, patterns)) {
+        if (act.links) {
+          const safeLinks = [];
+          for (const link of act.links) {
+            if (containsKnownSecret(link.url, patterns)) {
               stats.removedIdentityFields += 1;
               continue;
             }
-            safeContacts.push({
-              ...contact,
-              label: scrubKnownSecretsInString(contact.label, patterns),
+            safeLinks.push({
+              ...link,
+              label: scrubSensitiveText(link.label, patterns),
             });
           }
-          if (safeContacts.length > 0) {
-            booking.contacts = safeContacts;
-          } else {
-            delete booking.contacts;
-          }
+          act.links = safeLinks;
         }
-      }
-      for (const doc of sanitizedTrip.vault.documents) {
-        doc.title = scrubKnownSecretsInString(doc.title, patterns);
-        if (doc.note) {
-          doc.note = scrubKnownSecretsInString(doc.note, patterns);
-        }
-      }
-      for (const sec of [...sanitizedTrip.checklists.preTrip, ...sanitizedTrip.checklists.packing]) {
-        for (const item of sec.items) {
-          item.text = scrubKnownSecretsInString(item.text, patterns);
-          if (item.note) item.note = scrubKnownSecretsInString(item.note, patterns);
-        }
-      }
-      for (const tip of sanitizedTrip.guide.tips) {
-        if (tip.points) {
-          tip.points = tip.points.map((pt) => scrubKnownSecretsInString(pt, patterns));
-        }
-      }
-      for (const exp of sanitizedTrip.expenses) {
-        exp.title = scrubKnownSecretsInString(exp.title, patterns);
-        if (exp.note) exp.note = scrubKnownSecretsInString(exp.note, patterns);
-      }
-      for (const entry of sanitizedTrip.journal) {
-        if (entry.title) entry.title = scrubKnownSecretsInString(entry.title, patterns);
-        entry.content = scrubKnownSecretsInString(entry.content, patterns);
-      }
-      if (sanitizedTrip.wishlist && sanitizedTrip.wishlist.length > 0) {
-        for (const item of sanitizedTrip.wishlist) {
-          item.title = scrubKnownSecretsInString(item.title, patterns);
-          if (item.summary) item.summary = scrubKnownSecretsInString(item.summary, patterns);
-          if (item.note) item.note = scrubKnownSecretsInString(item.note, patterns);
-          if (item.costNote) item.costNote = scrubKnownSecretsInString(item.costNote, patterns);
-          if (item.links) {
-            const safeLinks = [];
-            for (const link of item.links) {
-              if (containsKnownSecret(link.url, patterns)) {
-                stats.removedIdentityFields += 1;
-                continue;
-              }
-              safeLinks.push({
-                ...link,
-                label: scrubKnownSecretsInString(link.label, patterns),
-              });
+        if (act.alternatives) {
+          for (const alt of act.alternatives) {
+            alt.title = scrubSensitiveText(alt.title, patterns);
+            alt.summary = scrubSensitiveText(alt.summary, patterns);
+            if (alt.costNote) {
+              alt.costNote = scrubSensitiveText(alt.costNote, patterns);
             }
-            item.links = safeLinks;
+            if (alt.details) {
+              alt.details = alt.details.map((d) => scrubSensitiveText(d, patterns));
+            }
+            if (alt.links) {
+              const safeLinks = [];
+              for (const link of alt.links) {
+                if (containsKnownSecret(link.url, patterns)) {
+                  stats.removedIdentityFields += 1;
+                  continue;
+                }
+                safeLinks.push({
+                  ...link,
+                  label: scrubSensitiveText(link.label, patterns),
+                });
+              }
+              alt.links = safeLinks;
+            }
           }
+        }
+      }
+      for (const meal of day.meals) {
+        meal.title = scrubSensitiveText(meal.title, patterns);
+        if (meal.notes) meal.notes = scrubSensitiveText(meal.notes, patterns);
+        if (meal.options) {
+          for (const opt of meal.options) {
+            opt.name = scrubSensitiveText(opt.name, patterns);
+            opt.description = scrubSensitiveText(opt.description, patterns);
+            if (opt.notes) opt.notes = scrubSensitiveText(opt.notes, patterns);
+          }
+        }
+      }
+    }
+
+    for (const flight of sanitizedTrip.vault.flights) {
+      if (flight.notes) {
+        flight.notes = flight.notes.map((n) => scrubSensitiveText(n, patterns));
+      }
+    }
+    for (const hotel of sanitizedTrip.vault.hotels) {
+      if (hotel.perks) {
+        hotel.perks = hotel.perks.map((p) => scrubSensitiveText(p, patterns));
+      }
+      if (hotel.warnings) {
+        hotel.warnings = hotel.warnings.map((w) => scrubSensitiveText(w, patterns));
+      }
+    }
+    for (const booking of sanitizedTrip.vault.bookings) {
+      booking.title = scrubSensitiveText(booking.title, patterns);
+      if (booking.pickupPoint) {
+        booking.pickupPoint = scrubSensitiveText(booking.pickupPoint, patterns);
+      }
+      if (booking.instructions) {
+        booking.instructions = booking.instructions.map((n) => scrubSensitiveText(n, patterns));
+      }
+      if (booking.requiredItems) {
+        booking.requiredItems = booking.requiredItems.map((r) => scrubSensitiveText(r, patterns));
+      }
+      if (booking.contacts) {
+        const safeContacts = [];
+        for (const contact of booking.contacts) {
+          if (contact.url && containsKnownSecret(contact.url, patterns)) {
+            stats.removedIdentityFields += 1;
+            continue;
+          }
+          safeContacts.push({
+            ...contact,
+            label: scrubSensitiveText(contact.label, patterns),
+          });
+        }
+        if (safeContacts.length > 0) {
+          booking.contacts = safeContacts;
+        } else {
+          delete booking.contacts;
+        }
+      }
+    }
+    for (const doc of sanitizedTrip.vault.documents) {
+      doc.title = scrubSensitiveText(doc.title, patterns);
+      if (doc.note) {
+        doc.note = scrubSensitiveText(doc.note, patterns);
+      }
+    }
+    for (const sec of [...sanitizedTrip.checklists.preTrip, ...sanitizedTrip.checklists.packing]) {
+      for (const item of sec.items) {
+        item.text = scrubSensitiveText(item.text, patterns);
+        if (item.note) item.note = scrubSensitiveText(item.note, patterns);
+      }
+    }
+    for (const tip of sanitizedTrip.guide.tips) {
+      tip.title = scrubSensitiveText(tip.title, patterns);
+      if (tip.points) {
+        tip.points = tip.points.map((pt) => scrubSensitiveText(pt, patterns));
+      }
+    }
+    for (const contact of sanitizedTrip.guide.emergency.contacts) {
+      contact.label = scrubSensitiveText(contact.label, patterns);
+      if (contact.note) {
+        contact.note = scrubSensitiveText(contact.note, patterns);
+      }
+    }
+    if (sanitizedTrip.guide.emergency.insurance?.coverageSummary) {
+      sanitizedTrip.guide.emergency.insurance.coverageSummary = scrubSensitiveText(
+        sanitizedTrip.guide.emergency.insurance.coverageSummary,
+        patterns
+      );
+    }
+    for (const exp of sanitizedTrip.expenses) {
+      exp.title = scrubSensitiveText(exp.title, patterns);
+      if (exp.note) exp.note = scrubSensitiveText(exp.note, patterns);
+    }
+    for (const entry of sanitizedTrip.journal) {
+      if (entry.title) entry.title = scrubSensitiveText(entry.title, patterns);
+      entry.content = scrubSensitiveText(entry.content, patterns);
+    }
+    if (sanitizedTrip.wishlist && sanitizedTrip.wishlist.length > 0) {
+      for (const item of sanitizedTrip.wishlist) {
+        item.title = scrubSensitiveText(item.title, patterns);
+        if (item.summary) item.summary = scrubSensitiveText(item.summary, patterns);
+        if (item.note) item.note = scrubSensitiveText(item.note, patterns);
+        if (item.costNote) item.costNote = scrubSensitiveText(item.costNote, patterns);
+        if (item.links) {
+          const safeLinks = [];
+          for (const link of item.links) {
+            if (containsKnownSecret(link.url, patterns)) {
+              stats.removedIdentityFields += 1;
+              continue;
+            }
+            safeLinks.push({
+              ...link,
+              label: scrubSensitiveText(link.label, patterns),
+            });
+          }
+          item.links = safeLinks;
         }
       }
     }
