@@ -615,51 +615,52 @@ export const VaultTab: React.FC = () => {
         className="hidden"
       />
 
-      {/* Sticky Header + Category Filter Pills */}
-      <header className="sticky top-0 z-30 top-header-bar border-b border-black/[0.06] dark:border-white/[0.07] safe-top">
-        <div className="px-4 pb-3 space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <div className="min-w-0 flex-1">
-              <h1 className="text-[20px] font-bold tracking-tight text-[#14181F] dark:text-[#F3F4F6] leading-snug">
-                行程票夹与凭证
-              </h1>
-              <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF] leading-snug">
-                航班、酒店模板、核销清单与 100% 本机离线二维码
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setNewDocOpen(true)}
-              className="shrink-0 min-h-[44px] px-3.5 rounded-xl bg-[var(--accent-btn)] text-white text-xs font-semibold flex items-center gap-1"
-            >
-              <Plus className="w-4 h-4" />
-              存凭证
-            </button>
+      {/* Scrollable Page Title Header */}
+      <header className="safe-top px-4 pb-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0 flex-1">
+            <h1 className="text-[20px] font-bold tracking-tight text-[#14181F] dark:text-[#F3F4F6] leading-snug">
+              行程票夹与凭证
+            </h1>
+            <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF] leading-snug">
+              航班、酒店模板、核销清单与 100% 本机离线二维码
+            </p>
           </div>
-
-          <div className="-mx-4 px-4 flex gap-1.5 overflow-x-auto no-scrollbar">
-            {FILTER_OPTIONS.map((opt) => {
-              const active = vaultFilter === opt.key;
-              const OptIcon = opt.icon;
-              return (
-                <button
-                  key={opt.key}
-                  type="button"
-                  onClick={() => setVaultFilter(opt.key)}
-                  className={`shrink-0 min-h-[44px] px-3 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
-                    active
-                      ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 shadow-xs'
-                      : 'bg-black/[0.05] dark:bg-white/[0.08] text-[#5B6472] dark:text-[#D1D5DB]'
-                  }`}
-                >
-                  <OptIcon className="w-3.5 h-3.5 shrink-0" />
-                  {opt.label}
-                </button>
-              );
-            })}
-          </div>
+          <button
+            type="button"
+            onClick={() => setNewDocOpen(true)}
+            className="shrink-0 min-h-[44px] px-3.5 rounded-xl bg-[var(--accent-btn)] text-white text-xs font-semibold flex items-center gap-1"
+          >
+            <Plus className="w-4 h-4" />
+            存凭证
+          </button>
         </div>
       </header>
+
+      {/* Sticky Category Filter Pills (Opaque canvas below standalone-top-shield) */}
+      <div className="sticky sticky-below-shield z-30 top-header-bar border-b border-black/[0.06] dark:border-white/[0.07] py-1.5">
+        <div className="px-4 flex gap-1.5 overflow-x-auto no-scrollbar">
+          {FILTER_OPTIONS.map((opt) => {
+            const active = vaultFilter === opt.key;
+            const OptIcon = opt.icon;
+            return (
+              <button
+                key={opt.key}
+                type="button"
+                onClick={() => setVaultFilter(opt.key)}
+                className={`shrink-0 min-h-[44px] px-3 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
+                  active
+                    ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 shadow-xs'
+                    : 'bg-black/[0.05] dark:bg-white/[0.08] text-[#5B6472] dark:text-[#D1D5DB]'
+                }`}
+              >
+                <OptIcon className="w-3.5 h-3.5 shrink-0" />
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
 
       <div className="px-4 pt-4 space-y-5">
         {/* Flights Boarding Pass Cards */}
@@ -799,8 +800,9 @@ export const VaultTab: React.FC = () => {
                       </div>
                     </div>
 
-                    {(flt.terminal || flt.timeDiffNote) && (
-                      <div className="mt-3 flex flex-wrap items-center gap-2">
+                    {/* Terminal / Time-Diff Badges + Inline Quick Actions */}
+                    {(flt.terminal || flt.timeDiffNote || !hasBoardingDetails || statusUrls) && (
+                      <div className="mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1">
                         {flt.terminal && (
                           <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-black/[0.045] dark:bg-white/[0.08] text-xs font-semibold text-[#14181F] dark:text-[#E5E7EB]">
                             航站楼：{flt.terminal}
@@ -812,38 +814,69 @@ export const VaultTab: React.FC = () => {
                             {flt.timeDiffNote}
                           </span>
                         )}
-                      </div>
-                    )}
-
-                    {/* On-Site Boarding Pass Fields + Quick-Fill Trigger */}
-                    {hasBoardingDetails && (
-                      <div className="mt-3 pt-3 border-t border-black/[0.06] dark:border-white/[0.08] grid grid-cols-2 sm:grid-cols-3 gap-2">
-                        {boardingFields.map((field) => (
-                          <div
-                            key={field.label}
-                            className="px-2.5 py-2 rounded-xl bg-black/[0.03] dark:bg-white/[0.05] border border-black/[0.05] dark:border-white/[0.07]"
+                        {!hasBoardingDetails && (
+                          <button
+                            type="button"
+                            onClick={() => setEditingFlightId(flt.id)}
+                            className="min-h-[44px] inline-flex items-center active:opacity-80"
                           >
-                            <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF] leading-tight">
-                              {field.label}
-                            </p>
-                            <p className="text-sm font-bold font-mono tabular-nums text-[#14181F] dark:text-[#F3F4F6] mt-0.5 truncate">
-                              {field.value}
-                            </p>
-                          </div>
-                        ))}
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-black/[0.045] dark:bg-white/[0.08] border border-black/[0.07] dark:border-white/[0.1] text-xs font-semibold text-[#14181F] dark:text-[#E5E7EB]">
+                              <Plus className="w-3.5 h-3.5 shrink-0 text-[var(--accent-text)]" />
+                              登机口/座位
+                            </span>
+                          </button>
+                        )}
+                        {statusUrls && (
+                          <a
+                            href={statusUrls.googleUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            aria-label={`查询 ${flt.flightNumber} 实时航班动态`}
+                            className="min-h-[44px] inline-flex items-center active:opacity-80"
+                          >
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-black/[0.045] dark:bg-white/[0.08] border border-black/[0.07] dark:border-white/[0.1] text-xs font-semibold text-[#14181F] dark:text-[#E5E7EB]">
+                              <Radio className="w-3.5 h-3.5 shrink-0 text-[var(--accent-text)]" />
+                              动态
+                            </span>
+                          </a>
+                        )}
                       </div>
                     )}
 
-                    <div className="mt-3">
+                    {/* Clickable On-Site Boarding Pass Fields Grid */}
+                    {hasBoardingDetails && (
                       <button
                         type="button"
                         onClick={() => setEditingFlightId(flt.id)}
-                        className="w-full min-h-[44px] px-3 rounded-xl bg-black/[0.035] dark:bg-white/[0.06] border border-black/[0.06] dark:border-white/[0.09] text-xs font-semibold text-[#14181F] dark:text-[#E5E7EB] flex items-center justify-center gap-1.5 active:opacity-80"
+                        aria-label={`编辑 ${flt.flightNumber} 登机口、座位与登机信息`}
+                        className="mt-3 pt-3 w-full text-left border-t border-black/[0.06] dark:border-white/[0.08] active:opacity-80 transition-opacity"
                       >
-                        <Pencil className="w-3.5 h-3.5 shrink-0 text-[var(--accent-text)]" />
-                        {hasBoardingDetails ? '编辑登机信息' : '填登机口 / 座位'}
+                        <div className="flex items-center justify-between gap-2 mb-2">
+                          <span className="text-xs font-semibold text-[#5B6472] dark:text-[#9CA3AF]">
+                            登机信息
+                          </span>
+                          <span className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent-text)]">
+                            <Pencil className="w-3.5 h-3.5 shrink-0" />
+                            编辑
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                          {boardingFields.map((field) => (
+                            <div
+                              key={field.label}
+                              className="px-2.5 py-2 rounded-xl bg-black/[0.03] dark:bg-white/[0.05] border border-black/[0.05] dark:border-white/[0.07]"
+                            >
+                              <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF] leading-tight">
+                                {field.label}
+                              </p>
+                              <p className="text-sm font-bold font-mono tabular-nums text-[#14181F] dark:text-[#F3F4F6] mt-0.5 truncate">
+                                {field.value}
+                              </p>
+                            </div>
+                          ))}
+                        </div>
                       </button>
-                    </div>
+                    )}
                   </div>
 
                   {/* Tear-off dashed divider with Ticket Notches + Confirmation Code */}
@@ -856,49 +889,35 @@ export const VaultTab: React.FC = () => {
                       aria-hidden="true"
                       className="pointer-events-none absolute -top-2.5 -right-2.5 w-5 h-5 rounded-full bg-[var(--surface-canvas)] border border-[var(--hairline)]"
                     />
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1">
                       <p className="text-xs uppercase tracking-wider text-[#5B6472] dark:text-[#9CA3AF]">
                         预订确认码 PNR
                       </p>
-                      <p className="text-base font-mono font-bold tracking-wider text-[#14181F] dark:text-[#F3F4F6] truncate">
+                      <p className="text-base font-mono font-bold tracking-wider text-[#14181F] dark:text-[#F3F4F6] break-all">
                         {flt.confirmationCode}
                       </p>
                     </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      {statusUrls && (
-                        <a
-                          href={statusUrls.googleUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          aria-label={`查询 ${flt.flightNumber} 实时航班动态`}
-                          className="min-h-[44px] px-3 rounded-xl text-xs font-semibold bg-black/[0.045] dark:bg-white/[0.08] border border-black/[0.06] dark:border-white/[0.1] text-[#14181F] dark:text-[#E5E7EB] flex items-center gap-1 active:opacity-80"
-                        >
-                          <Radio className="w-3.5 h-3.5 shrink-0 text-[var(--accent-text)]" />
-                          动态
-                        </a>
+                    <button
+                      type="button"
+                      onClick={() => copyWithFeedback(pnrCopyKey, flt.confirmationCode, '航班确认码')}
+                      className={`shrink-0 min-h-[44px] px-3.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+                        pnrCopied
+                          ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30'
+                          : 'bg-[var(--accent-soft)] text-[var(--accent-text)] border border-[var(--accent)]/25'
+                      }`}
+                    >
+                      {pnrCopied ? (
+                        <>
+                          <Check className="w-3.5 h-3.5 shrink-0" />
+                          已复制
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3.5 h-3.5 shrink-0" />
+                          复制 PNR
+                        </>
                       )}
-                      <button
-                        type="button"
-                        onClick={() => copyWithFeedback(pnrCopyKey, flt.confirmationCode, '航班确认码')}
-                        className={`min-h-[44px] px-3.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors ${
-                          pnrCopied
-                            ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30'
-                            : 'bg-[var(--accent-soft)] text-[var(--accent-text)] border border-[var(--accent)]/25'
-                        }`}
-                      >
-                        {pnrCopied ? (
-                          <>
-                            <Check className="w-3.5 h-3.5" />
-                            ✓ 已复制
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="w-3.5 h-3.5" />
-                            复制 PNR
-                          </>
-                        )}
-                      </button>
-                    </div>
+                    </button>
                   </div>
 
                   {flt.notes && flt.notes.length > 0 && (
@@ -1006,8 +1025,8 @@ export const VaultTab: React.FC = () => {
                       >
                         {hotelCodeCopied ? (
                           <>
-                            <Check className="w-3.5 h-3.5" />
-                            ✓ 已复制
+                            <Check className="w-3.5 h-3.5 shrink-0" />
+                            已复制
                           </>
                         ) : (
                           <>
@@ -1109,8 +1128,8 @@ export const VaultTab: React.FC = () => {
                               >
                                 {tplCopied ? (
                                   <>
-                                    <Check className="w-3.5 h-3.5" />
-                                    ✓ 已复制
+                                    <Check className="w-3.5 h-3.5 shrink-0" />
+                                    已复制
                                   </>
                                 ) : (
                                   <>
@@ -1226,8 +1245,8 @@ export const VaultTab: React.FC = () => {
                     >
                       {bookingCodeCopied ? (
                         <>
-                          <Check className="w-3.5 h-3.5" />
-                          ✓ 已复制
+                          <Check className="w-3.5 h-3.5 shrink-0" />
+                          已复制
                         </>
                       ) : (
                         <>

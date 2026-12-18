@@ -248,7 +248,7 @@ export const ShareSanitizedSheet: React.FC<ShareSanitizedSheetProps> = ({
               {isCopied('sanitized-guide') ? (
                 <>
                   <Check className="w-4 h-4 shrink-0" />
-                  ✓ 已复制
+                  已复制
                 </>
               ) : (
                 <>

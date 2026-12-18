@@ -322,79 +322,79 @@ export const ChecklistsTab: React.FC = () => {
 
   return (
     <div className="w-full">
-      {/* Sticky Header + Segmented Control */}
-      <header className="sticky top-0 z-30 top-header-bar border-b border-black/[0.06] dark:border-white/[0.07] safe-top">
-        <div className="px-4 pb-3 space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <div className="min-w-0 flex-1">
-              <h1 className="text-[20px] font-bold tracking-tight text-[#14181F] dark:text-[#F3F4F6] leading-snug">
-                行前与行李清单
-              </h1>
-              <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF] leading-snug line-clamp-1">{activeTrip.title}</p>
-            </div>
-            <div className="shrink-0 flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => setSectionSheetOpen(true)}
-                aria-label="新建分组"
-                className="min-w-[44px] min-h-[44px] rounded-xl bg-black/[0.04] dark:bg-white/[0.08] flex items-center justify-center text-[#14181F] dark:text-[#F3F4F6]"
-              >
-                <FolderPlus className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => openAddItem()}
-                className="min-h-[44px] px-3.5 rounded-xl bg-[var(--accent-btn)] text-white text-xs font-semibold flex items-center gap-1"
-              >
-                <Plus className="w-4 h-4" />
-                新增
-              </button>
-            </div>
+      {/* Scrollable Page Title Header */}
+      <header className="safe-top px-4 pb-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0 flex-1">
+            <h1 className="text-[20px] font-bold tracking-tight text-[#14181F] dark:text-[#F3F4F6] leading-snug">
+              行前与行李清单
+            </h1>
+            <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF] leading-snug line-clamp-1">{activeTrip.title}</p>
           </div>
-
-          {/* iOS Segmented Control */}
-          <div className="grid grid-cols-2 p-1 rounded-2xl bg-black/[0.05] dark:bg-white/[0.07]">
+          <div className="shrink-0 flex items-center gap-1.5">
             <button
               type="button"
-              onClick={() => setChecklistMode('preTrip')}
-              className={`relative min-h-[44px] rounded-xl text-xs font-semibold transition-all ${
-                checklistMode === 'preTrip'
-                  ? isVibrant
-                    ? 'bg-white dark:bg-[#1E2430] text-[var(--accent-text)] shadow-sm'
-                    : 'bg-white dark:bg-[#1E2430] text-[#14181F] dark:text-[#F3F4F6] shadow-sm'
-                  : 'text-[#5B6472] dark:text-[#9CA3AF]'
-              }`}
+              onClick={() => setSectionSheetOpen(true)}
+              aria-label="新建分组"
+              className="min-w-[44px] min-h-[44px] rounded-xl bg-black/[0.04] dark:bg-white/[0.08] flex items-center justify-center text-[#14181F] dark:text-[#F3F4F6]"
             >
-              行前待办
-              {checklistMode === 'preTrip' && isVibrant && (
-                <span
-                  aria-hidden="true"
-                  className="vibrant-only absolute bottom-1 left-1/2 -translate-x-1/2 w-5 h-[2.5px] rounded-full bg-[var(--accent-btn)]"
-                />
-              )}
+              <FolderPlus className="w-4 h-4" />
             </button>
             <button
               type="button"
-              onClick={() => setChecklistMode('packing')}
-              className={`relative min-h-[44px] rounded-xl text-xs font-semibold transition-all ${
-                checklistMode === 'packing'
-                  ? isVibrant
-                    ? 'bg-white dark:bg-[#1E2430] text-[var(--accent-text)] shadow-sm'
-                    : 'bg-white dark:bg-[#1E2430] text-[#14181F] dark:text-[#F3F4F6] shadow-sm'
-                  : 'text-[#5B6472] dark:text-[#9CA3AF]'
-              }`}
+              onClick={() => openAddItem()}
+              className="min-h-[44px] px-3.5 rounded-xl bg-[var(--accent-btn)] text-white text-xs font-semibold flex items-center gap-1"
             >
-              总行李清单
-              {checklistMode === 'packing' && isVibrant && (
-                <span
-                  aria-hidden="true"
-                  className="vibrant-only absolute bottom-1 left-1/2 -translate-x-1/2 w-5 h-[2.5px] rounded-full bg-[var(--accent-btn)]"
-                />
-              )}
+              <Plus className="w-4 h-4" />
+              新增
             </button>
           </div>
         </div>
       </header>
+
+      {/* Sticky Segmented Control (Opaque canvas below standalone-top-shield) */}
+      <div className="sticky sticky-below-shield z-30 top-header-bar border-b border-black/[0.06] dark:border-white/[0.07] px-4 py-2">
+        <div className="grid grid-cols-2 p-1 rounded-2xl bg-black/[0.05] dark:bg-white/[0.07]">
+          <button
+            type="button"
+            onClick={() => setChecklistMode('preTrip')}
+            className={`relative min-h-[44px] rounded-xl text-xs font-semibold transition-all ${
+              checklistMode === 'preTrip'
+                ? isVibrant
+                  ? 'bg-white dark:bg-[#1E2430] text-[var(--accent-text)] shadow-sm'
+                  : 'bg-white dark:bg-[#1E2430] text-[#14181F] dark:text-[#F3F4F6] shadow-sm'
+                : 'text-[#5B6472] dark:text-[#9CA3AF]'
+            }`}
+          >
+            行前待办
+            {checklistMode === 'preTrip' && isVibrant && (
+              <span
+                aria-hidden="true"
+                className="vibrant-only absolute bottom-1 left-1/2 -translate-x-1/2 w-5 h-[2.5px] rounded-full bg-[var(--accent-btn)]"
+              />
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => setChecklistMode('packing')}
+            className={`relative min-h-[44px] rounded-xl text-xs font-semibold transition-all ${
+              checklistMode === 'packing'
+                ? isVibrant
+                  ? 'bg-white dark:bg-[#1E2430] text-[var(--accent-text)] shadow-sm'
+                  : 'bg-white dark:bg-[#1E2430] text-[#14181F] dark:text-[#F3F4F6] shadow-sm'
+                : 'text-[#5B6472] dark:text-[#9CA3AF]'
+            }`}
+          >
+            总行李清单
+            {checklistMode === 'packing' && isVibrant && (
+              <span
+                aria-hidden="true"
+                className="vibrant-only absolute bottom-1 left-1/2 -translate-x-1/2 w-5 h-[2.5px] rounded-full bg-[var(--accent-btn)]"
+              />
+            )}
+          </button>
+        </div>
+      </div>
 
       <div className="px-4 pt-4 space-y-4">
         {/* Progress & Filter Card */}
@@ -634,7 +634,7 @@ export const ChecklistsTab: React.FC = () => {
                           )}
                         </div>
 
-                        <div className="flex items-center gap-1.5 shrink-0 pl-1">
+                        <div className="flex items-center shrink-0 pl-1">
                           <button
                             type="button"
                             onClick={() => openEditItem(section.id, item)}
@@ -642,14 +642,6 @@ export const ChecklistsTab: React.FC = () => {
                             className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center text-[#5B6472] dark:text-[#9CA3AF] active:bg-black/5 dark:active:bg-white/10"
                           >
                             <Edit3 className="w-4 h-4" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteItem(section.id, item.id)}
-                            aria-label={`删除 ${item.text}`}
-                            className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center text-[var(--danger-text)]/80 active:bg-[var(--danger-soft)]"
-                          >
-                            <Trash2 className="w-4 h-4" />
                           </button>
                         </div>
                       </div>

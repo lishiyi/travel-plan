@@ -303,236 +303,275 @@ export const WeatherStrip: React.FC<WeatherStripProps> = ({
   }, [forecast, visual, dayActivities]);
 
   const highPrecip = (forecast?.precipProbMax ?? 0) >= 50;
+  const cacheAgeText = cache ? formatWeatherCacheAge(cache.fetchedAt) : '';
+  const cacheStatusLabel = cache
+    ? isOnline
+      ? `更新于 ${cacheAgeText}`
+      : `离线缓存 · ${cacheAgeText}`
+    : !isOnline
+      ? '离线暂无缓存'
+      : '等待联网获取';
+  const sheetSubtitle = cache
+    ? `${displayCity} · ${isOnline ? '上次更新' : '离线缓存'}：${cacheAgeText}`
+    : '仅存本地天气缓存，不修改行程数据';
 
   return (
     <>
-      <section
-        id="day-weather-strip"
-        aria-label="当日天气与晴雨备选联动"
-        className="surface-card rounded-2xl overflow-hidden"
-      >
-        {forecast && visual ? (
-          <div className="px-3.5 py-2 flex items-center justify-between gap-2">
-            <div className="min-w-0 flex-1 flex items-center gap-2.5">
-              <span className="w-9 h-9 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] flex items-center justify-center shrink-0">
-                <WeatherIcon className={`w-5 h-5 ${iconToneCls}`} />
+      {forecast && visual ? (
+        <section
+          id="day-weather-strip"
+          aria-label="当日天气与晴雨备选联动"
+          className="surface-card rounded-2xl overflow-hidden"
+        >
+          <div className="min-h-[44px] px-3 py-1 flex items-center justify-between gap-2">
+            <div className="min-w-0 flex items-center gap-2">
+              <span
+                className="w-8 h-8 rounded-lg bg-black/[0.04] dark:bg-white/[0.07] flex items-center justify-center shrink-0"
+                title={visual.label}
+              >
+                <WeatherIcon className={`w-4 h-4 ${iconToneCls}`} />
               </span>
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-1.5 flex-wrap">
-                  <span className="text-sm font-bold text-[#14181F] dark:text-[#F3F4F6]">
-                    {visual.label}
-                  </span>
-                  <span className="text-sm font-bold tabular-nums text-[#14181F] dark:text-[#F3F4F6]">
-                    {forecast.tempMin}° / {forecast.tempMax}°
-                  </span>
-                  <span
-                    className={`inline-flex items-center gap-0.5 text-xs font-semibold px-2 py-0.5 rounded-full tabular-nums ${
-                      highPrecip
-                        ? 'bg-sky-500/15 text-sky-700 dark:text-sky-300 border border-sky-500/25'
-                        : 'bg-black/[0.045] dark:bg-white/[0.08] text-[#5B6472] dark:text-[#9CA3AF]'
-                    }`}
-                  >
-                    <Droplets className="w-3 h-3 shrink-0" />
-                    {forecast.precipProbMax}%
-                  </span>
-                </div>
-                <div className="flex items-center gap-1 text-xs text-[#5B6472] dark:text-[#9CA3AF] -my-1.5">
-                  <button
-                    type="button"
-                    onClick={openCitySheet}
-                    className="min-h-[44px] inline-flex items-center gap-1 text-left font-medium text-[#14181F]/80 dark:text-[#D1D5DB] active:opacity-70 truncate max-w-[140px]"
-                    title="点击修改天气查询城市"
-                  >
-                    <MapPin className="w-3 h-3 shrink-0 text-[var(--accent-text)]" />
-                    <span className="truncate">{displayCity}</span>
-                  </button>
-                  <span aria-hidden="true">·</span>
-                  <span className="truncate tabular-nums">
-                    {!isOnline ? '离线缓存 ' : '离线缓存 '}
-                    {formatWeatherCacheAge(cache!.fetchedAt)}
-                  </span>
-                </div>
-              </div>
+              <span className="text-sm font-bold tabular-nums text-[#14181F] dark:text-[#F3F4F6] whitespace-nowrap">
+                {forecast.tempMin}°/{forecast.tempMax}°
+              </span>
+              <span
+                className={`inline-flex items-center gap-0.5 text-xs font-semibold px-2 py-0.5 rounded-full tabular-nums shrink-0 ${
+                  highPrecip
+                    ? 'bg-sky-500/15 text-sky-700 dark:text-sky-300 border border-sky-500/25'
+                    : 'bg-black/[0.045] dark:bg-white/[0.08] text-[#5B6472] dark:text-[#9CA3AF]'
+                }`}
+              >
+                <Droplets className="w-3 h-3 shrink-0" />
+                {forecast.precipProbMax}%
+              </span>
+              {!isOnline && (
+                <WifiOff
+                  className="w-3.5 h-3.5 shrink-0 text-amber-600 dark:text-amber-400"
+                  aria-label="离线缓存"
+                />
+              )}
             </div>
 
-            <button
-              type="button"
-              onClick={handleManualRefresh}
-              disabled={loading}
-              aria-label="刷新天气缓存"
-              className="min-w-[44px] min-h-[44px] -mr-1.5 rounded-xl flex items-center justify-center text-[#5B6472] dark:text-[#9CA3AF] active:bg-black/[0.05] dark:active:bg-white/[0.08] shrink-0"
-            >
-              <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin text-[var(--accent-text)]' : ''}`} />
-            </button>
-          </div>
-        ) : !isOnline && !cache ? (
-          <div className="px-3.5 py-1 flex items-center justify-between gap-2">
-            <div className="min-w-0 flex items-center gap-2 text-xs text-[#5B6472] dark:text-[#9CA3AF]">
-              <WifiOff className="w-4 h-4 shrink-0 opacity-75" />
-              <span className="truncate">离线暂无天气缓存 · 联网后自动获取</span>
-            </div>
-            <button
-              type="button"
-              onClick={handleManualRefresh}
-              aria-label="刷新天气缓存"
-              className="min-w-[44px] min-h-[44px] -mr-1.5 rounded-xl flex items-center justify-center text-[#5B6472] dark:text-[#9CA3AF] shrink-0"
-            >
-              <RefreshCw className="w-4 h-4" />
-            </button>
-          </div>
-        ) : (
-          <div className="px-3.5 py-1 flex items-center justify-between gap-2">
-            <div className="min-w-0 flex-1 flex items-center gap-1.5 text-xs text-[#5B6472] dark:text-[#9CA3AF]">
+            <div className="shrink-0 flex items-center gap-0.5">
               <button
                 type="button"
                 onClick={openCitySheet}
-                className="min-h-[44px] inline-flex items-center gap-1 font-semibold text-[#14181F] dark:text-[#E5E7EB] shrink-0 active:opacity-70"
-                title="点击修改天气查询城市"
+                className="min-h-[44px] px-1.5 rounded-xl inline-flex items-center gap-1 text-xs font-medium text-[#14181F]/80 dark:text-[#D1D5DB] active:bg-black/[0.05] dark:active:bg-white/[0.08]"
+                title="查看天气状态或修改查询城市"
               >
-                <CloudSun className="w-4 h-4 shrink-0 text-[var(--accent-text)]" />
-                <span className="max-w-[96px] truncate">{displayCity}</span>
+                <MapPin className="w-3.5 h-3.5 shrink-0 text-[var(--accent-text)]" />
+                <span className="truncate max-w-[92px]">{displayCity}</span>
               </button>
-              <span aria-hidden="true" className="shrink-0">
-                ·
-              </span>
-              <span className="min-w-0 truncate">
-                {cache?.currentTemp !== undefined ? (
+
+              <button
+                type="button"
+                onClick={handleManualRefresh}
+                disabled={loading}
+                aria-label="刷新天气缓存"
+                className="min-w-[44px] min-h-[44px] -mr-1.5 rounded-xl flex items-center justify-center text-[#5B6472] dark:text-[#9CA3AF] active:bg-black/[0.05] dark:active:bg-white/[0.08] shrink-0"
+              >
+                <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin text-[var(--accent-text)]' : ''}`} />
+              </button>
+            </div>
+          </div>
+
+          {/* Rainy Plan B Linkage Bar */}
+          {rainyPlanState && (
+            <div className="px-3 py-2 border-t border-black/[0.06] dark:border-white/[0.08] bg-sky-500/[0.06] dark:bg-sky-400/[0.08] flex items-center justify-between gap-2 flex-wrap">
+              <div className="min-w-0 flex-1 flex items-center gap-1.5 text-xs text-sky-900 dark:text-sky-200">
+                <Umbrella className="w-3.5 h-3.5 shrink-0 text-sky-600 dark:text-sky-400" />
+                <span className="leading-snug">
+                  {rainyPlanState.rainyMatches.length > 0 ? (
+                    <>
+                      降水概率 <strong className="tabular-nums">{rainyPlanState.precipProbMax}%</strong> ·
+                      检测到 <strong className="tabular-nums">{rainyPlanState.rainyMatches.length}</strong>{' '}
+                      个活动含雨天备选
+                    </>
+                  ) : (
+                    <>
+                      降水概率 <strong className="tabular-nums">{rainyPlanState.precipProbMax}%</strong> ·
+                      当日有 <strong className="tabular-nums">{rainyPlanState.allAltCount}</strong>{' '}
+                      个活动含备选方案
+                    </>
+                  )}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                {rainyPlanState.rainyMatches.length > 0 ? (
                   <>
-                    <span className="font-semibold text-[#14181F] dark:text-[#E5E7EB] tabular-nums">
-                      当前实况 {cache.currentTemp}°
-                    </span>
-                    <span> · 临近出发 16 天内自动拉取逐日预报</span>
+                    <button
+                      type="button"
+                      id="weather-switch-rain-plan-btn"
+                      onClick={() => onSwitchRainyAlternatives(rainyPlanState.rainyMatches)}
+                      className="min-h-[44px] px-3 rounded-xl bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 text-xs font-semibold active:opacity-85"
+                    >
+                      一键切至雨天备选
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onLocateActivity(rainyPlanState.rainyMatches[0].activityId)}
+                      className="min-h-[44px] px-2.5 rounded-xl bg-black/[0.06] dark:bg-white/[0.1] text-xs font-semibold text-[#14181F] dark:text-[#E5E7EB] active:opacity-80"
+                    >
+                      定位
+                    </button>
                   </>
                 ) : (
-                  '临近出发 16 天内自动拉取逐日预报'
+                  <button
+                    type="button"
+                    onClick={() => onLocateActivity(rainyPlanState.firstAltActivityId)}
+                    className="min-h-[44px] px-3 rounded-xl bg-black/[0.06] dark:bg-white/[0.1] text-xs font-semibold text-[#14181F] dark:text-[#E5E7EB] active:opacity-80"
+                  >
+                    查看备选
+                  </button>
                 )}
+              </div>
+            </div>
+          )}
+        </section>
+      ) : (
+        <div
+          id="day-weather-strip"
+          aria-label="当日天气与城市设置"
+          className="flex items-center"
+        >
+          <button
+            type="button"
+            onClick={openCitySheet}
+            className="min-h-[44px] h-[44px] inline-flex items-center max-w-full active:scale-[0.98] transition-transform"
+            title="查看天气说明或修改查询城市"
+          >
+            <span className="inline-flex items-center gap-1.5 max-w-full px-3 py-1.5 rounded-full bg-black/[0.04] dark:bg-white/[0.07] border border-black/[0.06] dark:border-white/[0.09] text-xs text-[#5B6472] dark:text-[#9CA3AF]">
+              {!isOnline && !cache ? (
+                <WifiOff className="w-3.5 h-3.5 shrink-0 opacity-80" />
+              ) : (
+                <CloudSun className="w-3.5 h-3.5 shrink-0 text-[var(--accent-text)]" />
+              )}
+              <span className="font-semibold text-[#14181F] dark:text-[#E5E7EB] truncate max-w-[110px]">
+                {displayCity}
               </span>
+              <span aria-hidden="true" className="opacity-60">
+                ·
+              </span>
+              {!isOnline && !cache ? (
+                <span className="truncate">离线无缓存</span>
+              ) : cache?.currentTemp !== undefined ? (
+                <span className="tabular-nums font-medium text-[#14181F] dark:text-[#E5E7EB] shrink-0">
+                  {!isOnline ? '离线 · ' : ''}实况 {cache.currentTemp}°
+                </span>
+              ) : (
+                <span className="truncate">16天内预报</span>
+              )}
+              {loading && (
+                <RefreshCw className="w-3 h-3 shrink-0 animate-spin text-[var(--accent-text)]" />
+              )}
+            </span>
+          </button>
+        </div>
+      )}
+
+      {/* Weather Status & Lightweight City Override Sheet */}
+      <BottomSheet
+        open={citySheetOpen}
+        onClose={() => setCitySheetOpen(false)}
+        title="天气与查询城市"
+        subtitle={sheetSubtitle}
+      >
+        <div className="space-y-4">
+          <div className="p-3 rounded-xl bg-black/[0.035] dark:bg-white/[0.06] border border-black/[0.06] dark:border-white/[0.08] flex items-center justify-between gap-3">
+            <div className="min-w-0 flex-1 space-y-1">
+              {forecast && visual ? (
+                <div className="flex items-center gap-1.5 flex-wrap text-xs font-semibold text-[#14181F] dark:text-[#F3F4F6]">
+                  <WeatherIcon className={`w-4 h-4 shrink-0 ${iconToneCls}`} />
+                  <span>{visual.label}</span>
+                  <span className="tabular-nums">
+                    {forecast.tempMin}°/{forecast.tempMax}°
+                  </span>
+                  <span className="text-[#5B6472] dark:text-[#9CA3AF] tabular-nums">
+                    · 降水 {forecast.precipProbMax}%
+                  </span>
+                </div>
+              ) : !isOnline && !cache ? (
+                <p className="text-xs font-medium text-[#14181F] dark:text-[#E5E7EB] flex items-center gap-1.5">
+                  <WifiOff className="w-3.5 h-3.5 shrink-0 opacity-80" />
+                  离线暂无天气缓存 · 联网后自动获取
+                </p>
+              ) : (
+                <p className="text-xs leading-snug text-[#14181F] dark:text-[#E5E7EB]">
+                  {cache?.currentTemp !== undefined && (
+                    <span className="font-semibold tabular-nums">当前实况 {cache.currentTemp}° · </span>
+                  )}
+                  临近出发 16 天内自动拉取逐日预报
+                </p>
+              )}
+              <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF] tabular-nums">
+                {displayCity} · {cacheStatusLabel}
+              </p>
             </div>
             <button
               type="button"
               onClick={handleManualRefresh}
               disabled={loading}
-              aria-label="刷新天气缓存"
-              className="min-w-[44px] min-h-[44px] -mr-1.5 rounded-xl flex items-center justify-center text-[#5B6472] dark:text-[#9CA3AF] active:bg-black/[0.05] dark:active:bg-white/[0.08] shrink-0"
+              aria-label="立即刷新天气缓存"
+              className="shrink-0 min-h-[44px] px-3 rounded-xl bg-black/[0.05] dark:bg-white/[0.08] text-xs font-semibold text-[#14181F] dark:text-[#E5E7EB] inline-flex items-center gap-1.5 active:opacity-80 disabled:opacity-50"
             >
-              <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin text-[var(--accent-text)]' : ''}`} />
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin text-[var(--accent-text)]' : ''}`} />
+              刷新
             </button>
           </div>
-        )}
 
-        {/* Rainy Plan B Linkage Bar */}
-        {rainyPlanState && (
-          <div className="px-3.5 py-2 border-t border-black/[0.06] dark:border-white/[0.08] bg-sky-500/[0.06] dark:bg-sky-400/[0.08] flex items-center justify-between gap-2 flex-wrap">
-            <div className="min-w-0 flex-1 flex items-center gap-1.5 text-xs text-sky-900 dark:text-sky-200">
-              <Umbrella className="w-3.5 h-3.5 shrink-0 text-sky-600 dark:text-sky-400" />
-              <span className="leading-snug">
-                {rainyPlanState.rainyMatches.length > 0 ? (
-                  <>
-                    降水概率 <strong className="tabular-nums">{rainyPlanState.precipProbMax}%</strong> ·
-                    检测到 <strong className="tabular-nums">{rainyPlanState.rainyMatches.length}</strong>{' '}
-                    个活动含雨天备选
-                  </>
-                ) : (
-                  <>
-                    降水概率 <strong className="tabular-nums">{rainyPlanState.precipProbMax}%</strong> ·
-                    当日有 <strong className="tabular-nums">{rainyPlanState.allAltCount}</strong>{' '}
-                    个活动含备选方案
-                  </>
-                )}
-              </span>
+          <form onSubmit={handleSaveCustomCity} className="space-y-4">
+            <div className="space-y-1.5">
+              <label
+                htmlFor="weather-city-input"
+                className="block text-xs font-semibold text-[#5B6472] dark:text-[#9CA3AF]"
+              >
+                城市名（支持中文或英文，如 Kyoto、Cancun、京都）
+              </label>
+              <input
+                id="weather-city-input"
+                type="text"
+                value={cityInput}
+                onChange={(e) => {
+                  setCityInput(e.target.value);
+                  if (cityError) setCityError('');
+                }}
+                placeholder="输入目的地城市名"
+                className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/[0.08] dark:border-white/[0.12] text-base text-[#14181F] dark:text-[#F3F4F6] placeholder:text-[#5B6472]/60 dark:placeholder:text-[#9CA3AF]/60 focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+              />
+              {cityError && (
+                <p className="text-xs text-rose-600 dark:text-rose-400">{cityError}</p>
+              )}
             </div>
 
-            <div className="flex items-center gap-1.5 shrink-0">
-              {rainyPlanState.rainyMatches.length > 0 ? (
-                <>
-                  <button
-                    type="button"
-                    id="weather-switch-rain-plan-btn"
-                    onClick={() => onSwitchRainyAlternatives(rainyPlanState.rainyMatches)}
-                    className="min-h-[44px] px-3 rounded-xl bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 text-xs font-semibold active:opacity-85"
-                  >
-                    一键切至雨天备选
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onLocateActivity(rainyPlanState.rainyMatches[0].activityId)}
-                    className="min-h-[44px] px-2.5 rounded-xl bg-black/[0.06] dark:bg-white/[0.1] text-xs font-semibold text-[#14181F] dark:text-[#E5E7EB] active:opacity-80"
-                  >
-                    定位
-                  </button>
-                </>
-              ) : (
+            <div className="flex items-center gap-2 pt-1">
+              {isCustomCity && (
                 <button
                   type="button"
-                  onClick={() => onLocateActivity(rainyPlanState.firstAltActivityId)}
-                  className="min-h-[44px] px-3 rounded-xl bg-black/[0.06] dark:bg-white/[0.1] text-xs font-semibold text-[#14181F] dark:text-[#E5E7EB] active:opacity-80"
+                  disabled={loading}
+                  onClick={handleResetDefaultCity}
+                  className="min-h-[44px] px-3.5 rounded-xl bg-black/[0.05] dark:bg-white/[0.08] text-xs font-semibold text-[#14181F] dark:text-[#E5E7EB] disabled:opacity-50"
                 >
-                  查看备选
+                  恢复默认
                 </button>
               )}
-            </div>
-          </div>
-        )}
-      </section>
-
-      {/* Lightweight City Override Sheet */}
-      <BottomSheet
-        open={citySheetOpen}
-        onClose={() => setCitySheetOpen(false)}
-        title="修改天气查询城市"
-        subtitle="仅存本地天气缓存，不修改行程数据"
-      >
-        <form onSubmit={handleSaveCustomCity} className="space-y-4">
-          <div className="space-y-1.5">
-            <label
-              htmlFor="weather-city-input"
-              className="block text-xs font-semibold text-[#5B6472] dark:text-[#9CA3AF]"
-            >
-              城市名（支持中文或英文，如 Kyoto、Cancun、京都）
-            </label>
-            <input
-              id="weather-city-input"
-              type="text"
-              value={cityInput}
-              onChange={(e) => {
-                setCityInput(e.target.value);
-                if (cityError) setCityError('');
-              }}
-              placeholder="输入目的地城市名"
-              className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/[0.08] dark:border-white/[0.12] text-base text-[#14181F] dark:text-[#F3F4F6] placeholder:text-[#5B6472]/60 dark:placeholder:text-[#9CA3AF]/60 focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
-            />
-            {cityError && (
-              <p className="text-xs text-rose-600 dark:text-rose-400">{cityError}</p>
-            )}
-          </div>
-
-          <div className="flex items-center gap-2 pt-1">
-            {isCustomCity && (
               <button
-                type="button"
+                type="submit"
                 disabled={loading}
-                onClick={handleResetDefaultCity}
-                className="min-h-[44px] px-3.5 rounded-xl bg-black/[0.05] dark:bg-white/[0.08] text-xs font-semibold text-[#14181F] dark:text-[#E5E7EB] disabled:opacity-50"
+                className="flex-1 min-h-[44px] px-4 rounded-xl bg-[var(--accent-btn)] text-white text-sm font-semibold disabled:opacity-60 flex items-center justify-center gap-2"
               >
-                恢复默认
+                {loading ? (
+                  <>
+                    <RefreshCw className="w-4 h-4 animate-spin" />
+                    查询中...
+                  </>
+                ) : (
+                  '查询并更新缓存'
+                )}
               </button>
-            )}
-            <button
-              type="submit"
-              disabled={loading}
-              className="flex-1 min-h-[44px] px-4 rounded-xl bg-[var(--accent-btn)] text-white text-sm font-semibold disabled:opacity-60 flex items-center justify-center gap-2"
-            >
-              {loading ? (
-                <>
-                  <RefreshCw className="w-4 h-4 animate-spin" />
-                  查询中...
-                </>
-              ) : (
-                '查询并更新缓存'
-              )}
-            </button>
-          </div>
-        </form>
+            </div>
+          </form>
+        </div>
       </BottomSheet>
     </>
   );

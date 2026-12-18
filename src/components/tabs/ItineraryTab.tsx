@@ -1084,6 +1084,46 @@ export const ItineraryTab: React.FC = () => {
         ? `nextup-meal-code-${nextUpMeal.id}`
         : '';
   const nextUpCopied = nextUpCopyKey ? isCopied(nextUpCopyKey) : false;
+  const nextUpCard =
+    nextUpActivity && nextUpView
+      ? {
+          timeText: `${nextUpActivity.time}${nextUpActivity.endTime ? `–${nextUpActivity.endTime}` : ''}`,
+          title: nextUpView.title,
+          location: nextUpView.location,
+          confirmationCode: nextUpView.confirmationCode,
+          mapTarget: nextUpMapTarget,
+          copyKey: nextUpCopyKey,
+          copied: nextUpCopied,
+          countdown: nextUpCardCountdown,
+          badge: null as {
+            label: string;
+            pillCls: string;
+            icon: React.ComponentType<{ className?: string }>;
+          } | null,
+          fallbackCtaLabel: '查看时间轴详情',
+          secondaryCtaLabel: '跳到卡片',
+          onLocate: () => scrollToActivityCard(nextUpActivity.id),
+        }
+      : nextUpMeal && nextUpMealVisual
+        ? {
+            timeText: nextUpMeal.time || '',
+            title: nextUpMeal.title,
+            location: nextUpMeal.address,
+            confirmationCode: nextUpMeal.confirmationCode,
+            mapTarget: nextUpMapTarget,
+            copyKey: nextUpCopyKey,
+            copied: nextUpCopied,
+            countdown: nextUpCardCountdown,
+            badge: {
+              label: nextUpMealVisual.label,
+              pillCls: nextUpMealVisual.pillCls,
+              icon: nextUpMealVisual.icon,
+            },
+            fallbackCtaLabel: '查看餐饮',
+            secondaryCtaLabel: '查看餐饮',
+            onLocate: () => scrollToMealCard(nextUpMeal.id),
+          }
+        : null;
   const editingActivityIndex = editingActivityId
     ? currentDay.activities.findIndex((a) => a.id === editingActivityId)
     : -1;
@@ -1500,122 +1540,9 @@ export const ItineraryTab: React.FC = () => {
 
       {/* Main Single-Page Panorama */}
       <div className="px-4 pt-3 space-y-4">
-        {/* Pinned Next-Up Focus Card (Only rendered on today's active itinerary when an activity is live/upcoming) */}
-        {nextUpActivity && nextUpView && (
-          <section
-            id="itinerary-next-up-card"
-            aria-label="下一站快捷卡"
-            className="surface-card rounded-2xl p-3.5 border border-[var(--accent)]/30 space-y-2.5 shadow-sm"
-            style={{
-              backgroundImage: isVibrant
-                ? 'linear-gradient(135deg, var(--accent-tint) 0%, transparent 65%)'
-                : undefined,
-            }}
-          >
-            <button
-              type="button"
-              onClick={() => scrollToActivityCard(nextUpActivity.id)}
-              className="w-full text-left space-y-1 active:opacity-80 transition-opacity"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 flex-wrap min-w-0">
-                  <span className="inline-flex items-center gap-1 text-xs font-bold px-2 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent-text)] border border-[var(--accent)]/25">
-                    下一站
-                  </span>
-                  <span className="text-xs font-bold tabular-nums text-[#14181F] dark:text-[#F3F4F6]">
-                    {nextUpActivity.time}
-                    {nextUpActivity.endTime ? `–${nextUpActivity.endTime}` : ''}
-                  </span>
-                  {nextUpCardCountdown && (
-                    <span
-                      className={`inline-flex items-center gap-1 text-xs font-bold px-2 py-0.5 rounded-full tabular-nums ${COUNTDOWN_TONE_CLS[nextUpCardCountdown.tone]}`}
-                    >
-                      {nextUpCardCountdown.tone === 'live' && (
-                        <span
-                          aria-hidden="true"
-                          className="w-1.5 h-1.5 rounded-full bg-current opacity-90"
-                        />
-                      )}
-                      {nextUpCardCountdown.label}
-                    </span>
-                  )}
-                </div>
-                <span className="shrink-0 inline-flex items-center gap-0.5 text-xs font-medium text-[#5B6472] dark:text-[#9CA3AF]">
-                  定位
-                  <ChevronRight className="w-3.5 h-3.5" />
-                </span>
-              </div>
-              <h3 className="text-[15px] font-bold leading-snug text-[#14181F] dark:text-[#F3F4F6]">
-                {nextUpView.title}
-              </h3>
-              {nextUpView.location && (
-                <p className="text-[13px] text-[#5B6472] dark:text-[#9CA3AF] flex items-center gap-1 truncate">
-                  <MapPin className="w-3.5 h-3.5 shrink-0 text-[var(--accent-text)]" />
-                  <span className="truncate">{nextUpView.location}</span>
-                </p>
-              )}
-            </button>
-
-            <div className="flex flex-wrap items-center gap-2 pt-0.5">
-              {nextUpMapTarget ? (
-                <a
-                  href={buildMapUrl(nextUpMapTarget, preferences.mapApp)}
-                  target={preferences.mapApp === 'google' ? '_blank' : undefined}
-                  rel="noopener noreferrer"
-                  className="min-h-[44px] px-3.5 rounded-xl bg-[var(--accent-btn)] text-white text-xs font-semibold inline-flex items-center gap-1.5 active:scale-[0.98] transition-transform"
-                >
-                  <MapPin className="w-3.5 h-3.5" />
-                  一键导航
-                </a>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => scrollToActivityCard(nextUpActivity.id)}
-                  className="min-h-[44px] px-3.5 rounded-xl bg-[var(--accent-btn)] text-white text-xs font-semibold inline-flex items-center gap-1.5 active:scale-[0.98] transition-transform"
-                >
-                  查看时间轴详情
-                </button>
-              )}
-              {nextUpView.confirmationCode && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    void copyWithFeedback(nextUpCopyKey, nextUpView.confirmationCode!, '确认码')
-                  }
-                  className={`min-h-[44px] px-3 rounded-xl text-xs font-mono font-semibold inline-flex items-center gap-1.5 active:scale-[0.98] transition-colors ${
-                    nextUpCopied
-                      ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                      : 'bg-black/[0.045] dark:bg-white/[0.08] text-[#14181F] dark:text-[#F3F4F6]'
-                  }`}
-                >
-                  {nextUpCopied ? (
-                    <>
-                      <Check className="w-3.5 h-3.5" />
-                      已复制
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="w-3.5 h-3.5 text-[var(--accent-text)]" />
-                      {nextUpView.confirmationCode}
-                    </>
-                  )}
-                </button>
-              )}
-              {nextUpMapTarget && (
-                <button
-                  type="button"
-                  onClick={() => scrollToActivityCard(nextUpActivity.id)}
-                  className="min-h-[44px] px-3 rounded-xl bg-black/[0.045] dark:bg-white/[0.08] text-xs font-medium text-[#14181F] dark:text-[#E5E7EB] inline-flex items-center gap-1 ml-auto"
-                >
-                  跳到卡片
-                </button>
-              )}
-            </div>
-          </section>
-        )}
-
-        {nextUpMeal && nextUpMealVisual && (() => {
-          const NextUpMealIcon = nextUpMealVisual.icon;
+        {/* Pinned Next-Up Focus Card (Only rendered on today's active itinerary when an activity/meal is live/upcoming) */}
+        {nextUpCard && (() => {
+          const BadgeIcon = nextUpCard.badge?.icon;
           return (
             <section
               id="itinerary-next-up-card"
@@ -1629,7 +1556,7 @@ export const ItineraryTab: React.FC = () => {
             >
               <button
                 type="button"
-                onClick={() => scrollToMealCard(nextUpMeal.id)}
+                onClick={nextUpCard.onLocate}
                 className="w-full text-left space-y-1 active:opacity-80 transition-opacity"
               >
                 <div className="flex items-center justify-between gap-2">
@@ -1637,30 +1564,32 @@ export const ItineraryTab: React.FC = () => {
                     <span className="inline-flex items-center gap-1 text-xs font-bold px-2 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent-text)] border border-[var(--accent)]/25">
                       下一站
                     </span>
-                    {nextUpMeal.time && (
+                    {nextUpCard.timeText && (
                       <span className="text-xs font-bold tabular-nums text-[#14181F] dark:text-[#F3F4F6]">
-                        {nextUpMeal.time}
+                        {nextUpCard.timeText}
                       </span>
                     )}
-                    {nextUpCardCountdown && (
+                    {nextUpCard.countdown && (
                       <span
-                        className={`inline-flex items-center gap-1 text-xs font-bold px-2 py-0.5 rounded-full tabular-nums ${COUNTDOWN_TONE_CLS[nextUpCardCountdown.tone]}`}
+                        className={`inline-flex items-center gap-1 text-xs font-bold px-2 py-0.5 rounded-full tabular-nums ${COUNTDOWN_TONE_CLS[nextUpCard.countdown.tone]}`}
                       >
-                        {nextUpCardCountdown.tone === 'live' && (
+                        {nextUpCard.countdown.tone === 'live' && (
                           <span
                             aria-hidden="true"
                             className="w-1.5 h-1.5 rounded-full bg-current opacity-90"
                           />
                         )}
-                        {nextUpCardCountdown.label}
+                        {nextUpCard.countdown.label}
                       </span>
                     )}
-                    <span
-                      className={`inline-flex items-center gap-1 text-xs font-semibold px-2 py-0.5 rounded-full ${nextUpMealVisual.pillCls}`}
-                    >
-                      <NextUpMealIcon className="w-3 h-3 shrink-0" />
-                      {nextUpMealVisual.label}
-                    </span>
+                    {nextUpCard.badge && BadgeIcon && (
+                      <span
+                        className={`inline-flex items-center gap-1 text-xs font-semibold px-2 py-0.5 rounded-full ${nextUpCard.badge.pillCls}`}
+                      >
+                        <BadgeIcon className="w-3 h-3 shrink-0" />
+                        {nextUpCard.badge.label}
+                      </span>
+                    )}
                   </div>
                   <span className="shrink-0 inline-flex items-center gap-0.5 text-xs font-medium text-[#5B6472] dark:text-[#9CA3AF]">
                     定位
@@ -1668,20 +1597,20 @@ export const ItineraryTab: React.FC = () => {
                   </span>
                 </div>
                 <h3 className="text-[15px] font-bold leading-snug text-[#14181F] dark:text-[#F3F4F6]">
-                  {nextUpMeal.title}
+                  {nextUpCard.title}
                 </h3>
-                {nextUpMeal.address && (
+                {nextUpCard.location && (
                   <p className="text-[13px] text-[#5B6472] dark:text-[#9CA3AF] flex items-center gap-1 truncate">
                     <MapPin className="w-3.5 h-3.5 shrink-0 text-[var(--accent-text)]" />
-                    <span className="truncate">{nextUpMeal.address}</span>
+                    <span className="truncate">{nextUpCard.location}</span>
                   </p>
                 )}
               </button>
 
               <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                {nextUpMapTarget ? (
+                {nextUpCard.mapTarget ? (
                   <a
-                    href={buildMapUrl(nextUpMapTarget, preferences.mapApp)}
+                    href={buildMapUrl(nextUpCard.mapTarget, preferences.mapApp)}
                     target={preferences.mapApp === 'google' ? '_blank' : undefined}
                     rel="noopener noreferrer"
                     className="min-h-[44px] px-3.5 rounded-xl bg-[var(--accent-btn)] text-white text-xs font-semibold inline-flex items-center gap-1.5 active:scale-[0.98] transition-transform"
@@ -1692,44 +1621,44 @@ export const ItineraryTab: React.FC = () => {
                 ) : (
                   <button
                     type="button"
-                    onClick={() => scrollToMealCard(nextUpMeal.id)}
+                    onClick={nextUpCard.onLocate}
                     className="min-h-[44px] px-3.5 rounded-xl bg-[var(--accent-btn)] text-white text-xs font-semibold inline-flex items-center gap-1.5 active:scale-[0.98] transition-transform"
                   >
-                    查看餐饮
+                    {nextUpCard.fallbackCtaLabel}
                   </button>
                 )}
-                {nextUpMeal.confirmationCode && (
+                {nextUpCard.confirmationCode && (
                   <button
                     type="button"
                     onClick={() =>
-                      void copyWithFeedback(nextUpCopyKey, nextUpMeal.confirmationCode!, '确认码')
+                      void copyWithFeedback(nextUpCard.copyKey, nextUpCard.confirmationCode!, '确认码')
                     }
                     className={`min-h-[44px] px-3 rounded-xl text-xs font-mono font-semibold inline-flex items-center gap-1.5 active:scale-[0.98] transition-colors ${
-                      nextUpCopied
+                      nextUpCard.copied
                         ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
                         : 'bg-black/[0.045] dark:bg-white/[0.08] text-[#14181F] dark:text-[#F3F4F6]'
                     }`}
                   >
-                    {nextUpCopied ? (
+                    {nextUpCard.copied ? (
                       <>
-                        <Check className="w-3.5 h-3.5" />
+                        <Check className="w-3.5 h-3.5 shrink-0" />
                         已复制
                       </>
                     ) : (
                       <>
-                        <Copy className="w-3.5 h-3.5 text-[var(--accent-text)]" />
-                        {nextUpMeal.confirmationCode}
+                        <Copy className="w-3.5 h-3.5 shrink-0 text-[var(--accent-text)]" />
+                        {nextUpCard.confirmationCode}
                       </>
                     )}
                   </button>
                 )}
-                {nextUpMapTarget && (
+                {nextUpCard.mapTarget && (
                   <button
                     type="button"
-                    onClick={() => scrollToMealCard(nextUpMeal.id)}
+                    onClick={nextUpCard.onLocate}
                     className="min-h-[44px] px-3 rounded-xl bg-black/[0.045] dark:bg-white/[0.08] text-xs font-medium text-[#14181F] dark:text-[#E5E7EB] inline-flex items-center gap-1 ml-auto"
                   >
-                    查看餐饮
+                    {nextUpCard.secondaryCtaLabel}
                   </button>
                 )}
               </div>
@@ -2114,8 +2043,8 @@ export const ItineraryTab: React.FC = () => {
                           onClick={() => scrollToMealCard(meal.id)}
                           className="ml-auto shrink-0 min-h-[44px] px-2.5 rounded-xl bg-black/[0.04] dark:bg-white/[0.08] text-xs font-medium text-[#14181F] dark:text-[#E5E7EB] inline-flex items-center gap-1 active:scale-[0.98] transition-transform whitespace-nowrap"
                         >
-                          餐饮详情
-                          <ChevronDown className="w-3.5 h-3.5 shrink-0 text-[var(--accent-text)]" />
+                          去餐饮卡
+                          <ChevronRight className="w-3.5 h-3.5 shrink-0 text-[var(--accent-text)]" />
                         </button>
                       </div>
                     </div>

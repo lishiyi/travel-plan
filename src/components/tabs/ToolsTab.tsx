@@ -596,72 +596,73 @@ export const ToolsTab: React.FC = () => {
 
   return (
     <div className="w-full">
-      {/* Sticky Header + 3-Way Segmented Control */}
-      <header className="sticky top-0 z-30 top-header-bar border-b border-black/[0.06] dark:border-white/[0.07] safe-top">
-        <div className="px-4 pb-3 space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <div className="min-w-0 flex-1">
-              <h1 className="text-[20px] font-bold tracking-tight text-[#14181F] dark:text-[#F3F4F6] leading-snug">
-                记账与离线工具
-              </h1>
-              <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF] leading-snug">
-                预算追踪 · 三币速算 · 避坑指南与全屏大字沟通卡
-              </p>
-            </div>
-            {subTab === 'budget' && (
-              <button
-                id="btn-add-expense"
-                type="button"
-                onClick={openNewExpense}
-                className="shrink-0 min-h-[44px] px-3.5 rounded-xl bg-[var(--accent-btn)] text-white text-xs font-semibold flex items-center gap-1"
-              >
-                <Plus className="w-4 h-4" />
-                记一笔
-              </button>
-            )}
-            {subTab === 'guide' && (
-              <button
-                type="button"
-                onClick={() => setPhraseSheetOpen(true)}
-                className="shrink-0 min-h-[44px] px-3 rounded-xl bg-[var(--accent-btn)] text-white text-xs font-semibold flex items-center gap-1"
-              >
-                <Plus className="w-4 h-4" />
-                新大字卡
-              </button>
-            )}
+      {/* Scrollable Page Title Header */}
+      <header className="safe-top px-4 pb-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0 flex-1">
+            <h1 className="text-[20px] font-bold tracking-tight text-[#14181F] dark:text-[#F3F4F6] leading-snug">
+              记账与离线工具
+            </h1>
+            <p className="text-xs text-[#5B6472] dark:text-[#9CA3AF] leading-snug">
+              预算追踪 · 三币速算 · 避坑指南与全屏大字沟通卡
+            </p>
           </div>
-
-          <div className="grid grid-cols-3 p-1 rounded-2xl bg-black/[0.05] dark:bg-white/[0.07]">
-            {[
-              { key: 'budget' as const, label: '记账与预算' },
-              { key: 'fx' as const, label: '离线汇率' },
-              { key: 'guide' as const, label: '指南与大字卡' },
-            ].map((tab) => (
-              <button
-                key={tab.key}
-                id={`tools-subtab-${tab.key}`}
-                type="button"
-                onClick={() => setSubTab(tab.key)}
-                className={`relative min-h-[44px] rounded-xl text-xs font-semibold transition-all ${
-                  subTab === tab.key
-                    ? isVibrant
-                      ? 'bg-white dark:bg-[#1E2430] text-[var(--accent-text)] shadow-sm'
-                      : 'bg-white dark:bg-[#1E2430] text-[#14181F] dark:text-[#F3F4F6] shadow-sm'
-                    : 'text-[#5B6472] dark:text-[#9CA3AF]'
-                }`}
-              >
-                {tab.label}
-                {subTab === tab.key && isVibrant && (
-                  <span
-                    aria-hidden="true"
-                    className="vibrant-only absolute bottom-1 left-1/2 -translate-x-1/2 w-5 h-[2.5px] rounded-full bg-[var(--accent-btn)]"
-                  />
-                )}
-              </button>
-            ))}
-          </div>
+          {subTab === 'budget' && (
+            <button
+              id="btn-add-expense"
+              type="button"
+              onClick={openNewExpense}
+              className="shrink-0 min-h-[44px] px-3.5 rounded-xl bg-[var(--accent-btn)] text-white text-xs font-semibold flex items-center gap-1"
+            >
+              <Plus className="w-4 h-4" />
+              记一笔
+            </button>
+          )}
+          {subTab === 'guide' && (
+            <button
+              type="button"
+              onClick={() => setPhraseSheetOpen(true)}
+              className="shrink-0 min-h-[44px] px-3 rounded-xl bg-[var(--accent-btn)] text-white text-xs font-semibold flex items-center gap-1"
+            >
+              <Plus className="w-4 h-4" />
+              新大字卡
+            </button>
+          )}
         </div>
       </header>
+
+      {/* Sticky 3-Way Segmented Control (Opaque canvas below standalone-top-shield) */}
+      <div className="sticky sticky-below-shield z-30 top-header-bar border-b border-black/[0.06] dark:border-white/[0.07] px-4 py-2">
+        <div className="grid grid-cols-3 p-1 rounded-2xl bg-black/[0.05] dark:bg-white/[0.07]">
+          {[
+            { key: 'budget' as const, label: '记账与预算' },
+            { key: 'fx' as const, label: '离线汇率' },
+            { key: 'guide' as const, label: '指南与大字卡' },
+          ].map((tab) => (
+            <button
+              key={tab.key}
+              id={`tools-subtab-${tab.key}`}
+              type="button"
+              onClick={() => setSubTab(tab.key)}
+              className={`relative min-h-[44px] rounded-xl text-xs font-semibold transition-all ${
+                subTab === tab.key
+                  ? isVibrant
+                    ? 'bg-white dark:bg-[#1E2430] text-[var(--accent-text)] shadow-sm'
+                    : 'bg-white dark:bg-[#1E2430] text-[#14181F] dark:text-[#F3F4F6] shadow-sm'
+                  : 'text-[#5B6472] dark:text-[#9CA3AF]'
+              }`}
+            >
+              {tab.label}
+              {subTab === tab.key && isVibrant && (
+                <span
+                  aria-hidden="true"
+                  className="vibrant-only absolute bottom-1 left-1/2 -translate-x-1/2 w-5 h-[2.5px] rounded-full bg-[var(--accent-btn)]"
+                />
+              )}
+            </button>
+          ))}
+        </div>
+      </div>
 
       <div className="px-4 pt-4 space-y-4">
         {/* ================= SUB-TAB 1: BUDGET & EXPENSES ================= */}
@@ -941,7 +942,7 @@ export const ToolsTab: React.FC = () => {
                 aria-label="按天筛选"
                 value={filterDay}
                 onChange={(e) => setFilterDay(e.target.value)}
-                className="min-h-[44px] px-3 rounded-xl surface-card text-[16px] font-medium outline-none"
+                className="w-full min-w-0 min-h-[44px] px-2.5 rounded-xl surface-card text-[16px] font-medium outline-none"
               >
                 <option value="all">全部天数</option>
                 {activeTrip.days.map((d) => (
@@ -954,7 +955,7 @@ export const ToolsTab: React.FC = () => {
                 aria-label="按分类筛选"
                 value={filterCat}
                 onChange={(e) => setFilterCat(e.target.value)}
-                className="min-h-[44px] px-3 rounded-xl surface-card text-[16px] font-medium outline-none"
+                className="w-full min-w-0 min-h-[44px] px-2.5 rounded-xl surface-card text-[16px] font-medium outline-none"
               >
                 <option value="all">全部分类</option>
                 {EXPENSE_CATEGORIES.map((c) => (
@@ -967,7 +968,7 @@ export const ToolsTab: React.FC = () => {
                 aria-label="按状态筛选"
                 value={filterStatus}
                 onChange={(e) => setFilterStatus(e.target.value)}
-                className="min-h-[44px] px-3 rounded-xl surface-card text-[16px] font-medium outline-none"
+                className="w-full min-w-0 min-h-[44px] px-2.5 rounded-xl surface-card text-[16px] font-medium outline-none"
               >
                 <option value="all">全部状态</option>
                 <option value="spent">实付</option>
@@ -1042,7 +1043,7 @@ export const ToolsTab: React.FC = () => {
                             ≈ {formatMoney(exp.amountInBase, baseCurrency)}
                           </p>
                         )}
-                        <div className="flex items-center justify-end gap-0.5 -mr-2 -mb-1.5">
+                        <div className="flex items-center justify-end -mr-2 -mb-1.5">
                           <button
                             type="button"
                             onClick={() => cycleExpenseStatus(exp)}
@@ -1056,14 +1057,6 @@ export const ToolsTab: React.FC = () => {
                             >
                               {STATUS_LABEL[exp.status].label}
                             </span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteExpense(exp.id)}
-                            aria-label={`删除 ${exp.title}`}
-                            className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center text-[var(--danger-text)]/80 active:bg-[var(--danger-soft)]"
-                          >
-                            <Trash2 className="w-4 h-4" />
                           </button>
                         </div>
                       </div>

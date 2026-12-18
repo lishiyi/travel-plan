@@ -1415,8 +1415,8 @@ export const TripsTab: React.FC = () => {
               >
                 {isCopied('journal-all') ? (
                   <>
-                    <Check className="w-3.5 h-3.5" />
-                    ✓ 已复制
+                    <Check className="w-3.5 h-3.5 shrink-0" />
+                    已复制
                   </>
                 ) : (
                   <>
