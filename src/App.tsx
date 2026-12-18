@@ -63,7 +63,6 @@ const AppShell: React.FC = () => {
     loading,
     pendingUpdate,
     applyPendingUpdate,
-    unsyncedCount,
   } = useApp();
   const isVibrant = preferences.colorStyle === 'vibrant';
   const [shieldSettled, setShieldSettled] = useState(false);
@@ -164,21 +163,10 @@ const AppShell: React.FC = () => {
         <div className="max-w-lg mx-auto grid grid-cols-5 px-1 pt-1">
           {TABS.map(({ key, label, icon: Icon }) => {
             const selected = activeTab === key;
-            const badgeCount =
-              key === 'checklists'
-                ? criticalPreTripRemaining
-                : key === 'trips'
-                  ? unsyncedCount
-                  : 0;
+            const badgeCount = key === 'checklists' ? criticalPreTripRemaining : 0;
             const badgeText = badgeCount > 9 ? '9+' : String(badgeCount);
-            const badgeClass =
-              key === 'trips'
-                ? 'bg-amber-600 text-white'
-                : 'bg-rose-600 text-white';
-            const badgeLabel =
-              key === 'trips'
-                ? `${badgeCount} 项本地变更尚未同步`
-                : `${badgeCount} 项重要行前待办未完成`;
+            const badgeClass = 'bg-rose-600 text-white';
+            const badgeLabel = `${badgeCount} 项重要行前待办未完成`;
             return (
               <button
                 key={key}
