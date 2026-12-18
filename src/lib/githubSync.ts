@@ -6,10 +6,71 @@ export const DEFAULT_GITHUB_SYNC_CONFIG: GitHubSyncConfig = {
   owner: '',
   repo: '',
   branch: 'main',
-  filePath: 'trips/current.enc.json',
+  filePath: 'exports/current.enc.json',
   token: '',
   encryptBeforePush: true,
 };
+
+const GITHUB_FETCH_TIMEOUT_MS = 20_000;
+const MAX_AUTO_RETRY_AFTER_MS = 5_000;
+
+function parseRetryAfterMs(res: Response): number | null {
+  const retryAfter = res.headers.get('Retry-After');
+  if (retryAfter) {
+    const secs = Number(retryAfter);
+    if (Number.isFinite(secs) && secs >= 0) {
+      return Math.ceil(secs * 1000);
+    }
+    const dateMs = Date.parse(retryAfter);
+    if (!Number.isNaN(dateMs)) {
+      return Math.max(0, dateMs - Date.now());
+    }
+  }
+  const remaining = res.headers.get('X-RateLimit-Remaining');
+  const reset = res.headers.get('X-RateLimit-Reset');
+  if (remaining === '0' && reset) {
+    const resetSec = Number(reset);
+    if (Number.isFinite(resetSec)) {
+      return Math.max(0, resetSec * 1000 - Date.now());
+    }
+  }
+  return null;
+}
+
+async function fetchGitHub(
+  url: string,
+  init: RequestInit,
+  timeoutMs = GITHUB_FETCH_TIMEOUT_MS
+): Promise<Response> {
+  const executeOnce = async (): Promise<Response> => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      return await fetch(url, { ...init, signal: controller.signal });
+    } catch (err) {
+      if ((err as { name?: string })?.name === 'AbortError') {
+        throw new Error('GitHub 网络请求超时（20 秒），请检查网络后重试');
+      }
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  let res = await executeOnce();
+  if (res.status === 429 || (res.status === 403 && res.headers.get('X-RateLimit-Remaining') === '0')) {
+    const retryMs = parseRetryAfterMs(res);
+    if (retryMs !== null && retryMs <= MAX_AUTO_RETRY_AFTER_MS) {
+      await new Promise((resolve) => setTimeout(resolve, Math.max(250, retryMs)));
+      res = await executeOnce();
+    }
+    if (res.status === 429 || (res.status === 403 && res.headers.get('X-RateLimit-Remaining') === '0')) {
+      const waitSec = Math.max(1, Math.ceil((parseRetryAfterMs(res) ?? 60_000) / 1000));
+      throw new Error(`触发 GitHub API 限流（HTTP ${res.status}），请约 ${waitSec} 秒后再试`);
+    }
+  }
+  return res;
+}
 
 // Stored strictly in localStorage — never exported inside Trip JSON files.
 export function loadGitHubSyncConfig(): GitHubSyncConfig {
@@ -100,7 +161,7 @@ function validateConfig(config: GitHubSyncConfig): void {
 export async function testGitHubConnection(config: GitHubSyncConfig): Promise<{ repoName: string; isPrivate: boolean }> {
   validateRepoConfig(config);
   const url = `https://api.github.com/repos/${encodeURIComponent(config.owner.trim())}/${encodeURIComponent(config.repo.trim())}`;
-  const res = await fetch(url, { headers: buildHeaders(config.token) });
+  const res = await fetchGitHub(url, { headers: buildHeaders(config.token) });
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
     throw new Error(`连接失败（HTTP ${res.status}）${errText ? `: ${errText.slice(0, 120)}` : ''}`);
@@ -135,7 +196,7 @@ export async function listGitHubTripFiles(
   validateRepoConfig(config);
   const branch = config.branch.trim() || 'main';
   const url = `${contentsUrlForPath(config, dirPath)}?ref=${encodeURIComponent(branch)}`;
-  const res = await fetch(url, { headers: buildHeaders(config.token), cache: 'no-store' });
+  const res = await fetchGitHub(url, { headers: buildHeaders(config.token), cache: 'no-store' });
   if (res.status === 404) {
     throw new Error(`远端仓库分支 ${branch} 中尚未找到目录 ${dirPath}`);
   }
@@ -177,7 +238,7 @@ export async function pullFromGitHub(
   }
   const branch = config.branch.trim() || 'main';
   const url = `${contentsUrlForPath(config, targetPath)}?ref=${encodeURIComponent(branch)}`;
-  const res = await fetch(url, { headers: buildHeaders(config.token), cache: 'no-store' });
+  const res = await fetchGitHub(url, { headers: buildHeaders(config.token), cache: 'no-store' });
   if (res.status === 404) {
     throw new Error(`远端仓库分支 ${branch} 中尚未找到文件 ${targetPath}`);
   }
@@ -197,23 +258,26 @@ export async function pullFromGitHub(
 export async function pushToGitHub(
   config: GitHubSyncConfig,
   jsonText: string,
-  commitMessage: string
+  commitMessage: string,
+  expectedSha?: string
 ): Promise<{ sha: string }> {
   validateConfig(config);
   const branch = config.branch.trim() || 'main';
   const baseUrl = contentsUrl(config);
 
-  // Fetch current SHA if file already exists
-  let existingSha: string | undefined;
-  const checkRes = await fetch(`${baseUrl}?ref=${encodeURIComponent(branch)}`, {
-    headers: buildHeaders(config.token),
-    cache: 'no-store',
-  });
-  if (checkRes.ok) {
-    const existing = (await checkRes.json()) as { sha?: string };
-    existingSha = existing.sha;
-  } else if (checkRes.status !== 404) {
-    throw new Error(`读取远端文件状态失败（HTTP ${checkRes.status}）`);
+  let existingSha = expectedSha?.trim() || undefined;
+  if (!existingSha) {
+    // Fetch current SHA if file already exists when caller has no CAS baseline
+    const checkRes = await fetchGitHub(`${baseUrl}?ref=${encodeURIComponent(branch)}`, {
+      headers: buildHeaders(config.token),
+      cache: 'no-store',
+    });
+    if (checkRes.ok) {
+      const existing = (await checkRes.json()) as { sha?: string };
+      existingSha = existing.sha;
+    } else if (checkRes.status !== 404) {
+      throw new Error(`读取远端文件状态失败（HTTP ${checkRes.status}）`);
+    }
   }
 
   const body: Record<string, unknown> = {
@@ -225,11 +289,14 @@ export async function pushToGitHub(
     body.sha = existingSha;
   }
 
-  const putRes = await fetch(baseUrl, {
+  const putRes = await fetchGitHub(baseUrl, {
     method: 'PUT',
     headers: buildHeaders(config.token),
     body: JSON.stringify(body),
   });
+  if (putRes.status === 409) {
+    throw new Error(`远端文件 ${config.filePath} 已被更新（冲突 HTTP 409），请先拉取最新版本后再推送`);
+  }
   if (!putRes.ok) {
     const errText = await putRes.text().catch(() => '');
     throw new Error(`推送失败（HTTP ${putRes.status}）${errText ? `: ${errText.slice(0, 120)}` : ''}`);
@@ -245,7 +312,7 @@ export async function listGitHubDirFiles(
   validateRepoConfig(config);
   const branch = config.branch.trim() || 'main';
   const url = `${contentsUrlForPath(config, dirPath)}?ref=${encodeURIComponent(branch)}`;
-  const res = await fetch(url, { headers: buildHeaders(config.token), cache: 'no-store' });
+  const res = await fetchGitHub(url, { headers: buildHeaders(config.token), cache: 'no-store' });
   if (res.status === 404) {
     return [];
   }
@@ -286,7 +353,7 @@ export async function getGitHubFileRaw(
   }
   const branch = config.branch.trim() || 'main';
   const url = `${contentsUrlForPath(config, targetPath)}?ref=${encodeURIComponent(branch)}`;
-  const res = await fetch(url, { headers: buildHeaders(config.token), cache: 'no-store' });
+  const res = await fetchGitHub(url, { headers: buildHeaders(config.token), cache: 'no-store' });
   if (res.status === 404) {
     return null;
   }
@@ -309,7 +376,7 @@ export async function getGitHubFileRaw(
   // Files larger than 1MB return empty content in Contents API; fall back to Git Blobs API.
   if (data.sha) {
     const blobUrl = `https://api.github.com/repos/${encodeURIComponent(config.owner.trim())}/${encodeURIComponent(config.repo.trim())}/git/blobs/${encodeURIComponent(data.sha)}`;
-    const blobRes = await fetch(blobUrl, {
+    const blobRes = await fetchGitHub(blobUrl, {
       headers: buildHeaders(config.token),
       cache: 'no-store',
     });
@@ -365,7 +432,7 @@ export async function putGitHubFileBase64(
     body.sha = existingSha;
   }
 
-  const putRes = await fetch(baseUrl, {
+  const putRes = await fetchGitHub(baseUrl, {
     method: 'PUT',
     headers: buildHeaders(config.token),
     body: JSON.stringify(body),
@@ -404,7 +471,7 @@ export async function deleteGitHubFile(
 
   let targetSha = sha;
   if (!targetSha) {
-    const checkRes = await fetch(`${baseUrl}?ref=${encodeURIComponent(branch)}`, {
+    const checkRes = await fetchGitHub(`${baseUrl}?ref=${encodeURIComponent(branch)}`, {
       headers: buildHeaders(config.token),
       cache: 'no-store',
     });
@@ -419,7 +486,7 @@ export async function deleteGitHubFile(
     if (!targetSha) return;
   }
 
-  const delRes = await fetch(baseUrl, {
+  const delRes = await fetchGitHub(baseUrl, {
     method: 'DELETE',
     headers: buildHeaders(config.token),
     body: JSON.stringify({

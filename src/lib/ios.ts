@@ -146,6 +146,7 @@ export function loadWorkspaceMeta(): WorkspaceSyncLocalMeta {
     deletedTrips: {},
     tripPaths: {},
     syncedTripUpdatedAt: {},
+    syncedTripShas: {},
     dirtySections: {},
   };
   try {
@@ -164,6 +165,7 @@ export function loadWorkspaceMeta(): WorkspaceSyncLocalMeta {
       lastSyncSummary:
         typeof parsed.lastSyncSummary === 'string' ? parsed.lastSyncSummary : undefined,
       syncedTripUpdatedAt: sanitizeStringRecord(parsed.syncedTripUpdatedAt),
+      syncedTripShas: sanitizeStringRecord(parsed.syncedTripShas),
       lastSyncedPreferencesAt:
         typeof parsed.lastSyncedPreferencesAt === 'string'
           ? parsed.lastSyncedPreferencesAt
@@ -187,6 +189,7 @@ export function loadWorkspaceMeta(): WorkspaceSyncLocalMeta {
 
 export function saveWorkspaceMeta(meta: WorkspaceSyncLocalMeta): void {
   const safeSyncedUpdatedAt = sanitizeStringRecord(meta.syncedTripUpdatedAt);
+  const safeSyncedShas = sanitizeStringRecord(meta.syncedTripShas);
   const safeDirtySections = sanitizeDirtySectionsRecord(meta.dirtySections);
   const safePayload: WorkspaceSyncLocalMeta = {
     preferencesUpdatedAt: typeof meta.preferencesUpdatedAt === 'string' ? meta.preferencesUpdatedAt : '',
@@ -196,6 +199,9 @@ export function saveWorkspaceMeta(meta: WorkspaceSyncLocalMeta): void {
     ...(meta.lastSyncSummary ? { lastSyncSummary: meta.lastSyncSummary } : {}),
     ...(Object.keys(safeSyncedUpdatedAt).length > 0
       ? { syncedTripUpdatedAt: safeSyncedUpdatedAt }
+      : {}),
+    ...(Object.keys(safeSyncedShas).length > 0
+      ? { syncedTripShas: safeSyncedShas }
       : {}),
     ...(meta.lastSyncedPreferencesAt
       ? { lastSyncedPreferencesAt: meta.lastSyncedPreferencesAt }
@@ -486,11 +492,14 @@ export function clearTripSyncBaseline(tripId: string): void {
   if (!tripId) return;
   const meta = loadWorkspaceMeta();
   const nextSynced = { ...(meta.syncedTripUpdatedAt ?? {}) };
-  if (!(tripId in nextSynced)) return;
+  const nextShas = { ...(meta.syncedTripShas ?? {}) };
+  if (!(tripId in nextSynced) && !(tripId in nextShas)) return;
   delete nextSynced[tripId];
+  delete nextShas[tripId];
   saveWorkspaceMeta({
     ...meta,
     syncedTripUpdatedAt: nextSynced,
+    syncedTripShas: nextShas,
   });
 }
 
@@ -513,6 +522,8 @@ export function recordTripDeleted(tripId: string, tripUpdatedAt?: string): void 
   delete nextDirty[tripId];
   const nextSynced = { ...(meta.syncedTripUpdatedAt ?? {}) };
   delete nextSynced[tripId];
+  const nextShas = { ...(meta.syncedTripShas ?? {}) };
+  delete nextShas[tripId];
   saveWorkspaceMeta({
     ...meta,
     deletedTrips: {
@@ -521,6 +532,7 @@ export function recordTripDeleted(tripId: string, tripUpdatedAt?: string): void 
     },
     dirtySections: nextDirty,
     syncedTripUpdatedAt: nextSynced,
+    syncedTripShas: nextShas,
   });
 }
 
@@ -564,7 +576,9 @@ export async function copyToClipboard(text: string): Promise<boolean> {
     textarea.style.position = 'fixed';
     textarea.style.opacity = '0';
     document.body.appendChild(textarea);
+    textarea.focus();
     textarea.select();
+    textarea.setSelectionRange(0, text.length);
     const ok = document.execCommand('copy');
     document.body.removeChild(textarea);
     return ok;

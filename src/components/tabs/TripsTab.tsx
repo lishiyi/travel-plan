@@ -54,7 +54,6 @@ import {
   type GitHubTripFile,
 } from '../../lib/githubSync';
 import {
-  clearTripDirty,
   exportJsonFile,
   getCurrentBuildId,
   isIosStandalone,
@@ -486,6 +485,8 @@ export const TripsTab: React.FC = () => {
     }
   };
 
+  const singleFileShaMapRef = useRef<Record<string, string>>({});
+
   const executeGitHubPush = async (passphrase?: string) => {
     setSyncBusy('push');
     setSyncStatusMsg('');
@@ -500,18 +501,19 @@ export const TripsTab: React.FC = () => {
       } else {
         payloadText = JSON.stringify(activeTrip, null, 2);
       }
+      const normalizedPath = syncConfig.filePath.trim();
+      const expectedSha = singleFileShaMapRef.current[normalizedPath];
       const res = await pushToGitHub(
         syncConfig,
         payloadText,
-        `sync: update ${activeTrip.id} (${new Date().toISOString().slice(0, 16)}) [skip ci]`
+        `sync: export single trip ${activeTrip.id} (${new Date().toISOString().slice(0, 16)}) [skip ci]`,
+        expectedSha
       );
-      if (!activeTrip.isDemo) {
-        clearTripDirty(activeTrip.id, activeTrip.updatedAt);
-        setWorkspaceMeta(loadWorkspaceMeta());
-        refreshUnsyncedCount();
+      if (res.sha && normalizedPath) {
+        singleFileShaMapRef.current[normalizedPath] = res.sha;
       }
-      setSyncStatusMsg(`推送成功（SHA: ${res.sha.slice(0, 7)}）`);
-      showToast('已推送至私有仓库', 'success');
+      setSyncStatusMsg(`单文件推送成功（SHA: ${res.sha.slice(0, 7)}，不影响整库同步基线）`);
+      showToast('已推送单文件快照至私有仓库', 'success');
     } catch (err) {
       const msg = err instanceof Error ? err.message : '推送失败';
       setSyncStatusMsg(msg);
@@ -537,8 +539,11 @@ export const TripsTab: React.FC = () => {
     if (overridePath) setPullingPath(overridePath);
     setSyncStatusMsg('');
     try {
-      const targetLabel = overridePath ?? syncConfig.filePath;
-      const { text } = await pullFromGitHub(syncConfig, overridePath);
+      const targetLabel = (overridePath ?? syncConfig.filePath).trim();
+      const { text, sha } = await pullFromGitHub(syncConfig, overridePath);
+      if (sha && targetLabel) {
+        singleFileShaMapRef.current[targetLabel] = sha;
+      }
       setSyncStatusMsg(`已拉取 ${targetLabel}，正在校验/导入…`);
       processIncomingJsonText(text);
     } catch (err) {
@@ -1093,9 +1098,14 @@ export const TripsTab: React.FC = () => {
                         type="text"
                         value={syncConfig.filePath}
                         onChange={(e) => updateSyncField('filePath', e.target.value)}
-                        placeholder="trips/current.enc.json"
+                        placeholder="exports/current.enc.json"
                         className="w-full min-h-[44px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-[16px] font-mono outline-none"
                       />
+                      {syncConfig.filePath.trim().replace(/^\/+/, '').startsWith('trips/') && (
+                        <p className="mt-1 text-[11px] text-amber-700 dark:text-amber-300">
+                          建议改存至 <span className="font-mono">exports/</span> 目录，避免与整库同步扫描的 <span className="font-mono">trips/</span> 目录冲突。
+                        </p>
+                      )}
                     </div>
 
                     <div className="grid grid-cols-2 gap-2">

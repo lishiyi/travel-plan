@@ -40,7 +40,7 @@ export const Toast: React.FC = () => {
           <button
             type="button"
             onClick={handleAction}
-            className={`shrink-0 min-h-[36px] px-3 rounded-full text-xs font-bold transition-colors ${
+            className={`shrink-0 min-h-[44px] px-3.5 rounded-full text-xs font-bold transition-colors ${
               toast.tone === 'error'
                 ? 'bg-white/20 active:bg-white/30 text-white'
                 : 'bg-white/18 active:bg-white/28 text-white dark:bg-black/12 dark:active:bg-black/20 dark:text-[#14181F]'

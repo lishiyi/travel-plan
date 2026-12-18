@@ -173,18 +173,46 @@ async function pruneOldBuildGenerations(metaCache, chunkCache, state) {
   return prunedChunks;
 }
 
-async function handleClientBuildActive(buildId) {
+let swMaintenanceChain = Promise.resolve();
+
+function runSerializedMaintenance(task) {
+  const next = swMaintenanceChain.then(task, task);
+  swMaintenanceChain = next.then(
+    () => undefined,
+    () => undefined
+  );
+  return next;
+}
+
+async function handleClientBuildActiveUnlocked(buildId) {
   if (typeof buildId !== 'string' || !buildId.trim()) return 0;
   const normalizedId = buildId.trim();
   const metaCache = await caches.open(TP_META_CACHE);
   const chunkCache = await caches.open(TP_CHUNKS_CACHE);
-  const state = await readBuildGenerations(metaCache);
+  let state = await readBuildGenerations(metaCache);
+
+  // Self-heal cold launches that received a newer HTML shell via Network-First without running SYNC_DELTA:
+  // proactively pre-warm all lazy chunks (Vault/Tools/Trips/pdf.worker) & media for this build.
+  const currentGen = state.generations[normalizedId];
+  if (!currentGen || !currentGen.shellCached || !Array.isArray(currentGen.assets) || currentGen.assets.length === 0) {
+    try {
+      await syncDeltaUpdateUnlocked({ buildId: normalizedId, base: getBasePath() });
+      state = await readBuildGenerations(metaCache);
+    } catch {
+      // Offline or transient failure: keep existing generations intact
+    }
+  }
+
   state.activeBuildId = normalizedId;
   if (state.generations[normalizedId]) {
     state.generations[normalizedId].updatedAt = Date.now();
   }
   await writeBuildGenerations(metaCache, state);
   return pruneOldBuildGenerations(metaCache, chunkCache, state);
+}
+
+function handleClientBuildActive(buildId) {
+  return runSerializedMaintenance(() => handleClientBuildActiveUnlocked(buildId));
 }
 
 async function precacheShellAndAssets(manifest, basePath) {
@@ -330,7 +358,7 @@ self.addEventListener('install', (event) => {
   // Activate immediately so iPhone Home Screen PWAs don't stay stuck on old SW versions
   self.skipWaiting();
   event.waitUntil(
-    (async () => {
+    runSerializedMaintenance(async () => {
       try {
         const basePath = getBasePath();
         const manifest = await fetchLatestVersionManifest(basePath);
@@ -338,7 +366,7 @@ self.addEventListener('install', (event) => {
       } catch {
         // Offline install fallback safe
       }
-    })()
+    })
   );
 });
 
@@ -456,7 +484,7 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(handleNetworkFirst(request, TP_SHELL_CACHE));
 });
 
-async function syncDeltaUpdate(payload) {
+async function syncDeltaUpdateUnlocked(payload) {
   const initialBase = normalizeBasePath(payload && payload.base);
   // Fetch latest version.json with cache: 'no-store' so assets[] is always authoritative
   const freshManifest = await fetchLatestVersionManifest(initialBase);
@@ -476,24 +504,35 @@ async function syncDeltaUpdate(payload) {
     }
   }
 
-  // 2. Refresh ONLY changed media assets and prune removed ones
+  // 2. Refresh ONLY changed media assets and prune removed ones; only record hashes for succeeded fetches
   const mediaCache = await caches.open(TP_MEDIA_CACHE);
   const changedMedia = [];
+  const nextHashes = {};
   for (const [relPath, hash] of Object.entries(incomingHashes)) {
-    if (previousHashes[relPath] !== hash) {
+    if (previousHashes[relPath] === hash) {
+      nextHashes[relPath] = hash;
+    } else {
       changedMedia.push(relPath);
+      if (typeof previousHashes[relPath] === 'string') {
+        nextHashes[relPath] = previousHashes[relPath];
+      }
     }
   }
   const removedMedia = Object.keys(previousHashes).filter((relPath) => !(relPath in incomingHashes));
 
+  let updatedMediaCount = 0;
   await Promise.all([
     ...changedMedia.map(async (relPath) => {
       const url = new URL(relPath, self.location.origin + normalizedBase).toString();
       try {
         const res = await fetch(url, { cache: 'reload' });
-        if (res.ok) await mediaCache.put(url, res);
+        if (res.ok) {
+          await mediaCache.put(url, res);
+          nextHashes[relPath] = incomingHashes[relPath];
+          updatedMediaCount += 1;
+        }
       } catch {
-        // Ignore transient offline failures
+        // Keep previous hash (or unset) so failed media downloads retry on next sync
       }
     }),
     ...removedMedia.map(async (relPath) => {
@@ -502,26 +541,30 @@ async function syncDeltaUpdate(payload) {
     }),
   ]);
 
-  // 3. Pre-warm fresh shell, manifest, and ALL assets from version.json + prune old chunks
+  // 3. Pre-warm fresh shell, manifest, and ALL assets from version.json
   const { warmedChunks, prunedChunks } = await precacheShellAndAssets(
     effectiveManifest,
     normalizedBase
   );
 
-  // 4. Persist synced hashes map
+  // 4. Persist only verified synced hashes map
   await metaCache.put(
     TP_HASHES_KEY,
-    new Response(JSON.stringify(incomingHashes), {
+    new Response(JSON.stringify(nextHashes), {
       headers: { 'Content-Type': 'application/json' },
     })
   );
 
   return {
-    changedMedia: changedMedia.length,
+    changedMedia: updatedMediaCount,
     removedMedia: removedMedia.length,
     warmedChunks,
     prunedChunks,
   };
+}
+
+function syncDeltaUpdate(payload) {
+  return runSerializedMaintenance(() => syncDeltaUpdateUnlocked(payload));
 }
 
 self.addEventListener('message', (event) => {

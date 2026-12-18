@@ -403,6 +403,15 @@ export function sanitizeTripForSharing(
     }
     sanitizedTrip.guide.emergency.contacts = filteredContacts;
 
+    // Expense payer names belong under identity fields
+    for (const exp of sanitizedTrip.expenses ?? []) {
+      if (exp.paidBy && exp.paidBy.trim()) {
+        collectSecret(exp.paidBy);
+        stats.removedIdentityFields += 1;
+        delete exp.paidBy;
+      }
+    }
+
     // Scrub exact collected secrets, digit-normalized phone numbers, AND generic PII patterns
     // across all free-text fields (even if no structured secret was collected).
     const patterns: RegExp[] = [
@@ -572,6 +581,17 @@ export function sanitizeTripForSharing(
         item.text = scrubSensitiveText(item.text, patterns);
         if (item.note) item.note = scrubSensitiveText(item.note, patterns);
       }
+    }
+    for (const card of sanitizedTrip.guide.phraseCards ?? []) {
+      card.label = scrubSensitiveText(card.label, patterns);
+      card.localText = scrubSensitiveText(card.localText, patterns);
+      if (card.phonetic) card.phonetic = scrubSensitiveText(card.phonetic, patterns);
+      card.translation = scrubSensitiveText(card.translation, patterns);
+      if (card.context) card.context = scrubSensitiveText(card.context, patterns);
+    }
+    for (const exp of sanitizedTrip.expenses ?? []) {
+      exp.title = scrubSensitiveText(exp.title, patterns);
+      if (exp.note) exp.note = scrubSensitiveText(exp.note, patterns);
     }
     for (const tip of sanitizedTrip.guide.tips) {
       tip.title = scrubSensitiveText(tip.title, patterns);

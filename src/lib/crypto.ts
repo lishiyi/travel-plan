@@ -1,6 +1,17 @@
 import type { EncryptedTripEnvelope, Trip } from '../types/trip';
 
 const PBKDF2_ITERATIONS = 250_000;
+const MIN_DECRYPT_ITERATIONS = 10_000;
+const MAX_DECRYPT_ITERATIONS = 2_000_000;
+
+export class CryptoPassphraseError extends Error {
+  readonly code = 'CRYPTO_PASSPHRASE_ERROR' as const;
+
+  constructor(message = '口令错误或加密文件已损坏') {
+    super(message);
+    this.name = 'CryptoPassphraseError';
+  }
+}
 
 function bytesToBase64(bytes: Uint8Array): string {
   let binary = '';
@@ -93,15 +104,23 @@ export async function decryptPayload(
   passphrase: string
 ): Promise<unknown> {
   if (!passphrase) {
-    throw new Error('请输入解密口令');
+    throw new CryptoPassphraseError('请输入解密口令');
   }
+  const rawIterations = envelope.iterations;
+  if (
+    typeof rawIterations === 'number' &&
+    (!Number.isFinite(rawIterations) ||
+      rawIterations < MIN_DECRYPT_ITERATIONS ||
+      rawIterations > MAX_DECRYPT_ITERATIONS)
+  ) {
+    throw new Error(`加密文件迭代次数超出安全范围（${String(rawIterations)}）`);
+  }
+  const iterations =
+    typeof rawIterations === 'number' ? Math.floor(rawIterations) : PBKDF2_ITERATIONS;
+
   const salt = base64ToBytes(envelope.salt);
   const iv = base64ToBytes(envelope.iv);
   const ciphertext = base64ToBytes(envelope.ciphertext);
-  const iterations =
-    typeof envelope.iterations === 'number' && envelope.iterations >= 10_000
-      ? envelope.iterations
-      : PBKDF2_ITERATIONS;
 
   const key = await deriveAesKey(passphrase, salt, iterations);
   try {
@@ -109,7 +128,7 @@ export async function decryptPayload(
     const decoded = new TextDecoder().decode(plainBuffer);
     return JSON.parse(decoded);
   } catch {
-    throw new Error('口令错误或加密文件已损坏');
+    throw new CryptoPassphraseError('口令错误或加密文件已损坏');
   }
 }
 

@@ -41,6 +41,7 @@ import {
   buildTelUrl,
   computeTripPhase,
   generateId,
+  getTodayDateInTimezone,
 } from '../../lib/ios';
 import {
   activityToWishlistItem,
@@ -120,9 +121,16 @@ export const ItineraryTab: React.FC = () => {
   } = useApp();
   const { isCopied, copyWithFeedback } = useCopyFeedback();
 
-  const phase = useMemo(() => (activeTrip ? computeTripPhase(activeTrip) : null), [activeTrip]);
-
   const [nowTick, setNowTick] = useState<Date>(() => new Date());
+  const activeTimezone = activeTrip?.timezone ?? '';
+  const todayKey = useMemo(
+    () => (activeTimezone ? getTodayDateInTimezone(activeTimezone) : ''),
+    [activeTimezone, nowTick]
+  );
+  const phase = useMemo(
+    () => (activeTrip ? computeTripPhase(activeTrip) : null),
+    [activeTrip, todayKey]
+  );
   const [selectedDayNum, setSelectedDayNum] = useState<number>(1);
   const [highlightedSearchId, setHighlightedSearchId] = useState<string | null>(null);
   const [expandedActivities, setExpandedActivities] = useState<Record<string, boolean>>({});

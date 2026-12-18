@@ -136,6 +136,16 @@ function emitPwaArtifactsPlugin(base: string): Plugin {
         JSON.stringify(webManifest, null, 2) + '\n',
         'utf-8'
       );
+
+      // Stamp buildId into dist/sw.js so every deploy triggers SW install & incremental chunk precaching
+      const distSwPath = resolve(outDir, 'sw.js');
+      try {
+        const swContent = readFileSync(distSwPath, 'utf-8');
+        const stamped = `${swContent.trimEnd()}\n// __TP_SW_BUILD_ID__: ${APP_BUILD_ID}\n`;
+        writeFileSync(distSwPath, stamped, 'utf-8');
+      } catch {
+        // Ignore if sw.js is absent in custom build configurations
+      }
     },
   };
 }

@@ -1,4 +1,5 @@
 import type { TripCoordinates } from '../types/trip';
+import { getTodayDateInTimezone } from './ios';
 
 const WEATHER_CACHE_STORAGE_KEY = 'tp_weather_cache_v1';
 const MAX_CACHED_TRIPS = 20;
@@ -16,6 +17,7 @@ export interface DailyWeatherForecast {
 export interface TripWeatherCacheEntry {
   tripId: string;
   query: string;
+  isCustomQuery?: boolean;
   resolvedName: string;
   lat: number;
   lon: number;
@@ -350,6 +352,7 @@ export async function fetchAndCacheTripWeather(params: {
     const entry: TripWeatherCacheEntry = {
       tripId: params.tripId,
       query,
+      ...(custom ? { isCustomQuery: true } : {}),
       resolvedName,
       lat,
       lon,
@@ -381,14 +384,16 @@ export function shouldAutoRefreshWeather(
   cache: TripWeatherCacheEntry | null,
   expectedQuery: string,
   _tripStartDate: string,
-  tripEndDate: string
+  tripEndDate: string,
+  timezone?: string
 ): boolean {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     return false;
   }
 
-  // Skip automatic network requests for past/ended trips (manual refresh still works)
-  if (tripEndDate && tripEndDate < getLocalTodayYmd()) {
+  // Skip automatic network requests for past/ended trips (evaluated in destination timezone when known)
+  const todayYmd = timezone?.trim() ? getTodayDateInTimezone(timezone.trim()) : getLocalTodayYmd();
+  if (tripEndDate && tripEndDate < todayYmd) {
     return false;
   }
 

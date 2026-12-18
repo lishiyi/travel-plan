@@ -81,7 +81,21 @@ function openDB(): Promise<IDBDatabase> {
         db.createObjectStore(STORE_SYNC_BASES, { keyPath: 'id' });
       }
     };
-    request.onsuccess = () => resolve(request.result);
+    request.onblocked = () => {
+      dbPromise = null;
+      reject(new Error('IndexedDB open blocked by another tab'));
+    };
+    request.onsuccess = () => {
+      const db = request.result;
+      db.onversionchange = () => {
+        db.close();
+        dbPromise = null;
+      };
+      db.onclose = () => {
+        dbPromise = null;
+      };
+      resolve(db);
+    };
     request.onerror = () => {
       dbPromise = null;
       reject(request.error ?? new Error('IndexedDB open failed'));
@@ -94,6 +108,14 @@ function reqToPromise<T>(req: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error ?? new Error('IndexedDB request failed'));
+  });
+}
+
+function waitForTx(tx: IDBTransaction, fallbackMessage: string): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error(fallbackMessage));
+    tx.onabort = () => reject(tx.error ?? new Error(`${fallbackMessage} (aborted)`));
   });
 }
 
@@ -132,30 +154,21 @@ export async function saveTrip(
     ? { ...trip, updatedAt: trip.updatedAt || nextMonotonicTimestamp() }
     : { ...trip, updatedAt: nextMonotonicTimestamp(trip.updatedAt) };
   tx.objectStore(STORE_TRIPS).put(next);
-  await new Promise<void>((resolve, reject) => {
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error ?? new Error('Failed to save trip'));
-  });
+  await waitForTx(tx, 'Failed to save trip');
 }
 
 export async function deleteTrip(id: string): Promise<void> {
   const db = await openDB();
   const tx = db.transaction(STORE_TRIPS, 'readwrite');
   tx.objectStore(STORE_TRIPS).delete(id);
-  await new Promise<void>((resolve, reject) => {
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error ?? new Error('Failed to delete trip'));
-  });
+  await waitForTx(tx, 'Failed to delete trip');
 }
 
 export async function saveBlob(record: StoredBlobRecord): Promise<void> {
   const db = await openDB();
   const tx = db.transaction(STORE_BLOBS, 'readwrite');
   tx.objectStore(STORE_BLOBS).put(record);
-  await new Promise<void>((resolve, reject) => {
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error ?? new Error('Failed to save blob'));
-  });
+  await waitForTx(tx, 'Failed to save blob');
 }
 
 export async function getBlob(key: string): Promise<StoredBlobRecord | undefined> {
@@ -174,10 +187,7 @@ export async function deleteBlob(key: string): Promise<void> {
   const db = await openDB();
   const tx = db.transaction(STORE_BLOBS, 'readwrite');
   tx.objectStore(STORE_BLOBS).delete(key);
-  await new Promise<void>((resolve, reject) => {
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error ?? new Error('Failed to delete blob'));
-  });
+  await waitForTx(tx, 'Failed to delete blob');
 }
 
 export async function getSyncBase(tripId: string): Promise<Trip | null> {
@@ -197,10 +207,7 @@ export async function saveSyncBase(trip: Trip): Promise<void> {
     ...normalized,
     updatedAt: trip.updatedAt || normalized.updatedAt,
   });
-  await new Promise<void>((resolve, reject) => {
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error ?? new Error('Failed to save sync base'));
-  });
+  await waitForTx(tx, 'Failed to save sync base');
 }
 
 export async function deleteSyncBase(tripId: string): Promise<void> {
@@ -208,10 +215,7 @@ export async function deleteSyncBase(tripId: string): Promise<void> {
   const db = await openDB();
   const tx = db.transaction(STORE_SYNC_BASES, 'readwrite');
   tx.objectStore(STORE_SYNC_BASES).delete(tripId);
-  await new Promise<void>((resolve, reject) => {
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error ?? new Error('Failed to delete sync base'));
-  });
+  await waitForTx(tx, 'Failed to delete sync base');
 }
 
 export async function clearAllTripsAndBlobs(): Promise<void> {
@@ -220,10 +224,30 @@ export async function clearAllTripsAndBlobs(): Promise<void> {
   tx.objectStore(STORE_TRIPS).clear();
   tx.objectStore(STORE_BLOBS).clear();
   tx.objectStore(STORE_SYNC_BASES).clear();
-  await new Promise<void>((resolve, reject) => {
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error ?? new Error('Failed to clear trips and blobs'));
-  });
+  await waitForTx(tx, 'Failed to clear trips and blobs');
+}
+
+export async function replaceAllTripsAndBlobs(
+  trips: Trip[],
+  blobs: StoredBlobRecord[]
+): Promise<void> {
+  const db = await openDB();
+  const tx = db.transaction([STORE_TRIPS, STORE_BLOBS, STORE_SYNC_BASES], 'readwrite');
+  const tripStore = tx.objectStore(STORE_TRIPS);
+  const blobStore = tx.objectStore(STORE_BLOBS);
+  const syncBaseStore = tx.objectStore(STORE_SYNC_BASES);
+
+  tripStore.clear();
+  blobStore.clear();
+  syncBaseStore.clear();
+
+  for (const trip of trips) {
+    tripStore.put(trip);
+  }
+  for (const blob of blobs) {
+    blobStore.put(blob);
+  }
+  await waitForTx(tx, 'Failed to atomically replace trips and blobs');
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {

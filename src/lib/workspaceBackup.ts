@@ -8,14 +8,15 @@ import type {
   WorkspaceBackupBundle,
 } from '../types/trip';
 import {
-  clearAllTripsAndBlobs,
   deleteSyncBase,
   getAllTrips,
   getBlob,
+  replaceAllTripsAndBlobs,
   saveBlob,
   saveTrip,
   validateTripObject,
   waitForPendingTripWrites,
+  type StoredBlobRecord,
 } from './db';
 import { base64ToBlob, blobToBase64, compressVoucherImage } from './imageCompress';
 import {
@@ -192,34 +193,20 @@ export async function restoreWorkspaceBackupBundle(
       const previousMap = new Map<string, Trip>(previousTrips.map((t) => [t.id, t]));
       const restoredIds = new Set<string>(validTrips.map((t) => t.id));
 
-      await clearAllTripsAndBlobs();
-
-      // Record monotonic deletion tombstones for removed non-demo trips so next sync won't resurrect them
-      for (const oldTrip of previousTrips) {
-        if (!oldTrip.isDemo && !restoredIds.has(oldTrip.id)) {
-          recordTripDeleted(oldTrip.id, oldTrip.updatedAt);
-        }
-      }
-
+      const tripsToWrite: Trip[] = [];
       for (const trip of validTrips) {
         const prevLocal = previousMap.get(trip.id);
         if (!trip.isDemo) {
-          const restoredTrip: Trip = {
+          tripsToWrite.push({
             ...trip,
             updatedAt: nextMonotonicTimestamp(trip.updatedAt, prevLocal?.updatedAt),
-          };
-          await saveTrip(restoredTrip, { preserveUpdatedAt: true });
-          clearTripDeleted(restoredTrip.id);
-          await deleteSyncBase(restoredTrip.id);
-          clearTripSyncBaseline(restoredTrip.id);
-          markTripDirty(restoredTrip.id, ALL_TRIP_DIRTY_SECTIONS);
+          });
         } else {
-          await saveTrip(trip, { preserveUpdatedAt: true });
-          clearTripDeleted(trip.id);
+          tripsToWrite.push(trip);
         }
-        restoredTrips++;
       }
 
+      const blobsToWrite: StoredBlobRecord[] = [];
       for (const item of bundle.blobs) {
         if (!item || typeof item.key !== 'string' || typeof item.dataBase64 !== 'string') {
           continue;
@@ -228,16 +215,35 @@ export async function restoreWorkspaceBackupBundle(
           const mimeType =
             typeof item.mimeType === 'string' && item.mimeType ? item.mimeType : 'image/jpeg';
           const blob = base64ToBlob(item.dataBase64, mimeType);
-          await saveBlob({
+          blobsToWrite.push({
             key: item.key,
             blob,
             mimeType,
             name: typeof item.name === 'string' ? item.name : undefined,
             createdAt: typeof item.createdAt === 'string' ? item.createdAt : new Date().toISOString(),
           });
-          restoredBlobs++;
         } catch {
           // Skip malformed blob entries without aborting the restore
+        }
+      }
+
+      // Single atomic IDB transaction: if writing fails, existing data remains intact.
+      await replaceAllTripsAndBlobs(tripsToWrite, blobsToWrite);
+      restoredTrips = tripsToWrite.length;
+      restoredBlobs = blobsToWrite.length;
+
+      // Record monotonic deletion tombstones for removed non-demo trips so next sync won't resurrect them
+      for (const oldTrip of previousTrips) {
+        if (!oldTrip.isDemo && !restoredIds.has(oldTrip.id)) {
+          recordTripDeleted(oldTrip.id, oldTrip.updatedAt);
+        }
+      }
+
+      for (const trip of tripsToWrite) {
+        clearTripDeleted(trip.id);
+        if (!trip.isDemo) {
+          clearTripSyncBaseline(trip.id);
+          markTripDirty(trip.id, ALL_TRIP_DIRTY_SECTIONS);
         }
       }
 

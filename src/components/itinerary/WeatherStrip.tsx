@@ -121,8 +121,12 @@ export const WeatherStrip: React.FC<WeatherStripProps> = ({
   // Auto-refresh on mount / trip change when online & stale (silently swallows errors)
   useEffect(() => {
     const existing = loadCachedTripWeather(tripId);
-    const effectiveQuery = existing?.query?.trim() || defaultQuery;
-    if (!effectiveQuery || !shouldAutoRefreshWeather(existing, effectiveQuery, tripStartDate, tripEndDate)) {
+    const useCustom = Boolean(existing?.isCustomQuery && existing.query?.trim());
+    const effectiveQuery = useCustom ? existing!.query.trim() : defaultQuery;
+    if (
+      !effectiveQuery ||
+      !shouldAutoRefreshWeather(existing, effectiveQuery, tripStartDate, tripEndDate, timezone)
+    ) {
       setLoading(false);
       return;
     }
@@ -130,7 +134,6 @@ export const WeatherStrip: React.FC<WeatherStripProps> = ({
     let cancelled = false;
     const controller = new AbortController();
     setLoading(true);
-    const useCustom = Boolean(existing?.query?.trim() && existing.query.trim() !== defaultQuery);
     fetchAndCacheTripWeather({
       tripId,
       destination,
@@ -168,7 +171,7 @@ export const WeatherStrip: React.FC<WeatherStripProps> = ({
     }
     setLoading(true);
     try {
-      const useCustom = Boolean(cache?.query?.trim() && cache.query.trim() !== defaultQuery);
+      const useCustom = Boolean(cache?.isCustomQuery && cache.query?.trim());
       const next = await fetchAndCacheTripWeather({
         tripId,
         destination,

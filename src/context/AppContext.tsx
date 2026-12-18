@@ -487,9 +487,41 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       void enqueueTripWrite(tripId, async () => {
         try {
-          await saveTrip(updated, { preserveUpdatedAt: true });
-          if (!updated.isDemo && changedSections.length > 0) {
-            markTripDirty(updated.id, changedSections);
+          // Rebase against latest IDB state inside the write queue so edits made during
+          // workspaceSync never overwrite a concurrently pulled or merged remote trip.
+          const latestInDb = await getTripById(tripId);
+          let tripToSave = updated;
+          let effectiveChangedSections = changedSections;
+
+          if (latestInDb && latestInDb.updatedAt !== current.updatedAt) {
+            const reappliedDraft = updater(latestInDb);
+            if (reappliedDraft === latestInDb) {
+              if (latestMutationSeqRef.current.get(tripId) === nextSeq) {
+                const latestTrips = tripsRef.current;
+                if (latestTrips.some((t) => t.id === tripId)) {
+                  commitTrips(latestTrips.map((t) => (t.id === tripId ? latestInDb : t)));
+                }
+              }
+              return;
+            }
+            tripToSave = {
+              ...reappliedDraft,
+              updatedAt: nextMonotonicTimestamp(latestInDb.updatedAt, updated.updatedAt),
+            };
+            effectiveChangedSections = !tripToSave.isDemo
+              ? detectChangedSections(latestInDb, tripToSave)
+              : [];
+          }
+
+          await saveTrip(tripToSave, { preserveUpdatedAt: true });
+          if (tripToSave !== updated && latestMutationSeqRef.current.get(tripId) === nextSeq) {
+            const latestTrips = tripsRef.current;
+            if (latestTrips.some((t) => t.id === tripId)) {
+              commitTrips(latestTrips.map((t) => (t.id === tripId ? tripToSave : t)));
+            }
+          }
+          if (!tripToSave.isDemo && effectiveChangedSections.length > 0) {
+            markTripDirty(tripToSave.id, effectiveChangedSections);
             refreshUnsyncedCount();
           }
         } catch (err) {
@@ -700,49 +732,91 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const openSearch = useCallback(() => setIsSearchOpen(true), []);
   const closeSearch = useCallback(() => setIsSearchOpen(false), []);
 
-  const value: AppContextValue = {
-    trips,
-    activeTrip,
-    loading,
-    activeTab,
-    setActiveTab,
-    checklistMode,
-    setChecklistMode,
-    vaultFilter,
-    setVaultFilter,
-    focusedHotelId,
-    jumpToHotelInVault,
-    clearFocusedHotel,
-    jumpToPreTripChecklist,
-    pendingNavTarget,
-    navigateToSearchTarget,
-    clearPendingNavTarget,
-    isSearchOpen,
-    openSearch,
-    closeSearch,
-    preferences,
-    resolvedDark,
-    updatePreferences,
-    selectTrip,
-    updateTripById,
-    updateActiveTrip,
-    importTripData,
-    deleteTripById,
-    toggleArchiveTrip,
-    resetDemoTrip,
-    reloadFromStorage,
-    toast,
-    showToast,
-    dismissToast,
-    copyText,
-    pendingUpdate,
-    applyPendingUpdate,
-    checkingUpdate,
-    checkForUpdatesNow,
-    unsyncedCount,
-    refreshUnsyncedCount,
-    isSyncing,
-  };
+  const value = useMemo<AppContextValue>(
+    () => ({
+      trips,
+      activeTrip,
+      loading,
+      activeTab,
+      setActiveTab,
+      checklistMode,
+      setChecklistMode,
+      vaultFilter,
+      setVaultFilter,
+      focusedHotelId,
+      jumpToHotelInVault,
+      clearFocusedHotel,
+      jumpToPreTripChecklist,
+      pendingNavTarget,
+      navigateToSearchTarget,
+      clearPendingNavTarget,
+      isSearchOpen,
+      openSearch,
+      closeSearch,
+      preferences,
+      resolvedDark,
+      updatePreferences,
+      selectTrip,
+      updateTripById,
+      updateActiveTrip,
+      importTripData,
+      deleteTripById,
+      toggleArchiveTrip,
+      resetDemoTrip,
+      reloadFromStorage,
+      toast,
+      showToast,
+      dismissToast,
+      copyText,
+      pendingUpdate,
+      applyPendingUpdate,
+      checkingUpdate,
+      checkForUpdatesNow,
+      unsyncedCount,
+      refreshUnsyncedCount,
+      isSyncing,
+    }),
+    [
+      trips,
+      activeTrip,
+      loading,
+      activeTab,
+      checklistMode,
+      vaultFilter,
+      focusedHotelId,
+      jumpToHotelInVault,
+      clearFocusedHotel,
+      jumpToPreTripChecklist,
+      pendingNavTarget,
+      navigateToSearchTarget,
+      clearPendingNavTarget,
+      isSearchOpen,
+      openSearch,
+      closeSearch,
+      preferences,
+      resolvedDark,
+      updatePreferences,
+      selectTrip,
+      updateTripById,
+      updateActiveTrip,
+      importTripData,
+      deleteTripById,
+      toggleArchiveTrip,
+      resetDemoTrip,
+      reloadFromStorage,
+      toast,
+      showToast,
+      dismissToast,
+      copyText,
+      pendingUpdate,
+      applyPendingUpdate,
+      checkingUpdate,
+      checkForUpdatesNow,
+      unsyncedCount,
+      refreshUnsyncedCount,
+      isSyncing,
+    ]
+  );
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
 };

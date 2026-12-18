@@ -440,6 +440,7 @@ export interface WorkspaceSyncLocalMeta {
   lastSyncedAt?: string;
   lastSyncSummary?: string;
   syncedTripUpdatedAt?: Record<string, string>;
+  syncedTripShas?: Record<string, string>;
   lastSyncedPreferencesAt?: string;
   dirtySections?: Record<string, TripDirtySection[]>;
   lastMigratedPlaintextCount?: number;
