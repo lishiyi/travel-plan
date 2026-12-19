@@ -334,7 +334,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const remote = await checkForDeltaUpdate();
         if (!remote) return 'up-to-date';
 
-        await prewarmDeltaInServiceWorker(remote, 4000);
+        const prewarm = await prewarmDeltaInServiceWorker(remote, 12_000);
+        const readyToReload = prewarm.ok && prewarm.failedChunks === 0 && prewarm.shellCommitted;
+
+        if (!readyToReload) {
+          setPendingUpdate(remote);
+          if (manual) {
+            showToast('网络较慢，部分新版本资源尚未完整缓存，已保留当前离线版本', 'default', {
+              durationMs: 3600,
+            });
+          }
+          return 'pending';
+        }
 
         let alreadyAutoReloaded = false;
         try {
@@ -355,7 +366,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (manual) setCheckingUpdate(false);
       }
     },
-    [performReloadForUpdate]
+    [performReloadForUpdate, showToast]
   );
 
   // Automatic incremental update checks tailored for iPhone Home Screen (standalone PWA):
@@ -407,12 +418,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const applyPendingUpdate = useCallback(async () => {
     if (pendingUpdate) {
-      await prewarmDeltaInServiceWorker(pendingUpdate, 4000);
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        showToast('当前离线，请联网后再刷新更新以免丢失离线缓存', 'default');
+        return;
+      }
+      const prewarm = await prewarmDeltaInServiceWorker(pendingUpdate, 12_000);
+      if (!prewarm.ok || prewarm.failedChunks > 0 || !prewarm.shellCommitted) {
+        showToast('新版本资源尚未完整缓存，已保留当前离线版本，请稍后再试', 'error', {
+          durationMs: 3600,
+        });
+        return;
+      }
       performReloadForUpdate(pendingUpdate.buildId);
       return;
     }
     window.location.reload();
-  }, [pendingUpdate, performReloadForUpdate]);
+  }, [pendingUpdate, performReloadForUpdate, showToast]);
 
   const activeTrip = useMemo(
     () => trips.find((t) => t.id === activeTripId) ?? trips[0] ?? null,
@@ -490,10 +511,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           // Rebase against latest IDB state inside the write queue so edits made during
           // workspaceSync never overwrite a concurrently pulled or merged remote trip.
           const latestInDb = await getTripById(tripId);
+          if (!latestInDb) {
+            // Trip was already deleted from IndexedDB (e.g., sync tombstone); never resurrect it.
+            const remaining = tripsRef.current.filter((t) => t.id !== tripId);
+            if (remaining.length > 0) {
+              commitTrips(remaining);
+              if (activeTripIdRef.current === tripId) {
+                commitActiveTripId(remaining[0].id);
+                saveActiveTripId(remaining[0].id);
+              }
+            }
+            refreshUnsyncedCount();
+            return;
+          }
+
           let tripToSave = updated;
           let effectiveChangedSections = changedSections;
 
-          if (latestInDb && latestInDb.updatedAt !== current.updatedAt) {
+          if (latestInDb.updatedAt !== current.updatedAt) {
             const reappliedDraft = updater(latestInDb);
             if (reappliedDraft === latestInDb) {
               if (latestMutationSeqRef.current.get(tripId) === nextSeq) {

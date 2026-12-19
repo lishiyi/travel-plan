@@ -202,10 +202,13 @@ function createEmptyDraft(): ActivityDraft {
 function draftToActivity(draft: ActivityDraft): Activity {
   const alternatives: ActivityAlternative[] = draft.alternatives.map((alt) => {
     const location = alt.location.trim() || undefined;
+    const details = parseDetailsText(alt.detailsText);
+    const title = alt.title.trim();
+    const summary = alt.summary.trim() || details?.[0] || location || title;
     return {
       id: alt.id,
       label: alt.label.trim(),
-      title: alt.title.trim(),
+      title,
       location,
       mapQuery: resolveNextMapQuery(alt.location, alt.originalLocation, alt.originalMapQuery),
       category: alt.category || undefined,
@@ -213,8 +216,8 @@ function draftToActivity(draft: ActivityDraft): Activity {
       bookingStatus: alt.bookingStatus || undefined,
       confirmationCode: alt.confirmationCode.trim() || undefined,
       costNote: alt.costNote.trim() || undefined,
-      summary: alt.summary.trim(),
-      details: parseDetailsText(alt.detailsText),
+      summary,
+      details,
       links: alt.links && alt.links.length > 0 ? alt.links : undefined,
     };
   });
@@ -225,20 +228,25 @@ function draftToActivity(draft: ActivityDraft): Activity {
       ? draft.activeAlternativeId
       : undefined;
 
+  const location = draft.location.trim() || undefined;
+  const details = parseDetailsText(draft.detailsText);
+  const title = draft.title.trim();
+  const summary = draft.summary.trim() || details?.[0] || location || title;
+
   return {
     id: draft.id,
     time: draft.time.trim(),
     endTime: draft.endTime.trim() || undefined,
-    title: draft.title.trim(),
-    location: draft.location.trim() || undefined,
+    title,
+    location,
     mapQuery: resolveNextMapQuery(draft.location, draft.originalLocation, draft.originalMapQuery),
     category: draft.category,
     transportMode: draft.transportMode,
     bookingStatus: draft.bookingStatus || undefined,
     confirmationCode: draft.confirmationCode.trim() || undefined,
     costNote: draft.costNote.trim() || undefined,
-    summary: draft.summary.trim(),
-    details: parseDetailsText(draft.detailsText),
+    summary,
+    details,
     links: draft.links && draft.links.length > 0 ? draft.links : undefined,
     completed: draft.completed ?? false,
     planLabel: hasAlts ? draft.planLabel.trim() || undefined : undefined,

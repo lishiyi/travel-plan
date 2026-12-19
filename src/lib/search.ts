@@ -350,23 +350,44 @@ function buildEmptyQueryResults(
       }
 
       for (const meal of day.meals) {
-        if (!meal.confirmationCode?.trim()) continue;
-        results.push({
-          id: `meal-${day.dayNumber}-${meal.id}`,
-          category: 'meal',
-          groupLabel: '行程与餐饮确认码',
-          title: meal.title,
-          subtitle: `Day ${day.dayNumber} · ${MEAL_TYPE_LABEL[meal.type]}${meal.time ? ` ${meal.time}` : ''}`,
-          badge: '餐饮预订',
-          confirmationCode: meal.confirmationCode,
-          score: 92 - day.dayNumber,
-          target: {
-            tab: 'itinerary',
-            dayNumber: day.dayNumber,
-            section: 'meals',
-            itemId: meal.id,
-          },
-        });
+        if (meal.confirmationCode?.trim()) {
+          results.push({
+            id: `meal-${day.dayNumber}-${meal.id}`,
+            category: 'meal',
+            groupLabel: '行程与餐饮确认码',
+            title: meal.title,
+            subtitle: `Day ${day.dayNumber} · ${MEAL_TYPE_LABEL[meal.type]}${meal.time ? ` ${meal.time}` : ''}`,
+            badge: '餐饮预订',
+            confirmationCode: meal.confirmationCode,
+            score: 92 - day.dayNumber,
+            target: {
+              tab: 'itinerary',
+              dayNumber: day.dayNumber,
+              section: 'meals',
+              itemId: meal.id,
+            },
+          });
+        }
+
+        for (const [optIdx, opt] of (meal.options ?? []).entries()) {
+          if (!opt.confirmationCode?.trim()) continue;
+          results.push({
+            id: `meal-opt-${day.dayNumber}-${meal.id}-${optIdx}`,
+            category: 'meal',
+            groupLabel: '行程与餐饮确认码',
+            title: opt.name,
+            subtitle: `Day ${day.dayNumber} · ${MEAL_TYPE_LABEL[meal.type]}${meal.time ? ` ${meal.time}` : ''} · 备选餐厅`,
+            badge: '备选预订',
+            confirmationCode: opt.confirmationCode,
+            score: 88 - day.dayNumber,
+            target: {
+              tab: 'itinerary',
+              dayNumber: day.dayNumber,
+              section: 'meals',
+              itemId: meal.id,
+            },
+          });
+        }
       }
     }
 
@@ -537,6 +558,24 @@ function buildEmptyQueryResults(
             badge: '重要',
             score: 120,
             target: { tab: 'checklists', subTab: 'preTrip', itemId: item.id },
+          });
+        }
+      }
+    }
+
+    for (const sec of trip.checklists.packing) {
+      for (const item of sec.items) {
+        if (item.priority === 'critical' && !item.checked) {
+          results.push({
+            id: `chk-packing-${item.id}`,
+            category: 'checklist',
+            groupLabel: '未完成必带打包项',
+            title: item.text,
+            subtitle: `打包清单 · ${sec.title}`,
+            snippet: item.note ? truncateSnippet(item.note) : undefined,
+            badge: '必带',
+            score: 112,
+            target: { tab: 'checklists', subTab: 'packing', itemId: item.id },
           });
         }
       }
@@ -894,10 +933,13 @@ export function searchTrip(
       const optionTexts = (meal.options ?? []).map(
         (opt) => `备选餐厅：${opt.name}${opt.description ? ` — ${opt.description}` : ''}`
       );
+      const optionCodes = (meal.options ?? [])
+        .map((o) => o.confirmationCode?.trim())
+        .filter((c): c is string => Boolean(c));
       const mealScore = scoreMatch(
         tokens,
         {
-          codeFields: [meal.confirmationCode],
+          codeFields: [meal.confirmationCode, ...optionCodes],
           titleFields: [meal.title, ...(meal.options ?? []).map((o) => o.name)],
           bodyFields: [
             dayTag,
@@ -908,13 +950,23 @@ export function searchTrip(
             meal.address,
             meal.notes,
             meal.priceRange,
-            ...(meal.options ?? []).flatMap((o) => [o.description, o.priceRange]),
+            ...(meal.options ?? []).flatMap((o) => [
+              o.description,
+              o.priceRange,
+              o.bookedUnder,
+              o.address,
+              o.dressCode,
+              o.notes,
+            ]),
           ],
         },
         'meal',
         meal.status === 'confirmed' ? 2 : 0
       );
       if (mealScore !== null) {
+        const matchedOptionCode = optionCodes.find((code) =>
+          tokens.some((tok) => code.toLowerCase().includes(tok))
+        );
         allMatches.push({
           id: `meal-${day.dayNumber}-${meal.id}`,
           category: 'meal',
@@ -932,7 +984,7 @@ export function searchTrip(
               : meal.options?.length
                 ? `${meal.options.length} 家备选`
                 : undefined,
-          confirmationCode: meal.confirmationCode || undefined,
+          confirmationCode: matchedOptionCode || meal.confirmationCode || optionCodes[0] || undefined,
           score: mealScore,
           target: {
             tab: 'itinerary',

@@ -30,5 +30,6 @@ pnpm-debug.log*
 !.env.example
 *.trip.json
 *.enc.json
+*.travel-backup.json
 private-trips/
 local-data/

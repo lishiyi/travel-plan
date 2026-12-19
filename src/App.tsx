@@ -111,7 +111,11 @@ const AppShell: React.FC = () => {
   }
 
   return (
-    <div className="min-h-dvh w-full max-w-lg mx-auto relative flex flex-col bg-[var(--surface-canvas)]">
+    <div
+      className={`min-h-dvh w-full max-w-lg mx-auto relative flex flex-col bg-[var(--surface-canvas)] ${
+        pendingUpdate ? 'has-update-banner' : ''
+      }`}
+    >
       {/* Solid opaque top edge shield for iOS Standalone PWA (suppresses system progressive blur) */}
       <div
         aria-hidden="true"

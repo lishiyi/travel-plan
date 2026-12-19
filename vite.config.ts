@@ -1,10 +1,19 @@
 import { createHash } from 'node:crypto';
-import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { execSync } from 'node:child_process';
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
+
+const CORE_CJK_CMAPS = [
+  'UniGB-UTF16-H.bcmap',
+  'Adobe-GB1-UCS2.bcmap',
+  'UniCNS-UTF16-H.bcmap',
+  'Adobe-CNS1-UCS2.bcmap',
+  'UniJIS-UTF16-H.bcmap',
+  'Adobe-Japan1-UCS2.bcmap',
+];
 
 function getBuildId(): string {
   try {
@@ -50,6 +59,7 @@ function collectDistAssets(outDir: string): string[] {
     'index.html',
     'manifest.webmanifest',
   ]);
+  const coreCmapSet = new Set(CORE_CJK_CMAPS.map((name) => `pdfjs-cmaps/${name}`));
 
   const walk = (dir: string) => {
     let entries: string[];
@@ -67,6 +77,14 @@ function collectDistAssets(outDir: string): string[] {
       } else {
         const rel = relative(outDir, fullPath).replace(/\\/g, '/');
         if (excludedRootFiles.has(rel) || rel.endsWith('.map')) continue;
+        // Avoid precaching all 169 pdfjs cmaps during SW install; precache core CJK UTF16/UCS2 cmaps
+        // and let remaining cmaps cache on-demand (Cache-First) in TP_MEDIA_CACHE.
+        if (rel.startsWith('pdfjs-cmaps/')) {
+          if (coreCmapSet.has(rel)) {
+            assets.push(rel);
+          }
+          continue;
+        }
         if (
           rel.startsWith('assets/') ||
           /\.(js|mjs|css|png|webp|avif|svg|jpg|jpeg|ico|woff2?|ttf|otf|wasm)$/i.test(entry)
@@ -86,13 +104,42 @@ const APP_BUILD_ID = getBuildId();
 function emitPwaArtifactsPlugin(base: string): Plugin {
   let outDir = 'dist';
   let publicDir = 'public';
+  const cmapsSrcDir = resolve('node_modules/pdfjs-dist/cmaps');
   return {
     name: 'emit-pwa-artifacts',
     configResolved(config) {
       outDir = config.build.outDir;
       publicDir = config.publicDir;
     },
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const urlPath = req.url?.split('?')[0] ?? '';
+        const prefix = `${base.endsWith('/') ? base : `${base}/`}pdfjs-cmaps/`;
+        if (!urlPath.startsWith(prefix)) {
+          next();
+          return;
+        }
+        const relFile = urlPath.slice(prefix.length);
+        if (!relFile || relFile.includes('..') || relFile.includes('/')) {
+          next();
+          return;
+        }
+        const filePath = join(cmapsSrcDir, relFile);
+        if (existsSync(filePath)) {
+          res.setHeader('Content-Type', 'application/octet-stream');
+          res.end(readFileSync(filePath));
+          return;
+        }
+        next();
+      });
+    },
     closeBundle() {
+      // Bundle pdfjs-dist cmaps so CJK PDF vouchers render cleanly offline without CDN requests
+      if (existsSync(cmapsSrcDir)) {
+        const cmapsDestDir = resolve(outDir, 'pdfjs-cmaps');
+        cpSync(cmapsSrcDir, cmapsDestDir, { recursive: true });
+      }
+
       const versionManifest = {
         buildId: APP_BUILD_ID,
         builtAt: new Date().toISOString(),

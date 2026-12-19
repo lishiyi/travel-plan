@@ -400,6 +400,7 @@ export async function syncWorkspaceWithGitHub(
   options?: {
     passphrase?: string;
     resolutions?: Record<string, ConflictResolutionChoice>;
+    expectedConflictShas?: Record<string, string>;
     onProgress?: (stage: string) => void;
   }
 ): Promise<WorkspaceSyncResult> {
@@ -424,12 +425,14 @@ async function runWorkspaceSyncLocked(
   options?: {
     passphrase?: string;
     resolutions?: Record<string, ConflictResolutionChoice>;
+    expectedConflictShas?: Record<string, string>;
     onProgress?: (stage: string) => void;
   }
 ): Promise<WorkspaceSyncResult> {
   const onProgress = options?.onProgress;
   const passphrase = options?.passphrase?.trim() || undefined;
   const resolutions = options?.resolutions;
+  const expectedConflictShas = options?.expectedConflictShas;
 
   // Flush any pending UI IndexedDB writes before taking start snapshots
   await waitForPendingTripWrites();
@@ -876,7 +879,11 @@ async function runWorkspaceSyncLocked(
         baseTrip
       );
       const choice = resolutions?.[tripId];
-      if (!choice) {
+      const expectedSha = expectedConflictShas?.[tripId];
+      const remoteMovedSinceReview = Boolean(
+        choice && expectedSha && remote.sha && remote.sha !== expectedSha
+      );
+      if (!choice || remoteMovedSinceReview) {
         conflicts.push({
           tripId,
           title: local.title || remote.trip.title,
@@ -889,6 +896,7 @@ async function runWorkspaceSyncLocked(
           remoteTrip: remote.trip,
           mergedTrip: smart.mergedTrip,
           remotePath: remote.path,
+          remoteSha: remote.sha,
         });
       } else {
         resolvedMerges.set(tripId, { choice, mergedTrip: smart.mergedTrip });
@@ -1423,7 +1431,10 @@ async function runWorkspaceSyncLocked(
     downloadedBlobs++;
   }
 
-  // 4c. Enforce plaintext -> encrypted migration for referenced blobs AND delete unreferenced plaintext orphan blobs
+  // 4c. Enforce plaintext -> encrypted migration for referenced blobs AND delete unreferenced orphan blobs
+  // Never prune remote orphan blobs if any remote trip file could not be read/parsed (it might reference them).
+  const canSafelyPruneOrphanBlobs = unwritableRemotePaths.size === 0;
+
   if (config.encryptBeforePush) {
     const allBlobKeysToCheck = new Set<string>([
       ...referencedKeys,
@@ -1439,25 +1450,26 @@ async function runWorkspaceSyncLocked(
         remoteMeta && (!remoteMeta.encrypted || !remoteMeta.path.endsWith('.enc.json'))
       );
 
-      if (!metaIsPlaintext && plaintextFiles.length === 0) {
-        continue;
-      }
-
       if (!isReferenced) {
-        // Unreferenced orphan plaintext blob (e.g. deleted voucher/QR/passport): delete from remote & manifest
+        if (!canSafelyPruneOrphanBlobs) continue;
+        // Unreferenced orphan blob (plaintext or encrypted): delete from remote & manifest
         const deletedPaths = new Set<string>();
-        if (metaIsPlaintext && remoteMeta) {
+        if (remoteMeta) {
           const oldFile = remoteBlobFileByPath.get(remoteMeta.path);
           if (oldFile) {
             await deleteGitHubFile(
               config,
               remoteMeta.path,
-              buildCommitMessage(`sync: remove orphan plaintext voucher ${blobKey}`),
+              buildCommitMessage(
+                metaIsPlaintext
+                  ? `sync: remove orphan plaintext voucher ${blobKey}`
+                  : `sync: remove orphan voucher ${blobKey}`
+              ),
               oldFile.sha
             );
             remoteBlobFileByPath.delete(remoteMeta.path);
             deletedPaths.add(remoteMeta.path);
-            migratedPlaintextCount++;
+            if (metaIsPlaintext) migratedPlaintextCount++;
             manifestDirty = true;
           }
           delete nextManifestBlobs[blobKey];
@@ -1478,6 +1490,10 @@ async function runWorkspaceSyncLocked(
           migratedPlaintextCount++;
           manifestDirty = true;
         }
+        continue;
+      }
+
+      if (!metaIsPlaintext && plaintextFiles.length === 0) {
         continue;
       }
 
@@ -1535,6 +1551,45 @@ async function runWorkspaceSyncLocked(
           migratedPlaintextCount++;
           manifestDirty = true;
         }
+      }
+    }
+  } else if (canSafelyPruneOrphanBlobs) {
+    // Plaintext sync mode: reclaim unreferenced orphan blobs from remote blobs/ & manifest
+    const allBlobKeysToCheck = new Set<string>([
+      ...remoteBlobByKey.keys(),
+      ...Object.keys(nextManifestBlobs),
+    ]);
+    for (const blobKey of allBlobKeysToCheck) {
+      if (referencedKeys.has(blobKey)) continue;
+      const remoteMeta = remoteBlobByKey.get(blobKey);
+      const deletedPaths = new Set<string>();
+      if (remoteMeta) {
+        const oldFile = remoteBlobFileByPath.get(remoteMeta.path);
+        if (oldFile) {
+          await deleteGitHubFile(
+            config,
+            remoteMeta.path,
+            buildCommitMessage(`sync: remove orphan voucher ${blobKey}`),
+            oldFile.sha
+          );
+          remoteBlobFileByPath.delete(remoteMeta.path);
+          deletedPaths.add(remoteMeta.path);
+        }
+        delete nextManifestBlobs[blobKey];
+        remoteBlobByKey.delete(blobKey);
+        manifestDirty = true;
+      }
+      for (const extra of remotePlaintextBlobFilesByKey.get(blobKey) ?? []) {
+        if (deletedPaths.has(extra.path) || !remoteBlobFileByPath.has(extra.path)) continue;
+        await deleteGitHubFile(
+          config,
+          extra.path,
+          buildCommitMessage(`sync: remove orphan voucher ${blobKey}`),
+          extra.sha
+        );
+        remoteBlobFileByPath.delete(extra.path);
+        deletedPaths.add(extra.path);
+        manifestDirty = true;
       }
     }
   }

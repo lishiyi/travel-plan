@@ -845,6 +845,38 @@ export async function triggerServiceWorkerUpdate(): Promise<void> {
   }
 }
 
+export interface PrewarmDeltaResult {
+  ok: boolean;
+  timedOut: boolean;
+  failedChunks: number;
+  shellCommitted: boolean;
+}
+
+async function getActiveServiceWorker(): Promise<ServiceWorker | null> {
+  if (!('serviceWorker' in navigator)) return null;
+  if (navigator.serviceWorker.controller) {
+    return navigator.serviceWorker.controller;
+  }
+  try {
+    const reg = await navigator.serviceWorker.getRegistration();
+    return reg?.active ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function triggerCurrentBuildCacheSelfHeal(): Promise<void> {
+  if (import.meta.env.DEV) return;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+  const target = await getActiveServiceWorker();
+  if (!target) return;
+  try {
+    target.postMessage({ type: 'CLIENT_BUILD_ACTIVE', buildId: __APP_BUILD_ID__ });
+  } catch {
+    // Ignore transient postMessage failures
+  }
+}
+
 export async function checkForDeltaUpdate(): Promise<VersionManifest | null> {
   if (import.meta.env.DEV) return null;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return null;
@@ -859,7 +891,12 @@ export async function checkForDeltaUpdate(): Promise<VersionManifest | null> {
     const res = await fetch(versionUrl.toString(), { cache: 'no-store' });
     if (!res.ok) return null;
     const remote = (await res.json()) as VersionManifest;
-    if (!remote?.buildId || remote.buildId === __APP_BUILD_ID__) {
+    if (!remote?.buildId) {
+      return null;
+    }
+    if (remote.buildId === __APP_BUILD_ID__) {
+      // Self-heal any lazy chunks that may have failed during initial offline/flaky install
+      void triggerCurrentBuildCacheSelfHeal();
       return null;
     }
     return remote;
@@ -868,31 +905,48 @@ export async function checkForDeltaUpdate(): Promise<VersionManifest | null> {
   }
 }
 
-export async function prewarmDeltaInServiceWorker(manifest: VersionManifest, timeoutMs = 1500): Promise<void> {
-  if (!('serviceWorker' in navigator)) return;
-  let target = navigator.serviceWorker.controller;
-  if (!target) {
-    try {
-      const reg = await navigator.serviceWorker.getRegistration();
-      target = reg?.active ?? null;
-    } catch {
-      target = null;
-    }
+export async function prewarmDeltaInServiceWorker(
+  manifest: VersionManifest,
+  timeoutMs = 12_000
+): Promise<PrewarmDeltaResult> {
+  if (!('serviceWorker' in navigator)) {
+    return { ok: true, timedOut: false, failedChunks: 0, shellCommitted: true };
   }
-  if (!target) return;
+  const target = await getActiveServiceWorker();
+  if (!target) {
+    return { ok: true, timedOut: false, failedChunks: 0, shellCommitted: true };
+  }
 
-  await new Promise<void>((resolve) => {
+  return new Promise<PrewarmDeltaResult>((resolve) => {
     const channel = new MessageChannel();
-    const timer = window.setTimeout(() => resolve(), timeoutMs);
-    channel.port1.onmessage = () => {
+    const timer = window.setTimeout(
+      () => resolve({ ok: false, timedOut: true, failedChunks: 1, shellCommitted: false }),
+      timeoutMs
+    );
+    channel.port1.onmessage = (event: MessageEvent) => {
       window.clearTimeout(timer);
-      resolve();
+      const summary = event.data?.summary as
+        | { failedChunks?: number; shellCommitted?: boolean }
+        | null
+        | undefined;
+      if (!summary || typeof summary !== 'object') {
+        resolve({ ok: false, timedOut: false, failedChunks: 1, shellCommitted: false });
+        return;
+      }
+      const failedChunks = typeof summary.failedChunks === 'number' ? summary.failedChunks : 0;
+      const shellCommitted = summary.shellCommitted !== false;
+      resolve({
+        ok: failedChunks === 0 && shellCommitted,
+        timedOut: false,
+        failedChunks,
+        shellCommitted,
+      });
     };
     try {
       target.postMessage({ type: 'SYNC_DELTA', payload: manifest }, [channel.port2]);
     } catch {
       window.clearTimeout(timer);
-      resolve();
+      resolve({ ok: false, timedOut: false, failedChunks: 1, shellCommitted: false });
     }
   });
 }

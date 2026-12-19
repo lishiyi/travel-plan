@@ -120,7 +120,11 @@ export interface Trip {
       id: string; type: MealType; title: string; status: MealStatus; time?: string; partySize?: number;
       confirmationCode?: string; bookedUnder?: string; address?: string; mapQuery?: string; phone?: string;
       dressCode?: string; priceRange?: string; notes?: string;
-      options?: Array<{ name: string; description: string; mapQuery?: string; priceRange?: string }>;
+      options?: Array<{
+        name: string; description: string; mapQuery?: string; priceRange?: string;
+        status?: MealStatus; confirmationCode?: string; address?: string; phone?: string;
+        dressCode?: string; bookedUnder?: string; partySize?: number; notes?: string;
+      }>;
     }>;
     hotelId?: string;
     dayNotes?: string;

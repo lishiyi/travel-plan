@@ -431,6 +431,7 @@ export interface TripConflictItem {
   remoteTrip: Trip;
   mergedTrip: Trip;
   remotePath: string;
+  remoteSha: string;
 }
 
 export interface WorkspaceSyncLocalMeta {

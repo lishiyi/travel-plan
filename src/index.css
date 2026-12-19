@@ -67,12 +67,14 @@ textarea,
   -webkit-tap-highlight-color: transparent;
 }
 
-/* Prevent iOS Safari / Standalone auto-zoom on focused form controls */
-@media (max-width: 768px) {
-  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
-  select,
-  textarea {
-    font-size: 16px;
+/* Prevent iOS Safari / Standalone auto-zoom on focused form controls without overriding Tailwind text-xl/text-2xl */
+@layer base {
+  @media (max-width: 768px) {
+    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+    select,
+    textarea {
+      font-size: 16px;
+    }
   }
 }
 
@@ -99,6 +101,10 @@ html[data-standalone="true"] {
 
 .safe-top {
   padding-top: calc(env(safe-area-inset-top, 0px) + var(--safe-top-extra));
+}
+
+.has-update-banner main .safe-top {
+  padding-top: 0.75rem;
 }
 
 .standalone-top-shield {

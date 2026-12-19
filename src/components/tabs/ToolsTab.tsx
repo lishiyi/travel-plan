@@ -352,13 +352,21 @@ export const ToolsTab: React.FC = () => {
   };
 
   const openEditExpense = (exp: TripExpense) => {
+    const expectedAutoBase =
+      Math.round(convertCurrency(exp.amount, exp.currency, baseCurrency, rates, baseCurrency) * 100) /
+      100;
+    const hasCustomBase =
+      exp.currency !== baseCurrency &&
+      Number.isFinite(exp.amountInBase) &&
+      Math.abs(exp.amountInBase - expectedAutoBase) > 0.02;
+
     setEditingExpenseId(exp.id);
     setExpTitle(exp.title);
     setExpCategory(exp.category);
     setExpAmount(String(exp.amount));
     setExpCurrency(exp.currency);
-    setExpManualBase(true);
-    setExpBaseOverride(String(exp.amountInBase));
+    setExpManualBase(hasCustomBase);
+    setExpBaseOverride(hasCustomBase ? String(exp.amountInBase) : '');
     setExpDay(exp.dayNumber ?? 1);
     setExpStatus(exp.status);
     setExpMethod(exp.paymentMethod ?? 'card');
@@ -1529,7 +1537,13 @@ export const ToolsTab: React.FC = () => {
                 step="any"
                 required
                 value={expAmount}
-                onChange={(e) => setExpAmount(e.target.value)}
+                onChange={(e) => {
+                  setExpAmount(e.target.value);
+                  if (expManualBase) {
+                    setExpManualBase(false);
+                    setExpBaseOverride('');
+                  }
+                }}
                 placeholder="0"
                 className="w-full min-h-[48px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-xl font-bold tabular-nums outline-none focus:border-[var(--accent-btn)]"
               />
@@ -1540,7 +1554,13 @@ export const ToolsTab: React.FC = () => {
               </label>
               <select
                 value={expCurrency}
-                onChange={(e) => setExpCurrency(e.target.value)}
+                onChange={(e) => {
+                  setExpCurrency(e.target.value);
+                  if (expManualBase) {
+                    setExpManualBase(false);
+                    setExpBaseOverride('');
+                  }
+                }}
                 className="min-h-[48px] px-3 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/10 dark:border-white/10 text-[16px] font-bold outline-none"
               >
                 {availableCurrencies.map((c) => (

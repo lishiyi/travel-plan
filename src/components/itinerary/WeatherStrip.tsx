@@ -15,6 +15,7 @@ import {
   WifiOff,
 } from 'lucide-react';
 import type { Activity, TripCoordinates } from '../../types/trip';
+import { resolveActivityView } from '../../lib/itinerary';
 import {
   fetchAndCacheTripWeather,
   formatWeatherCacheAge,
@@ -214,16 +215,25 @@ export const WeatherStrip: React.FC<WeatherStripProps> = ({
     setCityError('');
     setLoading(true);
     try {
+      const isDefaultMatch =
+        Boolean(defaultQuery.trim()) &&
+        trimmed.toLowerCase() === defaultQuery.trim().toLowerCase();
       const next = await fetchAndCacheTripWeather({
         tripId,
         destination,
         timezone,
-        customQuery: trimmed,
+        coordinates: isDefaultMatch ? coordinates : undefined,
+        customQuery: isDefaultMatch ? undefined : trimmed,
       });
       if (mountedRef.current) {
         setCache(next);
         setCitySheetOpen(false);
-        onNotify?.(`已切换天气城市为「${next.resolvedName}」`, 'success');
+        onNotify?.(
+          isDefaultMatch
+            ? `已更新默认城市「${next.resolvedName}」天气缓存`
+            : `已切换天气城市为「${next.resolvedName}」`,
+          'success'
+        );
       }
     } catch (err) {
       if (mountedRef.current) {
@@ -273,7 +283,9 @@ export const WeatherStrip: React.FC<WeatherStripProps> = ({
   const WeatherIcon = visual ? WEATHER_ICON_MAP[visual.iconName] : CloudSun;
   const iconToneCls = visual ? WEATHER_ICON_COLOR[visual.iconName] : 'text-[var(--accent-text)]';
   const displayCity = cache?.resolvedName || defaultQuery || destination;
-  const isCustomCity = Boolean(cache?.query && cache.query.trim() !== defaultQuery);
+  const isCustomCity = Boolean(
+    cache?.isCustomQuery || (cache?.query && cache.query.trim() !== defaultQuery)
+  );
 
   // Rainy Plan B linkage analysis
   const rainyPlanState = useMemo(() => {
@@ -288,6 +300,14 @@ export const WeatherStrip: React.FC<WeatherStripProps> = ({
 
     const rainyMatches: RainyAlternativeMatch[] = [];
     for (const act of activitiesWithAlts) {
+      const activeView = resolveActivityView(act);
+      // Skip if the currently active plan (primary or already-selected alternative) is already rain/indoor safe
+      const activeIsRainSafe =
+        RAIN_ALT_KEYWORD_RE.test(activeView.activeLabel) ||
+        RAIN_ALT_KEYWORD_RE.test(activeView.title) ||
+        Boolean(act.planLabel && !activeView.isUsingAlternative && RAIN_ALT_KEYWORD_RE.test(act.planLabel));
+      if (activeIsRainSafe) continue;
+
       const alts = act.alternatives ?? [];
       const rainAlt = alts.find(
         (alt) => RAIN_ALT_KEYWORD_RE.test(alt.label) || RAIN_ALT_KEYWORD_RE.test(alt.title)

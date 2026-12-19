@@ -80,8 +80,27 @@ function isImmutableChunk(url) {
 function isPersistentMedia(url) {
   return (
     /\/icons\/.+\.(?:png|webp|avif|svg|ico)$/i.test(url.pathname) ||
-    /\.(?:png|webp|avif|jpg|jpeg|gif|svg|ico|woff2?|ttf|otf|ogg|m4a)$/i.test(url.pathname)
+    /\/pdfjs-cmaps\/.+\.bcmap$/i.test(url.pathname) ||
+    /\.(?:png|webp|avif|jpg|jpeg|gif|svg|ico|woff2?|ttf|otf|ogg|m4a|bcmap)$/i.test(url.pathname)
   );
+}
+
+function extractEntryAssetUrlsFromHtml(html, originBase) {
+  const urls = new Set();
+  if (!html) return urls;
+  const assetRegex = /(?:src|href)="([^"]*\/assets\/[^"]+\.(?:m?js|css))"/g;
+  let match;
+  while ((match = assetRegex.exec(html)) !== null) {
+    try {
+      const assetUrl = new URL(match[1], originBase);
+      if (assetUrl.origin === self.location.origin) {
+        urls.add(assetUrl.toString());
+      }
+    } catch {
+      // Ignore malformed URLs
+    }
+  }
+  return urls;
 }
 
 async function readBuildGenerations(metaCache) {
@@ -184,6 +203,16 @@ function runSerializedMaintenance(task) {
   return next;
 }
 
+async function hasMissingGenerationChunks(chunkCache, entry) {
+  if (!entry || !entry.shellCached || !Array.isArray(entry.assets) || entry.assets.length === 0) {
+    return true;
+  }
+  const checks = await Promise.all(
+    entry.assets.map(async (url) => Boolean(await chunkCache.match(url)))
+  );
+  return checks.some((ok) => !ok);
+}
+
 async function handleClientBuildActiveUnlocked(buildId) {
   if (typeof buildId !== 'string' || !buildId.trim()) return 0;
   const normalizedId = buildId.trim();
@@ -191,10 +220,10 @@ async function handleClientBuildActiveUnlocked(buildId) {
   const chunkCache = await caches.open(TP_CHUNKS_CACHE);
   let state = await readBuildGenerations(metaCache);
 
-  // Self-heal cold launches that received a newer HTML shell via Network-First without running SYNC_DELTA:
-  // proactively pre-warm all lazy chunks (Vault/Tools/Trips/pdf.worker) & media for this build.
+  // Self-heal cold launches OR partial installs where any lazy chunk is missing from TP_CHUNKS_CACHE
   const currentGen = state.generations[normalizedId];
-  if (!currentGen || !currentGen.shellCached || !Array.isArray(currentGen.assets) || currentGen.assets.length === 0) {
+  const needsHeal = await hasMissingGenerationChunks(chunkCache, currentGen);
+  if (needsHeal) {
     try {
       await syncDeltaUpdateUnlocked({ buildId: normalizedId, base: getBasePath() });
       state = await readBuildGenerations(metaCache);
@@ -226,12 +255,13 @@ async function precacheShellAndAssets(manifest, basePath) {
   const expectedMediaUrls = new Set();
   let warmedChunks = 0;
   let failedChunks = 0;
+  let failedEntryChunks = 0;
 
-  // 1. Pre-warm app shell (index.html, base root, and manifest.webmanifest)
+  // 1. Fetch new app shell into memory first (DO NOT overwrite TP_SHELL_CACHE until chunks are cached!)
+  const shellUrl = new URL('index.html', originBase).toString();
+  let fetchedShellRes = null;
   let shellHtml = '';
-  let shellCached = false;
   try {
-    const shellUrl = new URL('index.html', originBase).toString();
     const fetchUrl =
       manifest && manifest.buildId
         ? `${shellUrl}?v=${encodeURIComponent(manifest.buildId)}`
@@ -239,9 +269,7 @@ async function precacheShellAndAssets(manifest, basePath) {
     const shellRes = await fetch(fetchUrl, { cache: 'no-store' });
     if (shellRes.ok) {
       shellHtml = await shellRes.clone().text();
-      await shellCache.put(shellUrl, shellRes.clone());
-      await shellCache.put(originBase, shellRes);
-      shellCached = true;
+      fetchedShellRes = shellRes;
     }
   } catch {
     // Offline install/sync fallback safe
@@ -257,7 +285,12 @@ async function precacheShellAndAssets(manifest, basePath) {
     // Offline fallback safe
   }
 
-  // 2. Collect full static asset list from version.json (plus HTML fallback)
+  // 2. Collect full static asset list from version.json + entry assets from index.html
+  const entryAssetUrls = extractEntryAssetUrlsFromHtml(shellHtml, originBase);
+  for (const url of entryAssetUrls) {
+    expectedChunkUrls.add(url);
+  }
+
   const manifestAssets = Array.isArray(manifest && manifest.assets) ? manifest.assets : [];
   for (const relPath of manifestAssets) {
     if (typeof relPath !== 'string' || !relPath.trim()) continue;
@@ -272,23 +305,7 @@ async function precacheShellAndAssets(manifest, basePath) {
     }
   }
 
-  // Belt-and-suspenders fallback: extract entry assets from index.html if version.json lacks assets[]
-  if (shellHtml) {
-    const assetRegex = /(?:src|href)="([^"]*\/assets\/[^"]+\.(?:m?js|css))"/g;
-    let match;
-    while ((match = assetRegex.exec(shellHtml)) !== null) {
-      try {
-        const assetUrl = new URL(match[1], originBase);
-        if (assetUrl.origin === self.location.origin) {
-          expectedChunkUrls.add(assetUrl.toString());
-        }
-      } catch {
-        // Ignore malformed URLs
-      }
-    }
-  }
-
-  // 3. Pre-warm all missing chunks (including lazy tabs, pdfjs & .mjs worker)
+  // 3. Pre-warm all missing chunks FIRST (including lazy tabs, pdfjs & .mjs worker)
   await Promise.all(
     Array.from(expectedChunkUrls).map(async (chunkUrl) => {
       try {
@@ -300,15 +317,17 @@ async function precacheShellAndAssets(manifest, basePath) {
             warmedChunks += 1;
           } else {
             failedChunks += 1;
+            if (entryAssetUrls.has(chunkUrl)) failedEntryChunks += 1;
           }
         }
       } catch {
         failedChunks += 1;
+        if (entryAssetUrls.has(chunkUrl)) failedEntryChunks += 1;
       }
     })
   );
 
-  // 4. Pre-warm any missing static media assets listed in version.json
+  // 4. Pre-warm any missing static media assets (icons & core CJK PDF cmaps)
   await Promise.all(
     Array.from(expectedMediaUrls).map(async (mediaUrl) => {
       try {
@@ -325,7 +344,21 @@ async function precacheShellAndAssets(manifest, basePath) {
     })
   );
 
-  // 5. Record this build's asset manifest into the two-generation retention table.
+  // 5. Atomically commit HTML shell ONLY when all chunks are cached (or on cold first-install
+  //    when no previous shell exists and every entry asset succeeded) to prevent torn caches.
+  let shellCommitted = false;
+  if (fetchedShellRes) {
+    const existingShell = (await shellCache.match(shellUrl)) || (await shellCache.match(originBase));
+    const canCommitShell =
+      failedChunks === 0 || (!existingShell && failedEntryChunks === 0);
+    if (canCommitShell) {
+      await shellCache.put(shellUrl, fetchedShellRes.clone());
+      await shellCache.put(originBase, fetchedShellRes);
+      shellCommitted = true;
+    }
+  }
+
+  // 6. Record this build's asset manifest into the two-generation retention table.
   // Do NOT delete older chunks during install/SYNC_DELTA; pruning only runs after a client
   // confirms it has booted on a cached build (CLIENT_BUILD_ACTIVE), keeping at least 2 generations.
   const prunedChunks = 0;
@@ -339,10 +372,10 @@ async function precacheShellAndAssets(manifest, basePath) {
       const state = await readBuildGenerations(metaCache);
       state.generations[buildId] = {
         assets: Array.from(expectedChunkUrls),
-        shellCached,
+        shellCached: shellCommitted,
         updatedAt: Date.now(),
       };
-      if (shellCached) {
+      if (shellCommitted) {
         state.latestBuildId = buildId;
       }
       await writeBuildGenerations(metaCache, state);
@@ -351,7 +384,7 @@ async function precacheShellAndAssets(manifest, basePath) {
     }
   }
 
-  return { warmedChunks, prunedChunks };
+  return { warmedChunks, prunedChunks, failedChunks, shellCommitted };
 }
 
 self.addEventListener('install', (event) => {
@@ -387,12 +420,13 @@ self.addEventListener('activate', (event) => {
 
 async function handleNavigation(request) {
   const basePath = getBasePath();
-  const shellUrl = new URL('index.html', self.location.origin + basePath).toString();
+  const originBase = self.location.origin + basePath;
+  const shellUrl = new URL('index.html', originBase).toString();
   const shellCache = await caches.open(TP_SHELL_CACHE);
 
   const cached =
     (await shellCache.match(shellUrl)) ||
-    (await shellCache.match(self.location.origin + basePath)) ||
+    (await shellCache.match(originBase)) ||
     (await shellCache.match(request));
 
   try {
@@ -401,8 +435,47 @@ async function handleNavigation(request) {
       ? await fetchWithTimeout(request, { cache: 'no-cache' }, NETWORK_TIMEOUT_MS)
       : await fetch(request, { cache: 'no-cache' });
     if (networkRes && networkRes.ok) {
-      await shellCache.put(shellUrl, networkRes.clone());
-      await shellCache.put(self.location.origin + basePath, networkRes.clone());
+      const html = await networkRes.clone().text();
+      const entryAssetUrls = Array.from(extractEntryAssetUrlsFromHtml(html, originBase));
+
+      if (entryAssetUrls.length === 0) {
+        await shellCache.put(shellUrl, networkRes.clone());
+        await shellCache.put(originBase, networkRes.clone());
+        return networkRes;
+      }
+
+      // Ensure every entry JS/CSS referenced by the new HTML is cached BEFORE overwriting shell cache
+      const chunkCache = await caches.open(TP_CHUNKS_CACHE);
+      let allEntriesReady = true;
+      await Promise.all(
+        entryAssetUrls.map(async (assetUrl) => {
+          try {
+            const existing = await chunkCache.match(assetUrl);
+            if (existing) return;
+            const res = cached
+              ? await fetchWithTimeout(assetUrl, { cache: 'default' }, 4000)
+              : await fetch(assetUrl, { cache: 'default' });
+            if (res && res.ok) {
+              await chunkCache.put(assetUrl, res);
+            } else {
+              allEntriesReady = false;
+            }
+          } catch {
+            allEntriesReady = false;
+          }
+        })
+      );
+
+      if (allEntriesReady) {
+        await shellCache.put(shellUrl, networkRes.clone());
+        await shellCache.put(originBase, networkRes.clone());
+        return networkRes;
+      }
+
+      // New shell's entry chunks failed on weak Wi-Fi: preserve working cached shell if available
+      if (cached) {
+        return cached;
+      }
       return networkRes;
     }
   } catch {
@@ -462,7 +535,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Tier 1: Navigation / HTML shell -> Network-First with 2.5s timeout fallback
+  // Tier 1: Navigation / HTML shell -> Network-First with atomic entry-chunk guard
   if (request.mode === 'navigate' || url.pathname.endsWith('/index.html')) {
     event.respondWith(handleNavigation(request));
     return;
@@ -474,7 +547,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Tier 3: Persistent media assets -> Cache-First forever (updated via SYNC_DELTA)
+  // Tier 3: Persistent media assets (icons & PDF cmaps) -> Cache-First forever
   if (isPersistentMedia(url)) {
     event.respondWith(handleCacheFirst(request, TP_MEDIA_CACHE));
     return;
@@ -542,7 +615,7 @@ async function syncDeltaUpdateUnlocked(payload) {
   ]);
 
   // 3. Pre-warm fresh shell, manifest, and ALL assets from version.json
-  const { warmedChunks, prunedChunks } = await precacheShellAndAssets(
+  const { warmedChunks, prunedChunks, failedChunks, shellCommitted } = await precacheShellAndAssets(
     effectiveManifest,
     normalizedBase
   );
@@ -560,6 +633,8 @@ async function syncDeltaUpdateUnlocked(payload) {
     removedMedia: removedMedia.length,
     warmedChunks,
     prunedChunks,
+    failedChunks,
+    shellCommitted,
   };
 }
 

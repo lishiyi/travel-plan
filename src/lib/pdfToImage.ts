@@ -87,8 +87,12 @@ export async function inspectPdfFile(file: File): Promise<PdfVoucherInspector> {
   let loadingTask: ReturnType<PdfJsModule['getDocument']>;
   let pdfDoc: Awaited<ReturnType<PdfJsModule['getDocument']>['promise']>;
   try {
+    const baseUrl = import.meta.env.BASE_URL || '/';
+    const normalizedBase = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
     loadingTask = pdfjsLib.getDocument({
       data: new Uint8Array(buffer),
+      cMapUrl: `${normalizedBase}pdfjs-cmaps/`,
+      cMapPacked: true,
       useSystemFonts: true,
     });
     pdfDoc = await loadingTask.promise;

@@ -31,7 +31,7 @@ import {
 } from 'lucide-react';
 import { useApp, type VaultFilterMode } from '../../context/AppContext';
 import type { VaultDocument, VaultFlight } from '../../types/trip';
-import { deleteBlob, getBlob, saveBlob } from '../../lib/db';
+import { deleteBlobIfUnreferenced, getBlob, saveBlob } from '../../lib/db';
 import {
   compressVoucherImage,
   formatByteSize,
@@ -391,9 +391,6 @@ export const VaultTab: React.FC = () => {
     if (target.kind === 'replace') {
       const existingDoc = documents.find((d) => d.id === target.docId);
       const oldBlobKey = existingDoc?.blobKey;
-      if (oldBlobKey) {
-        await deleteBlob(oldBlobKey).catch(() => {});
-      }
       updateActiveTrip((prev) => ({
         ...prev,
         vault: {
@@ -410,6 +407,9 @@ export const VaultTab: React.FC = () => {
           ),
         },
       }));
+      if (oldBlobKey && oldBlobKey !== blobKey) {
+        void deleteBlobIfUnreferenced(oldBlobKey).catch(() => {});
+      }
     } else {
       updateActiveTrip((prev) => ({
         ...prev,
@@ -586,9 +586,7 @@ export const VaultTab: React.FC = () => {
   };
 
   const handleDeleteDoc = async (doc: VaultDocument) => {
-    if (doc.blobKey) {
-      await deleteBlob(doc.blobKey).catch(() => {});
-    }
+    const oldBlobKey = doc.blobKey;
     updateActiveTrip((prev) => ({
       ...prev,
       vault: {
@@ -596,6 +594,9 @@ export const VaultTab: React.FC = () => {
         documents: prev.vault.documents.filter((d) => d.id !== doc.id),
       },
     }));
+    if (oldBlobKey) {
+      void deleteBlobIfUnreferenced(oldBlobKey).catch(() => {});
+    }
     showToast('已移除凭证条目');
   };
 

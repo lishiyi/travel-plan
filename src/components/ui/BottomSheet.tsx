@@ -88,7 +88,7 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
         }}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="animate-sheet-up w-full max-h-[88dvh] flex flex-col rounded-t-3xl bg-[#FFFFFF] dark:bg-[#161A22] border-t border-black/10 dark:border-white/10 shadow-2xl overflow-hidden">
+        <div className="animate-sheet-up w-full max-h-[88dvh] flex flex-col rounded-t-3xl bg-[#FFFFFF] dark:bg-[#161A22] border-t border-black/10 dark:border-white/10 shadow-2xl overflow-hidden safe-bottom">
           {/* Draggable Grabber + Title Header */}
           <div
             onTouchStart={handleTouchStart}
@@ -125,7 +125,7 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
             </div>
           </div>
 
-          <div className="overflow-y-auto px-5 py-4 safe-bottom">{children}</div>
+          <div className="overflow-y-auto px-5 py-4">{children}</div>
         </div>
       </div>
     </div>

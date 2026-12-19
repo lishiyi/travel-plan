@@ -190,6 +190,25 @@ export async function deleteBlob(key: string): Promise<void> {
   await waitForTx(tx, 'Failed to delete blob');
 }
 
+/**
+ * Deletes a voucher blob ONLY after pending trip writes finish and no trip in
+ * IndexedDB still references that blobKey (safe for duplicated trip copies).
+ */
+export async function deleteBlobIfUnreferenced(key: string): Promise<boolean> {
+  if (!key) return false;
+  await waitForPendingTripWrites();
+  const allTrips = await getAllTrips();
+  for (const trip of allTrips) {
+    for (const doc of trip.vault?.documents ?? []) {
+      if (doc.blobKey === key) {
+        return false;
+      }
+    }
+  }
+  await deleteBlob(key);
+  return true;
+}
+
 export async function getSyncBase(tripId: string): Promise<Trip | null> {
   if (!tripId) return null;
   const db = await openDB();

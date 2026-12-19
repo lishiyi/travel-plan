@@ -398,7 +398,8 @@ export const TripsTab: React.FC = () => {
 
   const executeWorkspaceSync = async (
     passphrase?: string,
-    resolutions?: Record<string, ConflictResolutionChoice>
+    resolutions?: Record<string, ConflictResolutionChoice>,
+    expectedConflictShas?: Record<string, string>
   ) => {
     if (!syncConfig.owner.trim() || !syncConfig.repo.trim() || !syncConfig.token.trim()) {
       setSyncOpen(true);
@@ -415,6 +416,7 @@ export const TripsTab: React.FC = () => {
       const result = await syncWorkspaceWithGitHub(syncConfig, {
         passphrase,
         resolutions,
+        expectedConflictShas,
         onProgress: (stage) => setWorkspaceProgress(stage),
       });
       await reloadFromStorage();
@@ -445,8 +447,16 @@ export const TripsTab: React.FC = () => {
         setWorkspacePassOpen(false);
         setConflictPassphrase(passphrase);
         setPendingConflicts(err.conflicts);
+        if (resolutions && Object.keys(resolutions).length > 0) {
+          showToast('远端在确认期间有新提交，已刷新最新冲突对比', 'default', { durationMs: 3600 });
+        }
         return;
       }
+      // Partial mutations or tombstones may have already committed to IndexedDB before throwing;
+      // always re-hydrate in-memory state so UI cannot split-brain or resurrect deleted trips.
+      await reloadFromStorage().catch(() => {});
+      setWorkspaceMeta(loadWorkspaceMeta());
+      refreshUnsyncedCount();
       const msg = err instanceof Error ? err.message : '整库同步失败';
       if (workspacePassOpen && msg.includes('口令')) {
         setWorkspacePassError(msg);
@@ -1917,7 +1927,15 @@ export const TripsTab: React.FC = () => {
           setPendingConflicts([]);
           setConflictPassphrase(undefined);
         }}
-        onConfirm={(resolutions) => void executeWorkspaceSync(conflictPassphrase, resolutions)}
+        onConfirm={(resolutions) => {
+          const expectedShas: Record<string, string> = {};
+          for (const item of pendingConflicts) {
+            if (item.remoteSha) {
+              expectedShas[item.tripId] = item.remoteSha;
+            }
+          }
+          void executeWorkspaceSync(conflictPassphrase, resolutions, expectedShas);
+        }}
       />
 
       {/* Confirm Delete Trip Sheet */}

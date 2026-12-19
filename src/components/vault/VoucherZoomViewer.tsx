@@ -198,7 +198,21 @@ export const VoucherZoomViewer: React.FC<VoucherZoomViewerProps> = ({
     }
   };
 
+  const lastTouchEndAtRef = useRef<number>(0);
+
+  const handleTouchCancel = () => {
+    pinchStartDistRef.current = null;
+    panStartTouchRef.current = null;
+    lastTapRef.current = null;
+    setIsInteracting(false);
+    if (scaleRef.current < 1.04) {
+      applyTransform(MIN_SCALE, { x: 0, y: 0 });
+    }
+  };
+
   const handleTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    lastTouchEndAtRef.current = Date.now();
+
     if (e.touches.length === 1 && pinchStartDistRef.current !== null) {
       // Transition smoothly from 2-finger pinch to 1-finger pan
       pinchStartDistRef.current = null;
@@ -233,6 +247,9 @@ export const VoucherZoomViewer: React.FC<VoucherZoomViewerProps> = ({
           now - prevTap.time <= DOUBLE_TAP_DELAY_MS &&
           Math.hypot(touch.clientX - prevTap.x, touch.clientY - prevTap.y) <= DOUBLE_TAP_MAX_DIST_PX
         ) {
+          if (e.cancelable) {
+            e.preventDefault();
+          }
           lastTapRef.current = null;
           toggleDoubleTapZoom();
         } else {
@@ -240,6 +257,14 @@ export const VoucherZoomViewer: React.FC<VoucherZoomViewerProps> = ({
         }
       }
     }
+  };
+
+  const handleStageDoubleClick = () => {
+    // Ignore synthetic dblclick fired by iOS WebKit right after touch double-tap
+    if (Date.now() - lastTouchEndAtRef.current < 700) {
+      return;
+    }
+    toggleDoubleTapZoom();
   };
 
   const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -325,8 +350,8 @@ export const VoucherZoomViewer: React.FC<VoucherZoomViewerProps> = ({
         onTouchStart={handleTouchStart}
         onTouchMove={handleTouchMove}
         onTouchEnd={handleTouchEnd}
-        onTouchCancel={handleTouchEnd}
-        onDoubleClick={toggleDoubleTapZoom}
+        onTouchCancel={handleTouchCancel}
+        onDoubleClick={handleStageDoubleClick}
         onMouseDown={handleMouseDown}
         onMouseMove={handleMouseMove}
         onMouseUp={endMouseDrag}

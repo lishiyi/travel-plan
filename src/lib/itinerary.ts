@@ -122,7 +122,7 @@ export function promoteAlternativeToPrimary(activity: Activity, altId: string): 
   const nextTransportMode = resolveAlternativeTransportMode(activity, targetAlt, nextCategory);
 
   const demotedPrimary: ActivityAlternative = {
-    id: targetAlt.id,
+    id: generateId('alt'),
     label: activity.planLabel?.trim() || DEFAULT_DEMOTED_LABEL,
     title: activity.title,
     location: activity.location,
@@ -168,7 +168,15 @@ function parseTimeToMinutes(timeStr: string): number | null {
   if (!match) return null;
   const hours = Number.parseInt(match[1], 10);
   const minutes = Number.parseInt(match[2], 10);
-  if (Number.isNaN(hours) || Number.isNaN(minutes) || hours < 0 || hours > 23 || minutes < 0 || minutes > 59) {
+  if (
+    Number.isNaN(hours) ||
+    Number.isNaN(minutes) ||
+    minutes < 0 ||
+    minutes > 59 ||
+    hours < 0 ||
+    hours > 24 ||
+    (hours === 24 && minutes !== 0)
+  ) {
     return null;
   }
   return hours * 60 + minutes;
@@ -207,6 +215,18 @@ const MEAL_TYPE_LABELS: Record<MealType, string> = {
   snack: '加餐',
 };
 
+const MEAL_TYPE_KEYWORDS: Record<MealType, RegExp> = {
+  breakfast: /早餐|早午|brunch|breakfast|早茶/i,
+  lunch: /午餐|早午|午饭|lunch|brunch/i,
+  dinner: /晚餐|晚饭|dinner|夜宵/i,
+  snack: /加餐|甜点|下午茶|咖啡|snack|cafe|coffee|dessert/i,
+};
+
+const GENERAL_DINING_KEYWORD_RE =
+  /早餐|午餐|晚餐|早午|午饭|晚饭|餐饮|餐厅|美食|小吃|自助|buffet|brunch|breakfast|lunch|dinner|restaurant|steakhouse|bistro|taco|sushi|ramen|omakase/i;
+
+const ROUTE_ARROW_RE = /[➔→↔⇄]|->/;
+
 function normalizeCompareText(raw?: string): string {
   return (raw ?? '').trim().toLowerCase().replace(/\s+/g, '');
 }
@@ -239,28 +259,64 @@ function isMealDuplicatedInActivities(
   mealSortMinutes: number,
   activities: ReadonlyArray<Activity>
 ): boolean {
-  const mealCode = normalizeCompareText(meal.confirmationCode);
-  const mealQuery = normalizeCompareText(meal.mapQuery);
-  const mealTitle = normalizeCompareText(meal.title);
+  const mealCodes = new Set<string>();
+  const mealQueries = new Set<string>();
+  const mealTitles: string[] = [];
+
+  const primaryCode = normalizeCompareText(meal.confirmationCode);
+  if (primaryCode) mealCodes.add(primaryCode);
+  const primaryQuery = normalizeCompareText(meal.mapQuery);
+  if (primaryQuery) mealQueries.add(primaryQuery);
+  const primaryTitle = normalizeCompareText(meal.title);
+  if (primaryTitle) mealTitles.push(primaryTitle);
+
+  for (const opt of meal.options ?? []) {
+    const optCode = normalizeCompareText(opt.confirmationCode);
+    if (optCode) mealCodes.add(optCode);
+    const optQuery = normalizeCompareText(opt.mapQuery);
+    if (optQuery) mealQueries.add(optQuery);
+    const optName = normalizeCompareText(opt.name);
+    if (optName) mealTitles.push(optName);
+  }
+
+  const typeRe = MEAL_TYPE_KEYWORDS[meal.type];
 
   for (const act of activities) {
     const view = resolveActivityView(act);
-    if (view.category !== 'meal') continue;
-
-    if (mealCode) {
-      const actCode = normalizeCompareText(view.confirmationCode);
-      if (actCode && actCode === mealCode) return true;
-    }
-
-    if (mealQuery) {
-      const actQuery = normalizeCompareText(view.mapQuery);
-      if (actQuery && actQuery === mealQuery) return true;
+    const actCode = normalizeCompareText(view.confirmationCode);
+    if (actCode && mealCodes.has(actCode)) {
+      return true;
     }
 
     const actMinutes = parseFlexibleTimeMinutes(act.time);
-    if (actMinutes !== null && Math.abs(actMinutes - mealSortMinutes) <= 30) {
+    const timeClose = actMinutes !== null && Math.abs(actMinutes - mealSortMinutes) <= 30;
+    const timeNear = actMinutes !== null && Math.abs(actMinutes - mealSortMinutes) <= 45;
+    const isMealLikeActivity =
+      view.category === 'meal' ||
+      (timeNear &&
+        (typeRe.test(view.title) ||
+          GENERAL_DINING_KEYWORD_RE.test(view.title) ||
+          typeRe.test(view.summary)));
+
+    if (!isMealLikeActivity) continue;
+
+    const actQuery = normalizeCompareText(view.mapQuery);
+    if (actQuery && mealQueries.has(actQuery)) {
+      return true;
+    }
+
+    if (timeClose) {
       const actTitle = normalizeCompareText(view.title);
-      if (hasHighTitleOverlap(mealTitle, actTitle)) return true;
+      if (mealTitles.some((mt) => hasHighTitleOverlap(mt, actTitle))) {
+        return true;
+      }
+      if (
+        view.category === 'meal' &&
+        typeRe.test(view.title) &&
+        (typeRe.test(meal.title) || meal.type !== 'snack')
+      ) {
+        return true;
+      }
     }
   }
 
@@ -337,7 +393,21 @@ export function collectDayRouteStops(
     if (item.kind === 'activity') {
       const act = item.activity;
       const view = resolveActivityView(act);
-      const query = (view.mapQuery || view.location || '').trim();
+      const effectiveTransport =
+        view.transportMode ??
+        (view.category === 'transport'
+          ? inferTransportMode({
+              title: view.title,
+              secondaryText: [view.location, view.summary].filter(Boolean).join(' '),
+            })
+          : undefined);
+      if (effectiveTransport === 'flight') continue;
+
+      const explicitMapQuery = (view.mapQuery || '').trim();
+      const fallbackLocation = (view.location || '').trim();
+      const query =
+        explicitMapQuery ||
+        (fallbackLocation && !ROUTE_ARROW_RE.test(fallbackLocation) ? fallbackLocation : '');
       if (!query) continue;
       const prev = stops[stops.length - 1];
       if (prev && prev.query.toLowerCase() === query.toLowerCase()) continue;
@@ -393,14 +463,16 @@ export function collectDayRouteStops(
 export function wishlistItemToActivity(item: WishlistItem, time: string): Activity {
   const trimmedSummary = item.summary?.trim() || '';
   const trimmedNote = item.note?.trim() || '';
-  const summary = trimmedSummary || trimmedNote;
+  const trimmedTitle = item.title.trim();
+  const trimmedLocation = item.location?.trim() || undefined;
+  const summary = trimmedSummary || trimmedNote || trimmedLocation || trimmedTitle;
   const details = trimmedSummary && trimmedNote ? [trimmedNote] : undefined;
 
   return {
     id: generateId('act'),
     time: time.trim() || '14:00',
-    title: item.title.trim(),
-    location: item.location?.trim() || undefined,
+    title: trimmedTitle,
+    location: trimmedLocation,
     mapQuery: (item.mapQuery || item.location)?.trim() || undefined,
     category: item.category,
     bookingStatus: 'planned',

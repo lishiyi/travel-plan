@@ -285,27 +285,39 @@ export function findNextUpActivityId(
     }
   }
 
-  // 2. Next, pick the nearest upcoming activity (startMin >= nowMin)
-  //    or an activity without endTime that started within the past 30 minutes.
-  let bestId: string | null = null;
-  let bestStartMin = Number.POSITIVE_INFINITY;
+  // 2. Next, prefer the nearest upcoming activity (startMin >= nowMin);
+  //    only fall back to an open-ended activity started within the past 30 min when no
+  //    upcoming activity is imminent (within 30 min), and pick the most recently started one.
+  let upcomingId: string | null = null;
+  let upcomingStartMin = Number.POSITIVE_INFINITY;
+  let recentOpenId: string | null = null;
+  let recentOpenStartMin = Number.NEGATIVE_INFINITY;
 
   for (const act of incomplete) {
     const startMin = parseFlexibleTimeMinutes(act.time);
     if (startMin === null) continue;
     const endMin = parseFlexibleTimeMinutes(act.endTime);
 
-    const isUpcoming = startMin >= nowMin;
-    const isRecentlyStartedWithoutEnd =
-      endMin === null && nowMin > startMin && nowMin - startMin <= 30;
-
-    if ((isUpcoming || isRecentlyStartedWithoutEnd) && startMin < bestStartMin) {
-      bestStartMin = startMin;
-      bestId = act.id;
+    if (startMin >= nowMin) {
+      if (startMin < upcomingStartMin) {
+        upcomingStartMin = startMin;
+        upcomingId = act.id;
+      }
+    } else if (endMin === null && nowMin - startMin <= 30) {
+      if (startMin > recentOpenStartMin) {
+        recentOpenStartMin = startMin;
+        recentOpenId = act.id;
+      }
     }
   }
 
-  return bestId;
+  if (upcomingId && upcomingStartMin - nowMin <= 30) {
+    return upcomingId;
+  }
+  if (recentOpenId) {
+    return recentOpenId;
+  }
+  return upcomingId;
 }
 
 export interface FlightLayoverInfo {
@@ -334,10 +346,21 @@ export function parseFlexibleTimeMinutes(timeStr?: string): number | null {
       hour = hour === 12 ? 12 : hour + 12;
     }
   } else {
+    if (hour === 24 && minute === 0) {
+      return 24 * 60;
+    }
     if (hour < 0 || hour > 23) return null;
   }
 
   return hour * 60 + minute;
+}
+
+function parseExplicitNextDayOffset(timeStr?: string): number {
+  if (!timeStr) return 0;
+  const match = timeStr.match(/\+\s*(\d+)\b/);
+  if (!match) return 0;
+  const days = Number.parseInt(match[1], 10);
+  return Number.isFinite(days) && days > 0 && days <= 2 ? days : 0;
 }
 
 export function computeFlightLayover(
@@ -346,7 +369,10 @@ export function computeFlightLayover(
 ): FlightLayoverInfo | null {
   const prevDate = prev.date?.trim();
   const nextDate = next.date?.trim();
-  if (!prevDate || !nextDate || prevDate !== nextDate) return null;
+  if (!prevDate || !nextDate) return null;
+
+  const dayDiff = getRelativeDayDelta(prevDate, nextDate);
+  if (dayDiff === null || dayDiff < 0 || dayDiff > 2) return null;
 
   const prevTo = prev.toAirport?.trim().toUpperCase();
   const nextFrom = next.fromAirport?.trim().toUpperCase();
@@ -356,7 +382,25 @@ export function computeFlightLayover(
   const departMin = parseFlexibleTimeMinutes(next.departTime);
   if (arriveMin === null || departMin === null) return null;
 
-  const diff = departMin - arriveMin;
+  const explicitArriveDayOffset = parseExplicitNextDayOffset(prev.arriveTime);
+  const explicitDepartDayOffset = parseExplicitNextDayOffset(next.departTime);
+  let arriveAbsoluteMin = explicitArriveDayOffset * 1440 + arriveMin;
+  const departAbsoluteMin = (dayDiff + explicitDepartDayOffset) * 1440 + departMin;
+
+  let diff = departAbsoluteMin - arriveAbsoluteMin;
+  // Handle implicit overnight arrival (e.g. depart 22:30, arrive 00:40 without "+1" marker, next leg on nextDate)
+  if (
+    explicitArriveDayOffset === 0 &&
+    dayDiff === 1 &&
+    diff > 18 * 60
+  ) {
+    const prevDepartMin = parseFlexibleTimeMinutes(prev.departTime);
+    if (prevDepartMin !== null && arriveMin < prevDepartMin) {
+      arriveAbsoluteMin += 1440;
+      diff = departAbsoluteMin - arriveAbsoluteMin;
+    }
+  }
+
   if (diff <= 0 || diff > 18 * 60) return null;
 
   const hours = Math.floor(diff / 60);
